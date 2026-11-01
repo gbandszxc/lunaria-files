@@ -45,7 +45,7 @@ Application
 | 表 | 用途 |
 | --- | --- |
 | `smb_connections` | SMB 连接配置 |
-| `app_preferences` | 应用偏好（当前为字体缩放） |
+| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长等） |
 | `browser_locations` | 每个本机 / SMB 来源的最近目录与访问时间 |
 | `browser_focus_anchors` | 每级目录最后进入的子目录，用于恢复 D-pad 焦点 |
 

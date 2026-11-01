@@ -69,9 +69,11 @@ import com.github.gbandszxc.goodtvplorer.data.effectiveFontScale
 import com.github.gbandszxc.goodtvplorer.data.fontScalePercent
 import com.github.gbandszxc.goodtvplorer.data.nextFontScale
 import com.github.gbandszxc.goodtvplorer.data.persistence.DisplaySettingsRepository
+import com.github.gbandszxc.goodtvplorer.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.goodtvplorer.domain.CacheRepository
 import com.github.gbandszxc.goodtvplorer.domain.Formatters
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
+import com.github.gbandszxc.goodtvplorer.ui.components.TvLabelMode
 import com.github.gbandszxc.goodtvplorer.ui.components.TvHintHost
 import com.github.gbandszxc.goodtvplorer.ui.components.rememberTvHintState
 import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
@@ -101,19 +103,21 @@ private val SettingsDescriptionStyle = TvType.label.copy(fontWeight = FontWeight
 
 private enum class SettingsSection(val title: String) {
     Display("显示设置"),
+    Playback("播放设置"),
     Cache("缓存设置"),
     About("关于"),
 }
 
 class SettingsActivity : ComponentActivity() {
     private val displaySettings by lazy { DisplaySettingsRepository(applicationContext) }
+    private val playbackSettings by lazy { PlaybackSettingsRepository(applicationContext) }
     private val cache by lazy { CacheRepository(applicationContext) }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             TvTheme {
                 val fontScale by displaySettings.fontScale.collectAsState(initial = 1f)
+                val seekStepSeconds by playbackSettings.seekStepSeconds.collectAsState(initial = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS)
                 val displayScale = fontScale.coerceIn(0.8f, 1.2f)
                 val baseDensity = LocalDensity.current
                 CompositionLocalProvider(
@@ -126,6 +130,8 @@ class SettingsActivity : ComponentActivity() {
                     SettingsScreen(
                         fontScale = displayScale,
                         onFontScale = { value -> lifecycleScope.launch { displaySettings.setFontScale(value) } },
+                        seekStepSeconds = seekStepSeconds,
+                        onSeekStepChange = { seconds -> lifecycleScope.launch { playbackSettings.setSeekStepSeconds(seconds) } },
                         cacheSize = { cache.sizeBytes() },
                         clearCache = { cache.clear() },
                         onClose = ::finish,
@@ -140,17 +146,21 @@ class SettingsActivity : ComponentActivity() {
 private fun SettingsScreen(
     fontScale: Float,
     onFontScale: (Float) -> Unit,
+    seekStepSeconds: Int,
+    onSeekStepChange: (Int) -> Unit,
     cacheSize: suspend () -> Long,
     clearCache: suspend () -> Unit,
     onClose: () -> Unit,
 ) {
     var section by remember { mutableStateOf(SettingsSection.Display) }
     val displayMenuFocus = remember { FocusRequester() }
+    val playbackMenuFocus = remember { FocusRequester() }
     val cacheMenuFocus = remember { FocusRequester() }
     val aboutMenuFocus = remember { FocusRequester() }
     val backMenuFocus = remember { FocusRequester() }
     val decreaseFontFocus = remember { FocusRequester() }
     val increaseFontFocus = remember { FocusRequester() }
+    val playbackActionFocus = remember { FocusRequester() }
     val aboutActionFocus = remember { FocusRequester() }
     val cacheContentFocus = remember { FocusRequester() }
     val percentage = fontScalePercent(fontScale)
@@ -158,6 +168,7 @@ private fun SettingsScreen(
     // 显式目标与内容区在 key(section) 内同帧挂载，不再有指向未附加 requester 的哑火死角。
     val sectionContentFocus = when (section) {
         SettingsSection.Display -> if (percentage > 80) decreaseFontFocus else increaseFontFocus
+        SettingsSection.Playback -> playbackActionFocus
         SettingsSection.Cache -> cacheContentFocus
         SettingsSection.About -> aboutActionFocus
     }
@@ -190,6 +201,14 @@ private fun SettingsScreen(
                         focusRequester = displayMenuFocus,
                         rightFocus = sectionContentFocus,
                         onClick = { section = SettingsSection.Display },
+                    )
+                    SettingsMenuItem(
+                        icon = TvIcons.Film,
+                        text = SettingsSection.Playback.title,
+                        selected = section == SettingsSection.Playback,
+                        focusRequester = playbackMenuFocus,
+                        rightFocus = sectionContentFocus,
+                        onClick = { section = SettingsSection.Playback },
                     )
                     SettingsMenuItem(
                         icon = TvIcons.Database,
@@ -246,6 +265,12 @@ private fun SettingsScreen(
                                 decreaseFontFocus = decreaseFontFocus,
                                 increaseFontFocus = increaseFontFocus,
                                 onFontScale = onFontScale,
+                            )
+                            SettingsSection.Playback -> PlaybackSettingsContent(
+                                seekStepSeconds = seekStepSeconds,
+                                onSeekStepChange = onSeekStepChange,
+                                menuFocus = playbackMenuFocus,
+                                firstActionFocus = playbackActionFocus,
                             )
                             SettingsSection.Cache -> CacheSettingsContent(
                                 cacheSize = cacheSize,
@@ -444,6 +469,53 @@ private fun DisplaySettingsContent(
         }
     }
 }
+@Composable
+private fun PlaybackSettingsContent(
+    seekStepSeconds: Int,
+    onSeekStepChange: (Int) -> Unit,
+    menuFocus: FocusRequester,
+    firstActionFocus: FocusRequester,
+) {
+    SettingsGroup {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = SettingsRowMinHeight)
+                .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
+        ) {
+            Text(
+                text = "快进 / 快退步长",
+                color = TvColors.TextPrimary,
+                style = TvType.sectionTitle,
+            )
+            Text(
+                text = "设置视频播放页快进与快退按钮单次跳跃的时间长度。",
+                color = TvColors.TextSecondary,
+                style = SettingsDescriptionStyle,
+            )
+            Spacer(Modifier.height(TvSpacing.lg))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            ) {
+                PlaybackSettingsRepository.SUPPORTED_SEEK_STEPS.forEachIndexed { index, seconds ->
+                    val isSelected = seconds == seekStepSeconds
+                    TvActionButton(
+                        icon = if (isSelected) TvIcons.Check else TvIcons.Timer,
+                        label = "$seconds 秒",
+                        onClick = { onSeekStepChange(seconds) },
+                        selected = isSelected,
+                        labelMode = TvLabelMode.Always,
+                        modifier = Modifier
+                            .then(if (index == 0) Modifier.focusRequester(firstActionFocus).focusProperties { left = menuFocus } else Modifier)
+                            .then(if (index == PlaybackSettingsRepository.SUPPORTED_SEEK_STEPS.lastIndex) Modifier.focusProperties { right = FocusRequester.Cancel } else Modifier),
+                    )
+                }
+            }
+        }
+    }
+}
+
 
 @Composable
 private fun CacheSettingsContent(
@@ -616,7 +688,7 @@ private fun SettingsRow(
         else -> Modifier
             .onFocusChanged { focused = it.isFocused }
             .focusable()
-            .tvClickable(enabled = active, role = Role.Button, onClick = { onClick?.invoke() })
+            .tvClickable(enabled = active, role = Role.Button, onClick = { onClick() })
     }
 
     Row(

@@ -166,6 +166,25 @@ class DisplaySettingsRepository(context: Context) {
         const val FONT_SCALE_KEY = "font_scale"
     }
 }
+class PlaybackSettingsRepository(context: Context) {
+    private val preferences = AppDatabaseProvider.get(context).appPreferenceDao()
+
+    val seekStepSeconds: Flow<Int> = preferences.observeValue(SEEK_STEP_KEY).map { value ->
+        value?.toIntOrNull()?.takeIf { it in SUPPORTED_SEEK_STEPS } ?: DEFAULT_SEEK_STEP_SECONDS
+    }
+
+    suspend fun setSeekStepSeconds(seconds: Int) {
+        val valid = if (seconds in SUPPORTED_SEEK_STEPS) seconds else DEFAULT_SEEK_STEP_SECONDS
+        preferences.put(AppPreferenceEntity(SEEK_STEP_KEY, valid.toString()))
+    }
+
+    companion object {
+        const val SEEK_STEP_KEY = "playback_seek_step_seconds"
+        const val DEFAULT_SEEK_STEP_SECONDS = 10
+        val SUPPORTED_SEEK_STEPS = listOf(5, 10, 15, 30)
+    }
+}
+
 
 class BrowserNavigationRepository(context: Context) {
     private val navigation = AppDatabaseProvider.get(context).browserNavigationDao()
