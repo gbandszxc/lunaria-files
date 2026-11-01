@@ -14,6 +14,7 @@ import com.github.gbandszxc.goodtvplorer.data.SourceKind
 import com.github.gbandszxc.goodtvplorer.data.cacheKey
 import com.github.gbandszxc.goodtvplorer.data.persistence.BrowserNavigationRepository
 import com.github.gbandszxc.goodtvplorer.data.persistence.DisplaySettingsRepository
+import com.github.gbandszxc.goodtvplorer.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.goodtvplorer.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.goodtvplorer.domain.AudioLyricsRepository
 import com.github.gbandszxc.goodtvplorer.domain.StreamingMedia
@@ -119,6 +120,7 @@ data class MainUiState(
     val browserSearchLoading: Boolean = false,
     val browserPreviewMetadata: BrowserPreviewMetadataState = BrowserPreviewMetadataState(),
     val fontScale: Float = 1f,
+    val seekStepSeconds: Int = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS,
 )
 
 internal fun filterAndSortBrowserItems(
@@ -190,7 +192,7 @@ internal fun navigateBack(
     state: MainUiState,
     openNetwork: () -> Unit,
     openLocal: () -> Unit,
-    openBrowser: (sourceKey: String, path: String) -> Unit,
+    openBrowser: (sourceKey: String, path: String, focusAnchor: String?) -> Unit,
     restore: (MainUiState) -> Unit,
 ) {
     when (val screen = state.screen) {
@@ -198,7 +200,7 @@ internal fun navigateBack(
         is Screen.Browser -> {
             val parent = screen.path.trim('/').substringBeforeLast('/', "")
             when {
-                screen.path.isNotBlank() -> openBrowser(screen.sourceKey, parent)
+                screen.path.isNotBlank() -> openBrowser(screen.sourceKey, parent, null)
                 screen.sourceKey == "local" -> Unit
                 else -> openNetwork()
             }
@@ -206,23 +208,21 @@ internal fun navigateBack(
         is Screen.ImageViewer -> restore(
             state.copy(
                 screen = Screen.Browser(screen.sourceKey, screen.path.substringBeforeLast('/', "")),
+                focusAnchorPath = screen.path,
                 preview = PreviewState(),
                 previewItems = emptyList(),
             ),
         )
         is Screen.TextPreview, is Screen.AudioPreview, is Screen.VideoPreview -> {
-            val current = when (screen) {
-                is Screen.TextPreview -> screen.path
-                is Screen.AudioPreview -> screen.path
-                is Screen.VideoPreview -> screen.path
+            val (sourceKey, current) = when (screen) {
+                is Screen.TextPreview -> screen.sourceKey to screen.path
+                is Screen.AudioPreview -> screen.sourceKey to screen.path
+                is Screen.VideoPreview -> screen.sourceKey to screen.path
             }
             openBrowser(
-                when (screen) {
-                    is Screen.TextPreview -> screen.sourceKey
-                    is Screen.AudioPreview -> screen.sourceKey
-                    is Screen.VideoPreview -> screen.sourceKey
-                },
+                sourceKey,
                 current.substringBeforeLast('/', ""),
+                current,
             )
         }
     }
@@ -268,6 +268,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val local = LocalFileSource()
     private val connectionsStore = SmbConnectionRepository(app)
     private val displaySettings = DisplaySettingsRepository(app)
+    private val playbackSettings = PlaybackSettingsRepository(app)
     private val navigation = BrowserNavigationRepository(app)
     private val thumbnails = ThumbnailRepository(app)
     private val previewMetadata = PreviewMetadataRepository()
@@ -330,9 +331,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(fontScale = fontScale) }
             }
         }
+        viewModelScope.launch {
+            playbackSettings.seekStepSeconds.collectLatest { seconds ->
+                _state.update { it.copy(seekStepSeconds = seconds) }
+            }
+        }
         openLocal()
     }
-
     fun openNetwork() {
         viewModelScope.launch {
             navigation.lastNetworkLocation()?.takeIf { sources.containsKey(it.sourceKey) }?.let { location ->
@@ -340,6 +345,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } ?: openNetworkHub()
         }
     }
+
 
     fun openNetworkHub() {
         browserJob?.cancel()
@@ -450,12 +456,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { openBrowser(screen.sourceKey, resolveBrowserPath(screen.path, path)) }
     }
 
-    private suspend fun openBrowser(sourceKey: String, requestedPath: String, forceRefresh: Boolean = false) {
+    private suspend fun openBrowser(
+        sourceKey: String,
+        requestedPath: String,
+        forceRefresh: Boolean = false,
+        explicitFocusAnchor: String? = null,
+    ) {
         val source = sources[sourceKey] ?: return showError("文件源不存在")
         val path = if (sourceKey == local.key) local.normalizePath(requestedPath) else requestedPath
         val screen = Screen.Browser(sourceKey, path)
         val clearSearch = _state.value.screen != screen
-        val focusAnchorPath = navigation.focusAnchorFor(sourceKey, path)
+        val focusAnchorPath = explicitFocusAnchor ?: navigation.focusAnchorFor(sourceKey, path)
         navigation.recordLocation(sourceKey, path, System.currentTimeMillis())
         browserJob?.cancel()
         searchJob?.cancel()
@@ -517,14 +528,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openItem(item: FileItem) {
+        viewModelScope.launch {
+            navigation.recordFocusAnchor(
+                sourceKey = item.handle.sourceKey,
+                parentPath = item.handle.path.substringBeforeLast('/', ""),
+                childPath = item.handle.path,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        }
         when (item.kind) {
             FileKind.Directory -> viewModelScope.launch {
-                navigation.recordFocusAnchor(
-                    sourceKey = item.handle.sourceKey,
-                    parentPath = item.handle.path.substringBeforeLast('/', ""),
-                    childPath = item.handle.path,
-                    updatedAtMillis = System.currentTimeMillis(),
-                )
                 openBrowser(item.handle.sourceKey, item.handle.path)
             }
             FileKind.Image -> prepareImage(item, previewItems(_state.value.browser.items, _state.value.browserSort, item))
@@ -659,9 +672,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _uiMessages.tryEmit("定时结束，已停止播放")
     }
 
-    fun goBack() = navigateBack(_state.value, ::openNetworkHub, ::openLocal, { sourceKey, path ->
-        viewModelScope.launch { openBrowser(sourceKey, path) }
+    fun goBack() = navigateBack(_state.value, ::openNetworkHub, ::openLocal, { sourceKey, path, focusAnchor ->
+        focusAnchor?.let { anchor ->
+            viewModelScope.launch {
+                navigation.recordFocusAnchor(
+                    sourceKey = sourceKey,
+                    parentPath = path,
+                    childPath = anchor,
+                    updatedAtMillis = System.currentTimeMillis(),
+                )
+            }
+        }
+        viewModelScope.launch { openBrowser(sourceKey, path, explicitFocusAnchor = focusAnchor) }
     }) { state ->
+        val screen = _state.value.screen
+        if (screen is Screen.ImageViewer) {
+            viewModelScope.launch {
+                navigation.recordFocusAnchor(
+                    sourceKey = screen.sourceKey,
+                    parentPath = screen.path.substringBeforeLast('/', ""),
+                    childPath = screen.path,
+                    updatedAtMillis = System.currentTimeMillis(),
+                )
+            }
+        }
         restoreImagePreview(
             state = state,
             cancelPreview = {
@@ -675,6 +709,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun prepareImage(item: FileItem, items: List<FileItem>) {
         val source = sources[item.handle.sourceKey] ?: return showError("文件源不存在")
         val screen = Screen.ImageViewer(item.handle.sourceKey, item.handle.path, item.name)
+        viewModelScope.launch {
+            navigation.recordFocusAnchor(
+                sourceKey = item.handle.sourceKey,
+                parentPath = item.handle.path.substringBeforeLast('/', ""),
+                childPath = item.handle.path,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        }
         previewJob?.cancel()
         previewJob = null
         val key = thumbKey(item)
@@ -738,6 +780,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val screen: Screen = Screen.VideoPreview(item.handle.sourceKey, item.handle.path, item.name)
+        viewModelScope.launch {
+            navigation.recordFocusAnchor(
+                sourceKey = item.handle.sourceKey,
+                parentPath = item.handle.path.substringBeforeLast('/', ""),
+                childPath = item.handle.path,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        }
         previewJob?.cancel()
         _state.update { it.copy(screen = screen, previewItems = items, preview = PreviewState(loading = true)) }
         previewJob = viewModelScope.launch {
@@ -764,6 +814,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun prepareAudio(source: FileSource, item: FileItem, items: List<FileItem>) {
         val screen = Screen.AudioPreview(item.handle.sourceKey, item.handle.path, item.name)
+        viewModelScope.launch {
+            navigation.recordFocusAnchor(
+                sourceKey = item.handle.sourceKey,
+                parentPath = item.handle.path.substringBeforeLast('/', ""),
+                childPath = item.handle.path,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        }
         val media = StreamingMedia(source, item)
         previewJob?.cancel()
         _state.update {

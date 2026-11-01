@@ -184,16 +184,42 @@ class MainViewModelTest {
             state = state,
             openNetwork = {},
             openLocal = {},
-            openBrowser = { _, _ -> browserOpens++ },
+            openBrowser = { _, _, _ -> browserOpens++ },
             restore = { restored = it },
         )
 
         assertEquals(0, browserOpens)
         assertEquals(Screen.Browser("smb:nas", "photos"), restored?.screen)
+        assertEquals(item.handle.path, restored?.focusAnchorPath)
         assertSame(browser, restored?.browser)
         assertEquals(PreviewState(), restored?.preview)
     }
 
+    @Test
+    fun `media preview back supplies focus anchor to openBrowser`() {
+        val state = MainUiState(
+            screen = Screen.VideoPreview("smb:nas", "movies/movie.mp4", "movie.mp4"),
+        )
+        var openedSource = ""
+        var openedPath = ""
+        var anchor: String? = null
+
+        navigateBack(
+            state = state,
+            openNetwork = {},
+            openLocal = {},
+            openBrowser = { sourceKey, path, focusAnchor ->
+                openedSource = sourceKey
+                openedPath = path
+                anchor = focusAnchor
+            },
+            restore = {},
+        )
+
+        assertEquals("smb:nas", openedSource)
+        assertEquals("movies", openedPath)
+        assertEquals("movies/movie.mp4", anchor)
+    }
     @Test
     fun `back at local root keeps the local browser open`() {
         var networkOpens = 0
@@ -202,7 +228,7 @@ class MainViewModelTest {
             state = MainUiState(screen = Screen.Browser("local", "")),
             openNetwork = { networkOpens++ },
             openLocal = { localOpens++ },
-            openBrowser = { _, _ -> },
+            openBrowser = { _, _, _ -> },
             restore = {},
         )
         assertEquals(0, networkOpens)
@@ -216,7 +242,7 @@ class MainViewModelTest {
             state = MainUiState(screen = Screen.Network),
             openNetwork = {},
             openLocal = { localOpens++ },
-            openBrowser = { _, _ -> },
+            openBrowser = { _, _, _ -> },
             restore = {},
         )
         assertEquals(1, localOpens)
