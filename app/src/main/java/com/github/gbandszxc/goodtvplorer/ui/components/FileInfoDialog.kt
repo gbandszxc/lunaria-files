@@ -118,13 +118,15 @@ private fun PropertyCard(title: String, properties: List<FileProperty>) {
         properties.forEach { prop ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
+                // 单行值与标签垂直居中；多行值（长路径）时标签随内容整体居中，避免中英文字形行高差导致的基线错位。
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = prop.label,
                     color = TvColors.TextSecondary,
                     style = TvType.body,
-                    modifier = Modifier.width(96.dp),
+                    maxLines = 1,
+                    modifier = Modifier.width(112.dp),
                 )
                 Text(
                     text = prop.value,

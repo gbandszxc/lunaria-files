@@ -752,7 +752,22 @@ private fun BrowserList(
     onItemLongClick: (FileItem) -> Unit,
 ) {
     val totalItems = visibleItems.size + if (canNavigateUp) 1 else 0
+    val listState = rememberLazyListState()
+    // 详情页退出或进入目录时，把锚点项滚入视口再聚焦；加载/空态期间不执行。
+    LaunchedEffect(defaultContentKey, shouldAutoFocusContent) {
+        if (!shouldAutoFocusContent || defaultContentKey == null) return@LaunchedEffect
+        val targetIndex = if (defaultContentKey == NavigateUpFocusKey) {
+            0
+        } else {
+            val idx = visibleItems.indexOfFirst { it.handle.path == defaultContentKey }
+            if (idx >= 0) idx + if (canNavigateUp) 1 else 0 else -1
+        }
+        if (targetIndex >= 0) {
+            listState.scrollToItem(targetIndex)
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .testTag("browser-items")
             .focusRequester(navigation.content)
@@ -844,8 +859,23 @@ private fun BrowserGrid(
         val columns = (maxWidth / GridCellMinWidth).toInt().coerceIn(3, 6)
         val totalItems = visibleItems.size + if (canNavigateUp) 1 else 0
         val lastRowStart = if (totalItems == 0) 0 else ((totalItems - 1) / columns) * columns
+        val gridState = rememberLazyGridState()
+        // 与 BrowserList 一致：锚点项滚入视口后再由 initiallyFocused 请求焦点。
+        LaunchedEffect(defaultContentKey, shouldAutoFocusContent) {
+            if (!shouldAutoFocusContent || defaultContentKey == null) return@LaunchedEffect
+            val targetIndex = if (defaultContentKey == NavigateUpFocusKey) {
+                0
+            } else {
+                val idx = visibleItems.indexOfFirst { it.handle.path == defaultContentKey }
+                if (idx >= 0) idx + if (canNavigateUp) 1 else 0 else -1
+            }
+            if (targetIndex >= 0) {
+                gridState.scrollToItem(targetIndex)
+            }
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
+            state = gridState,
             modifier = Modifier
                 .testTag("browser-items")
                 .focusRequester(navigation.content)
@@ -1060,6 +1090,13 @@ private fun NavigateUpTile(focusModifier: Modifier, initiallyFocused: Boolean, o
                 maxLines = 1,
                 overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
+            // 与 FileTile 的元信息行等高占位，保证与普通网格卡片同高。
+            Text(
+                text = " ",
+                color = if (focused) TvColors.OnFocusMuted else TvColors.TextSecondary,
+                style = TvType.meta,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -1157,7 +1194,7 @@ private fun FocusSurface(
     LaunchedEffect(initiallyFocused) {
         if (!initiallyFocused) return@LaunchedEffect
         // 列表项在首帧可能尚未完成布局，逐帧重试直到焦点真正落地。
-        repeat(10) {
+        repeat(30) {
             withFrameNanos { }
             if (runCatching { focusRequester.requestFocus() }.getOrDefault(false)) {
                 onInitialFocus()
