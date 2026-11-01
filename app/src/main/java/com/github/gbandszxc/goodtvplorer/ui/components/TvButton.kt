@@ -86,12 +86,13 @@ private val RailSelectedIndicatorWidth = 20.dp
 /**
  * TV 图标动作按钮。
  *
- * 未聚焦时只显示图标；聚焦时标签以 `TvMotion.expand` 从 0 展开到内在宽度。
- * 禁用时仍可聚焦并完整显示焦点样式，但确认键不触发回调。
+ * 未聚焦时只显示图标（`icon = null` 时显示标签，必须配合 `labelMode = Always`
+ * 使用，否则未聚焦时无可见内容）；聚焦时标签以 `TvMotion.expand`
+ * 从 0 展开到内在宽度。禁用时仍可聚焦并完整显示焦点样式，但确认键不触发回调。
  */
 @Composable
 fun TvActionButton(
-    icon: ImageVector,
+    icon: ImageVector?,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -121,7 +122,7 @@ fun TvActionButton(
 
 @Composable
 private fun TvActionButtonImpl(
-    icon: ImageVector,
+    icon: ImageVector?,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier,
@@ -246,17 +247,19 @@ private fun TvActionButtonImpl(
             modifier = Modifier.padding(contentPadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor.copy(alpha = contentColor.alpha * contentAlpha),
-                modifier = Modifier.size(TvSizes.icon),
-            )
+            icon?.let {
+                Icon(
+                    imageVector = it,
+                    contentDescription = null,
+                    tint = contentColor.copy(alpha = contentColor.alpha * contentAlpha),
+                    modifier = Modifier.size(TvSizes.icon),
+                )
+            }
             Text(
                 text = label,
                 modifier = Modifier
                     .width(labelWidth)
-                    .padding(start = 10.dp)
+                    .then(if (icon == null) Modifier else Modifier.padding(start = 10.dp))
                     .clipToBounds()
                     .graphicsLayer { alpha = labelAlpha }
                     // 文本语义由父节点显式提供，避免合并后 hasText 收到重复文本。

@@ -87,7 +87,7 @@ fun FileInfoDialog(
         },
         actions = {
             TvActionButton(
-                icon = TvIcons.Check,
+                icon = null,
                 label = "关闭",
                 onClick = onDismissRequest,
                 labelMode = TvLabelMode.Always,
