@@ -242,6 +242,8 @@ fun ImageViewer(
     }
     val viewerFocusRequester = remember { FocusRequester() }
     val selectedFilmFocusRequester = remember(selectedPath) { FocusRequester() }
+    val imageBackFocus = remember { FocusRequester() }
+    val imageInfoFocus = remember { FocusRequester() }
     val filmstripState = rememberLazyListState()
     val selectedFilmIndex = images.indexOfFirst { it.handle.path == selectedPath }
     // 关闭控制层后焦点确定回全屏画面；进入时首次组合（controlsVisible=false）同样生效
@@ -370,9 +372,9 @@ fun ImageViewer(
                         label = "返回",
                         onClick = onBack,
                         contentDescription = "返回",
-                        modifier = Modifier.focusProperties {
+                        modifier = Modifier.focusRequester(imageBackFocus).focusProperties {
                             left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
+                            right = imageInfoFocus
                             up = FocusRequester.Cancel
                         },
                     )
@@ -392,6 +394,11 @@ fun ImageViewer(
                         icon = TvIcons.Info,
                         label = "信息",
                         onClick = { showInfoDialog = true },
+                        modifier = Modifier.focusRequester(imageInfoFocus).focusProperties {
+                            left = imageBackFocus
+                            right = FocusRequester.Cancel
+                            up = FocusRequester.Cancel
+                        },
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -499,6 +506,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
     // 正文容器自身是否持焦；按钮持焦时翻页键让位给焦点移动
     var bodyFocused by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    val textInfoFocus = remember { FocusRequester() }
     BackHandler(enabled = showInfoDialog) { showInfoDialog = false }
     LaunchedEffect(state.loading, state.error) {
         if (state.loading) return@LaunchedEffect
@@ -515,7 +523,9 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
                 label = "返回",
                 onClick = onBack,
                 contentDescription = "返回",
-                modifier = Modifier.focusRequester(textBackFocus),
+                modifier = Modifier.focusRequester(textBackFocus).focusProperties {
+                    right = textInfoFocus
+                },
             )
             Spacer(Modifier.width(TvSpacing.lg))
             Text(
@@ -533,6 +543,10 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
                 icon = TvIcons.Info,
                 label = "信息",
                 onClick = { showInfoDialog = true },
+                modifier = Modifier.focusRequester(textInfoFocus).focusProperties {
+                    left = textBackFocus
+                    right = FocusRequester.Cancel
+                },
             )
         }
         when {
@@ -846,6 +860,7 @@ private fun VideoPlayer(
     val modeFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
+    val infoFocus = remember { FocusRequester() }
     // 进度条 ↑ 回到的记忆按钮（默认播放/暂停）；各按钮 onFocusChanged 时更新
     val lastControlsButton = remember { mutableStateOf(playFocus) }
     DisposableEffect(player) {
@@ -1016,7 +1031,7 @@ private fun VideoPlayer(
                             down = playFocus
                             up = FocusRequester.Cancel
                             left = FocusRequester.Cancel
-                            right = FocusRequester.Cancel
+                            right = infoFocus
                         },
                     )
                     Spacer(Modifier.width(TvSpacing.lg))
@@ -1037,9 +1052,11 @@ private fun VideoPlayer(
                         icon = TvIcons.Info,
                         label = "信息",
                         onClick = { showInfoDialog = true },
-                        modifier = Modifier.focusProperties {
-                            down = playFocus
+                        modifier = Modifier.focusRequester(infoFocus).focusProperties {
+                            left = backFocus
+                            right = FocusRequester.Cancel
                             up = FocusRequester.Cancel
+                            down = playFocus
                         },
                     )
                 }

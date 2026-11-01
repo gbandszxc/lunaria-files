@@ -235,6 +235,8 @@ private fun AudioTopBar(
     onBack: () -> Unit,
     onInfo: () -> Unit,
 ) {
+    val backFocus = remember { FocusRequester() }
+    val infoFocus = remember { FocusRequester() }
     Row(
         modifier = Modifier.fillMaxWidth().height(TvSizes.toolbar),
         verticalAlignment = Alignment.CenterVertically,
@@ -243,6 +245,9 @@ private fun AudioTopBar(
             icon = TvIcons.ArrowLeft,
             label = "返回",
             onClick = onBack,
+            modifier = Modifier.focusRequester(backFocus).focusProperties {
+                right = infoFocus
+            },
         )
         Spacer(Modifier.width(TvSpacing.md))
         Column(Modifier.weight(1f)) {
@@ -268,6 +273,10 @@ private fun AudioTopBar(
             icon = TvIcons.Info,
             label = "信息",
             onClick = onInfo,
+            modifier = Modifier.focusRequester(infoFocus).focusProperties {
+                left = backFocus
+                right = FocusRequester.Cancel
+            },
         )
     }
 }
