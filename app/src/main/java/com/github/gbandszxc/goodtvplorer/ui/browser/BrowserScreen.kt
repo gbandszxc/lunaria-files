@@ -752,8 +752,20 @@ private fun BrowserList(
     onItemLongClick: (FileItem) -> Unit,
 ) {
     val totalItems = visibleItems.size + if (canNavigateUp) 1 else 0
-    val listState = rememberLazyListState()
-    // 详情页退出或进入目录时，把锚点项滚入视口再聚焦；加载/空态期间不执行。
+    // 组合期算出锚点初始滚动位：列表首次组合（退出预览、进入目录后数据到达）首帧即定位到锚点，
+    // 避免先渲染列表顶部再由 LaunchedEffect 跳滚产生视觉跳变。
+    val anchorIndex = remember(visibleItems, defaultContentKey, canNavigateUp) {
+        if (defaultContentKey == null) {
+            -1
+        } else if (defaultContentKey == NavigateUpFocusKey) {
+            0
+        } else {
+            val idx = visibleItems.indexOfFirst { it.handle.path == defaultContentKey }
+            if (idx >= 0) idx + if (canNavigateUp) 1 else 0 else -1
+        }
+    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = anchorIndex.coerceAtLeast(0))
+    // 兜底：锚点晚于列表可用（如搜索失焦后恢复焦点）时滚入视口；已定位时滚动为幂等空操作。
     LaunchedEffect(defaultContentKey, shouldAutoFocusContent) {
         if (!shouldAutoFocusContent || defaultContentKey == null) return@LaunchedEffect
         val targetIndex = if (defaultContentKey == NavigateUpFocusKey) {
@@ -859,8 +871,19 @@ private fun BrowserGrid(
         val columns = (maxWidth / GridCellMinWidth).toInt().coerceIn(3, 6)
         val totalItems = visibleItems.size + if (canNavigateUp) 1 else 0
         val lastRowStart = if (totalItems == 0) 0 else ((totalItems - 1) / columns) * columns
-        val gridState = rememberLazyGridState()
-        // 与 BrowserList 一致：锚点项滚入视口后再由 initiallyFocused 请求焦点。
+        // 与 BrowserList 一致：组合期算出锚点初始滚动位，首帧直接定位，避免顶部跳变。
+        val anchorIndex = remember(visibleItems, defaultContentKey, canNavigateUp) {
+            if (defaultContentKey == null) {
+                -1
+            } else if (defaultContentKey == NavigateUpFocusKey) {
+                0
+            } else {
+                val idx = visibleItems.indexOfFirst { it.handle.path == defaultContentKey }
+                if (idx >= 0) idx + if (canNavigateUp) 1 else 0 else -1
+            }
+        }
+        val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = anchorIndex.coerceAtLeast(0))
+        // 兜底：锚点晚于网格可用时滚入视口；已定位时滚动为幂等空操作。
         LaunchedEffect(defaultContentKey, shouldAutoFocusContent) {
             if (!shouldAutoFocusContent || defaultContentKey == null) return@LaunchedEffect
             val targetIndex = if (defaultContentKey == NavigateUpFocusKey) {

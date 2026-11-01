@@ -23,6 +23,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,28 +137,32 @@ class MainActivity : ComponentActivity() {
                                 },
                             ) { focusNavigation ->
                                 if (screen is Screen.Browser) {
-                                    BrowserScreen(
-                                        path = screen.path,
-                                        canNavigateUp = screen.sourceKey != "local" || screen.path.isNotBlank(),
-                                        navigation = focusNavigation,
-                                        state = state.browser,
-                                        thumbnails = state.thumbnails,
-                                        viewMode = state.browserViewMode,
-                                        sort = state.browserSort,
-                                        searchQuery = state.browserSearchQuery,
-                                        searchItems = state.browserSearchItems,
-                                        searchLoading = state.browserSearchLoading,
-                                        previewMetadata = state.browserPreviewMetadata,
-                                        focusAnchorPath = state.focusAnchorPath,
-                                        onOpen = viewModel::openItem,
-                                        onNavigateUp = viewModel::goBack,
-                                        onOpenPath = viewModel::openEnteredPath,
-                                        onSortChange = viewModel::setBrowserSort,
-                                        onSearchQueryChange = viewModel::setBrowserSearchQuery,
-                                        onPreviewMetadataRequest = viewModel::requestBrowserPreviewMetadata,
-                                        onThumbnailVisible = viewModel::requestThumbnail,
-                                        onThumbnailHidden = viewModel::releaseThumbnail,
-                                    )
+                                    // 目录/来源切换时重建浏览器面板：列表滚动状态以锚点初始值重建，
+                                    // 避免沿用上一个目录的滚动位置导致首帧闪烁或错误定位。
+                                    key(screen.sourceKey + screen.path) {
+                                        BrowserScreen(
+                                            path = screen.path,
+                                            canNavigateUp = screen.sourceKey != "local" || screen.path.isNotBlank(),
+                                            navigation = focusNavigation,
+                                            state = state.browser,
+                                            thumbnails = state.thumbnails,
+                                            viewMode = state.browserViewMode,
+                                            sort = state.browserSort,
+                                            searchQuery = state.browserSearchQuery,
+                                            searchItems = state.browserSearchItems,
+                                            searchLoading = state.browserSearchLoading,
+                                            previewMetadata = state.browserPreviewMetadata,
+                                            focusAnchorPath = state.focusAnchorPath,
+                                            onOpen = viewModel::openItem,
+                                            onNavigateUp = viewModel::goBack,
+                                            onOpenPath = viewModel::openEnteredPath,
+                                            onSortChange = viewModel::setBrowserSort,
+                                            onSearchQueryChange = viewModel::setBrowserSearchQuery,
+                                            onPreviewMetadataRequest = viewModel::requestBrowserPreviewMetadata,
+                                            onThumbnailVisible = viewModel::requestThumbnail,
+                                            onThumbnailHidden = viewModel::releaseThumbnail,
+                                        )
+                                    }
                                 }
                             }
                             is Screen.ImageViewer -> ImageViewer(
