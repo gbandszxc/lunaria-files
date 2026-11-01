@@ -5,8 +5,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -23,9 +25,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -420,22 +428,71 @@ fun Modifier.tvTabClick(
  * 由于需要持有 [MutableInteractionSource] 以关闭 indication，这里声明为
  * `@Composable` 工厂，只能在组合中调用。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.tvClickable(
     enabled: Boolean = true,
     role: Role? = Role.Button,
     onClick: () -> Unit,
     onTouchClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
 ): Modifier {
     val interactionSource = remember { MutableInteractionSource() }
+    val currentOnClick = rememberUpdatedState(onClick)
+    val currentOnLongClick = rememberUpdatedState(onLongClick)
+    val currentOnTouchClick = rememberUpdatedState(onTouchClick ?: onClick)
+    val scope = rememberCoroutineScope()
+
+    var longPressJob by remember { mutableStateOf<Job?>(null) }
+    var longPressTriggered by remember { mutableStateOf(false) }
+
     return this
-        .then(if (enabled) Modifier.onTvOk(onClick) else Modifier)
-        .clickable(
+        .then(
+            if (enabled) {
+                Modifier.onPreviewKeyEvent { event ->
+                    val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+                    val isMenu = event.key == Key.Menu
+                    when {
+                        isMenu && event.type == KeyEventType.KeyUp -> {
+                            currentOnLongClick.value?.let {
+                                it()
+                                true
+                            } ?: false
+                        }
+                        isOk && event.type == KeyEventType.KeyDown -> {
+                            if (currentOnLongClick.value != null && longPressJob == null && !longPressTriggered) {
+                                longPressJob = scope.launch {
+                                    delay(500)
+                                    longPressTriggered = true
+                                    currentOnLongClick.value?.invoke()
+                                }
+                            }
+                            false
+                        }
+                        isOk && event.type == KeyEventType.KeyUp -> {
+                            longPressJob?.cancel()
+                            longPressJob = null
+                            val wasLong = longPressTriggered
+                            longPressTriggered = false
+                            if (wasLong) {
+                                true
+                            } else {
+                                currentOnClick.value()
+                                true
+                            }
+                        }
+                        else -> false
+                    }
+                }
+            } else Modifier
+        )
+        .combinedClickable(
             interactionSource = interactionSource,
             indication = null,
             enabled = enabled,
             role = role,
-            onClick = onTouchClick ?: onClick,
+            onClick = { currentOnTouchClick.value() },
+            onLongClick = onLongClick?.let { { currentOnLongClick.value?.invoke() } },
         )
 }
 

@@ -31,7 +31,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -78,9 +80,12 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.github.gbandszxc.goodtvplorer.data.FileItem
 import com.github.gbandszxc.goodtvplorer.data.FileKind
+import com.github.gbandszxc.goodtvplorer.domain.FileInfoBuilder
 import com.github.gbandszxc.goodtvplorer.domain.Formatters
+import com.github.gbandszxc.goodtvplorer.ui.components.FileInfoDialog
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
 import com.github.gbandszxc.goodtvplorer.ui.components.TvChip
+import com.github.gbandszxc.goodtvplorer.ui.components.TvDialog
 import com.github.gbandszxc.goodtvplorer.ui.components.TvLabelMode
 import com.github.gbandszxc.goodtvplorer.ui.components.TvMenu
 import com.github.gbandszxc.goodtvplorer.ui.components.TvMenuItem
@@ -151,8 +156,10 @@ internal fun BrowserScreen(
     onThumbnailHidden: (FileItem) -> Unit,
 ) {
     var searchHasFocus by remember { mutableStateOf(false) }
+    var contextMenuItem by remember { mutableStateOf<FileItem?>(null) }
+    var fileInfoItem by remember { mutableStateOf<FileItem?>(null) }
     // 首屏由内容抢回焦点：默认焦点可能先落在 Dock 上，不能因此抑制内容自动聚焦。
-    var initialFocusConsumed by remember(path) { mutableStateOf(false) }
+    var initialFocusConsumed by remember(path, focusAnchorPath) { mutableStateOf(false) }
     val searchableItems = searchItems ?: state.items
     val visibleItems = remember(searchableItems, searchQuery, sort) {
         filterAndSortBrowserItems(searchableItems, searchQuery, sort)
@@ -173,6 +180,9 @@ internal fun BrowserScreen(
     SideEffect { navigation.contentAvailable = contentAvailable }
     LaunchedEffect(preview?.handle?.sourceKey, preview?.handle?.path) {
         preview?.let(onPreviewMetadataRequest)
+    }
+    LaunchedEffect(fileInfoItem?.handle?.sourceKey, fileInfoItem?.handle?.path) {
+        fileInfoItem?.let(onPreviewMetadataRequest)
     }
 
     Column(
@@ -213,6 +223,7 @@ internal fun BrowserScreen(
                         onNavigateUp = onNavigateUp,
                         onThumbnailVisible = onThumbnailVisible,
                         onThumbnailHidden = onThumbnailHidden,
+                        onItemLongClick = { contextMenuItem = it },
                     )
                     else -> BrowserGrid(
                         visibleItems = visibleItems,
@@ -230,10 +241,10 @@ internal fun BrowserScreen(
                         onNavigateUp = onNavigateUp,
                         onThumbnailVisible = onThumbnailVisible,
                         onThumbnailHidden = onThumbnailHidden,
+                        onItemLongClick = { contextMenuItem = it },
                     )
                 }
             }
-            // 网格模式释放整行宽度给卡片，快速预览只在列表模式出现。
             if (viewMode == BrowserViewMode.List) {
                 PreviewPanel(
                     preview,
@@ -244,6 +255,58 @@ internal fun BrowserScreen(
                 )
             }
         }
+    }
+
+    if (contextMenuItem != null) {
+        val target = contextMenuItem!!
+        TvDialog(
+            visible = true,
+            onDismissRequest = { contextMenuItem = null },
+            title = "操作",
+            icon = TvIcons.Info,
+            width = 340.dp,
+            content = {
+                val itemFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { itemFocus.requestFocus() }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                ) {
+                    TvMenuItem(
+                        icon = TvIcons.Info,
+                        label = "文件信息",
+                        focusRequester = itemFocus,
+                        onClick = {
+                            val selected = target
+                            contextMenuItem = null
+                            fileInfoItem = selected
+                        },
+                    )
+                }
+            },
+            actions = {
+                TvActionButton(
+                    icon = TvIcons.X,
+                    label = "取消",
+                    onClick = { contextMenuItem = null },
+                    labelMode = TvLabelMode.Always,
+                )
+            },
+        )
+    }
+
+    if (fileInfoItem != null) {
+        val currentInfoItem = fileInfoItem!!
+        val isPreview = currentInfoItem.handle.path == previewMetadata.itemKey
+        FileInfoDialog(
+            visible = true,
+            info = FileInfoBuilder.build(
+                item = currentInfoItem,
+                previewMetadata = if (isPreview) previewMetadata.metadata else null,
+            ),
+            loading = isPreview && previewMetadata.loading,
+            onDismissRequest = { fileInfoItem = null },
+        )
     }
 }
 
@@ -686,6 +749,7 @@ private fun BrowserList(
     onNavigateUp: () -> Unit,
     onThumbnailVisible: (FileItem) -> Unit,
     onThumbnailHidden: (FileItem) -> Unit,
+    onItemLongClick: (FileItem) -> Unit,
 ) {
     val totalItems = visibleItems.size + if (canNavigateUp) 1 else 0
     LazyColumn(
@@ -750,6 +814,7 @@ private fun BrowserList(
                     onInitialFocus = onInitialFocus,
                     onFocus = { onItemFocused(item) },
                     onClick = { onOpen(item) },
+                    onLongClick = { onItemLongClick(item) },
                 )
             }
         }
@@ -773,6 +838,7 @@ private fun BrowserGrid(
     onNavigateUp: () -> Unit,
     onThumbnailVisible: (FileItem) -> Unit,
     onThumbnailHidden: (FileItem) -> Unit,
+    onItemLongClick: (FileItem) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = (maxWidth / GridCellMinWidth).toInt().coerceIn(3, 6)
@@ -842,6 +908,7 @@ private fun BrowserGrid(
                         onInitialFocus = onInitialFocus,
                         onFocus = { onItemFocused(item) },
                         onClick = { onOpen(item) },
+                        onLongClick = { onItemLongClick(item) },
                     )
                 }
             }
@@ -875,6 +942,7 @@ private fun FileRow(
     onInitialFocus: () -> Unit,
     onFocus: () -> Unit,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     FocusSurface(
         Modifier.fillMaxWidth().then(focusModifier),
@@ -882,6 +950,7 @@ private fun FileRow(
         onInitialFocus,
         onFocus,
         onClick,
+        onLongClick = onLongClick,
         touchFocusFirst = true,
     ) { focused ->
         Row(
@@ -1006,6 +1075,7 @@ private fun FileTile(
     onInitialFocus: () -> Unit,
     onFocus: () -> Unit,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     FocusSurface(
         Modifier.fillMaxWidth().then(focusModifier),
@@ -1013,6 +1083,7 @@ private fun FileTile(
         onInitialFocus,
         onFocus,
         onClick,
+        onLongClick = onLongClick,
         touchFocusFirst = true,
         scaleOnFocus = true,
     ) { focused ->
@@ -1055,6 +1126,7 @@ private fun FocusSurface(
     onInitialFocus: () -> Unit,
     onFocus: () -> Unit,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     touchFocusFirst: Boolean = false,
     scaleOnFocus: Boolean = false,
     content: @Composable (Boolean) -> Unit,
@@ -1113,6 +1185,7 @@ private fun FocusSurface(
                 onTouchClick = {
                     if (touchFocusFirst && !focused) focusRequester.requestFocus() else onClick()
                 },
+                onLongClick = onLongClick,
             ),
     ) {
         content(focused)

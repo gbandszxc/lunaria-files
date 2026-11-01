@@ -187,6 +187,7 @@ class MainActivity : ComponentActivity() {
                                 onNext = { viewModel.movePreviewItem(1) },
                                 onBack = viewModel::goBack,
                                 onRetry = viewModel::retryPreview,
+                                seekStepSeconds = state.seekStepSeconds,
                             )
                         }
                         TvHintHost(
