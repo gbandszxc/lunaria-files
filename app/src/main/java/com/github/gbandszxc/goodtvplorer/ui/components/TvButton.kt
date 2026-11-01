@@ -208,8 +208,10 @@ private fun TvActionButtonImpl(
         )
         with(density) { layout.size.width.toDp() }
     }
+    // 10dp 为图标与文字的间距；纯文字（icon = null）按钮不再追加，保证内容在按钮内水平居中。
+    val labelGap = if (icon == null) 0.dp else 10.dp
     val labelWidth by animateDpAsState(
-        targetValue = if (labelExpanded) measuredLabelWidth + 10.dp else 0.dp,
+        targetValue = if (labelExpanded) measuredLabelWidth + labelGap else 0.dp,
         animationSpec = when {
             !motionEnabled -> tween(durationMillis = 0)
             labelExpanded -> TvMotion.expand<Dp>()
