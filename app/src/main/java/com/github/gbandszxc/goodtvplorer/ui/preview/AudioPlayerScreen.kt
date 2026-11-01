@@ -62,6 +62,9 @@ import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
 import com.github.gbandszxc.goodtvplorer.ui.components.TvChip
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSeekBar
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSpinner
+import com.github.gbandszxc.goodtvplorer.domain.FileInfoBuilder
+import com.github.gbandszxc.goodtvplorer.domain.FileProperty
+import com.github.gbandszxc.goodtvplorer.ui.components.FileInfoDialog
 import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
@@ -91,6 +94,7 @@ fun AudioPreview(
 
     var overlay by remember { mutableStateOf(AudioOverlay.None) }
     var showSleepTimer by remember { mutableStateOf(false) }
+    var showInfoDialog by remember { mutableStateOf(false) }
     var pendingFocus by remember { mutableStateOf<FocusRequester?>(null) }
 
     val playFocus = remember { FocusRequester() }
@@ -103,8 +107,8 @@ fun AudioPreview(
     // 覆盖层或定时弹窗关闭后在下一次组合中恢复焦点，避免在覆盖层仍持有焦点时抢先请求。
     // 弹窗拥有独立窗口，关闭时主窗口的 Compose 焦点整体丢失（实测 0 个 focused 节点），
     // 不显式恢复的话后续按键会被系统安置到任意控件。
-    LaunchedEffect(overlay, showSleepTimer, pendingFocus) {
-        if (overlay == AudioOverlay.None && !showSleepTimer) {
+    LaunchedEffect(overlay, showSleepTimer, showInfoDialog, pendingFocus) {
+        if (overlay == AudioOverlay.None && !showSleepTimer && !showInfoDialog) {
             // 媒体在弹窗/覆盖层打开期间被移除时目标按钮可能已不在组合中，恢复失败则交给系统焦点救援
             runCatching { pendingFocus?.requestFocus() }
             pendingFocus = null
@@ -122,12 +126,12 @@ fun AudioPreview(
         showSleepTimer = false
     }
 
+    BackHandler(enabled = showInfoDialog) { showInfoDialog = false }
     BackHandler(enabled = overlay == AudioOverlay.Cover) { closeOverlay(coverFocus) }
     BackHandler(enabled = overlay == AudioOverlay.Lyrics) { closeOverlay(lyricsButtonFocus) }
-
     Box(Modifier.fillMaxSize().background(TvColors.Background)) {
         Column(Modifier.fillMaxSize().padding(TvSpacing.xxl)) {
-            AudioTopBar(title = title, subtitle = subtitle, onBack = actions.onBack)
+            AudioTopBar(title = title, subtitle = subtitle, onBack = actions.onBack, onInfo = { showInfoDialog = true })
             when {
                 state.loading -> Box(
                     Modifier.weight(1f).fillMaxWidth(),
@@ -196,6 +200,31 @@ fun AudioPreview(
             onDismiss = { closeSleepTimer() },
         )
     }
+    if (showInfoDialog && state.media != null) {
+        val extraProps = buildList {
+            if (audio.durationMs > 0) {
+                add(FileProperty("时长", formatAudioTime(audio.durationMs)))
+            }
+            if (audio.title.isNotBlank()) {
+                add(FileProperty("歌曲", audio.title))
+            }
+            if (audio.artist.isNotBlank()) {
+                add(FileProperty("艺术家", audio.artist))
+            }
+            if (audio.album.isNotBlank()) {
+                add(FileProperty("专辑", audio.album))
+            }
+            add(FileProperty("播放模式", audio.playMode.label))
+        }
+        FileInfoDialog(
+            visible = true,
+            info = FileInfoBuilder.build(
+                item = state.media.item,
+                extraMediaProperties = extraProps,
+            ),
+            onDismissRequest = { showInfoDialog = false },
+        )
+    }
 }
 
 /** 顶栏：返回图标动作 + 标题 + 艺术家/专辑副标题，固定 56dp 高。 */
@@ -204,6 +233,7 @@ private fun AudioTopBar(
     title: String,
     subtitle: String,
     onBack: () -> Unit,
+    onInfo: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().height(TvSizes.toolbar),
@@ -233,6 +263,12 @@ private fun AudioTopBar(
                 )
             }
         }
+        Spacer(Modifier.width(TvSpacing.md))
+        TvActionButton(
+            icon = TvIcons.Info,
+            label = "信息",
+            onClick = onInfo,
+        )
     }
 }
 

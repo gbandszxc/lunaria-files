@@ -94,21 +94,32 @@ object TvIcons {
         )
     }
 
-    val Rewind10: ImageVector by lazy {
+    val Rewind: ImageVector by lazy {
         tvIcon(
-            "TvIcon.Rewind10",
+            "TvIcon.Rewind",
+            filled("M11 19 2 12l9-7v14z"),
+            filled("M22 19 13 12l9-7v14z"),
+        )
+    }
+
+    val FastForward: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.FastForward",
+            filled("M13 19 22 12l-9-7v14z"),
+            filled("M2 19 11 12l-9-7v14z"),
+        )
+    }
+
+    val RotateCcw: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.RotateCcw",
             stroke("M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"),
             stroke("M3 3v5h5"),
         )
     }
 
-    val Forward10: ImageVector by lazy {
-        tvIcon(
-            "TvIcon.Forward10",
-            stroke("M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"),
-            stroke("M21 3v5h-5"),
-        )
-    }
+    val Rewind10: ImageVector get() = Rewind
+    val Forward10: ImageVector get() = FastForward
 
     val Timer: ImageVector by lazy {
         tvIcon(

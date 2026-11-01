@@ -86,10 +86,17 @@ import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+import com.github.gbandszxc.goodtvplorer.data.FileHandle
 import com.github.gbandszxc.goodtvplorer.data.FileItem
+import com.github.gbandszxc.goodtvplorer.data.FileKind
+import com.github.gbandszxc.goodtvplorer.data.SourceKind
+import com.github.gbandszxc.goodtvplorer.domain.FileInfoBuilder
+import com.github.gbandszxc.goodtvplorer.domain.FileProperty
 import com.github.gbandszxc.goodtvplorer.domain.FileSourceDataSource
 import com.github.gbandszxc.goodtvplorer.domain.StreamingMedia
 import com.github.gbandszxc.goodtvplorer.domain.TimedTextCue
+import com.github.gbandszxc.goodtvplorer.ui.components.FileInfoDialog
+import java.util.Locale
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
 import com.github.gbandszxc.goodtvplorer.ui.components.TvChip
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSeekBar
@@ -222,6 +229,7 @@ fun ImageViewer(
     var loaded by remember(state.image) { mutableStateOf(false) }
     var loadError by remember(state.image) { mutableStateOf<String?>(null) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var showInfoDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val imageRequest = remember(state.image) {
         state.image?.let {
@@ -265,7 +273,9 @@ fun ImageViewer(
             heldItems.values.forEach(onThumbnailHidden)
         }
     }
-    BackHandler(enabled = controlsVisible) { controlsVisible = false }
+    BackHandler(enabled = showInfoDialog || controlsVisible) {
+        if (showInfoDialog) showInfoDialog = false else controlsVisible = false
+    }
     Box(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(viewerFocusRequester).focusable()
             .onPreviewKeyEvent { event ->
@@ -377,6 +387,12 @@ fun ImageViewer(
                     )
                     Spacer(Modifier.width(TvSpacing.md))
                     TvChip("${selectedFilmIndex + 1} / ${images.size}")
+                    Spacer(Modifier.width(TvSpacing.md))
+                    TvActionButton(
+                        icon = TvIcons.Info,
+                        label = "信息",
+                        onClick = { showInfoDialog = true },
+                    )
                 }
                 Spacer(Modifier.weight(1f))
                 LazyRow(
@@ -399,6 +415,16 @@ fun ImageViewer(
             }
         }
     }
+        if (showInfoDialog) {
+            val currentItem = images.firstOrNull { it.handle.path == selectedPath }
+            if (currentItem != null) {
+                FileInfoDialog(
+                    visible = true,
+                    info = FileInfoBuilder.build(item = currentItem),
+                    onDismissRequest = { showInfoDialog = false },
+                )
+            }
+        }
 }
 
 @Composable
@@ -472,6 +498,8 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
     val nextPageFocus = remember { FocusRequester() }
     // 正文容器自身是否持焦；按钮持焦时翻页键让位给焦点移动
     var bodyFocused by remember { mutableStateOf(false) }
+    var showInfoDialog by remember { mutableStateOf(false) }
+    BackHandler(enabled = showInfoDialog) { showInfoDialog = false }
     LaunchedEffect(state.loading, state.error) {
         if (state.loading) return@LaunchedEffect
         // 错误态正文不组合，显式聚焦返回按钮，避免平台根级救援的弱可发现性
@@ -500,6 +528,12 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
             )
             Spacer(Modifier.width(TvSpacing.md))
             AutoWrapHint()
+            Spacer(Modifier.width(TvSpacing.md))
+            TvActionButton(
+                icon = TvIcons.Info,
+                label = "信息",
+                onClick = { showInfoDialog = true },
+            )
         }
         when {
             state.loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -601,6 +635,31 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
             }
         }
     }
+    if (showInfoDialog) {
+        val bytes = state.text.toByteArray(Charsets.UTF_8).size.toLong()
+        val textItem = FileItem(
+            name = name,
+            handle = FileHandle("", SourceKind.Local, name),
+            kind = FileKind.Text,
+            size = bytes,
+            modifiedAtMillis = null,
+        )
+        val textLines = state.text.lines().size
+        val textChars = state.text.length
+        val extraProps = listOf(
+            FileProperty("行数", "$textLines 行"),
+            FileProperty("字数", "$textChars 字"),
+            FileProperty("编码", "UTF-8"),
+        )
+        FileInfoDialog(
+            visible = true,
+            info = FileInfoBuilder.build(
+                item = textItem,
+                extraMediaProperties = extraProps,
+            ),
+            onDismissRequest = { showInfoDialog = false },
+        )
+    }
 }
 
 /** 静态“自动换行”提示：chip 外观 + WrapText 图标，不可聚焦、不参与动作序列。 */
@@ -644,12 +703,13 @@ fun VideoPreview(
     onNext: () -> Unit,
     onBack: () -> Unit,
     onRetry: () -> Unit,
+    seekStepSeconds: Int = 10,
 ) = when {
     state.loading -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         TvSpinner(size = PreviewSpinnerSize)
     }
     state.error != null -> VideoErrorPanel(message = state.error, onBack = onBack, onRetry = onRetry)
-    state.media != null -> VideoPlayer(name, state.media, state.timedText, onPrevious, onNext, onBack)
+    state.media != null -> VideoPlayer(name, state.media, state.timedText, onPrevious, onNext, onBack, seekStepSeconds)
     else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -756,6 +816,7 @@ private fun VideoPlayer(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onBack: () -> Unit,
+    seekStepSeconds: Int = 10,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -772,6 +833,8 @@ private fun VideoPlayer(
     var embeddedSubtitle by remember { mutableStateOf("") }
     var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var showInfoDialog by remember { mutableStateOf(false) }
+    var isEnded by remember { mutableStateOf(false) }
     var scaleMode by remember { mutableStateOf(VideoScaleMode.Fit) }
     val playerFocus = remember { FocusRequester() }
     val prevFocus = remember { FocusRequester() }
@@ -794,17 +857,39 @@ private fun VideoPlayer(
             override fun onVideoSizeChanged(newVideoSize: VideoSize) {
                 videoSize = newVideoSize
             }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                val ended = playbackState == Player.STATE_ENDED
+                isEnded = ended
+                if (ended) controlsVisible = true
+            }
         }
-        player.addListener(listener)
         onDispose { player.removeListener(listener); player.release() }
     }
-    LaunchedEffect(player, controlsVisible) {
-        // 呼出时初始焦点显式落在播放/暂停，不依赖 FocusRequester 对后代 BFS 的隐式取值
-        if (controlsVisible) playFocus.requestFocus() else playerFocus.requestFocus()
+    LaunchedEffect(player, controlsVisible, isEnded) {
+        if (isEnded) {
+            controlsVisible = true
+            playFocus.requestFocus()
+        } else if (controlsVisible) {
+            playFocus.requestFocus()
+        } else {
+            playerFocus.requestFocus()
+        }
         while (true) {
-            position = player.currentPosition.coerceAtLeast(0)
-            duration = player.duration.takeIf { it > 0 } ?: 0L
+            val curPos = player.currentPosition.coerceAtLeast(0)
+            val totalDur = player.duration.takeIf { it > 0 } ?: 0L
+            position = curPos
+            duration = totalDur
             playing = player.isPlaying
+            val ended = player.playbackState == Player.STATE_ENDED || (totalDur > 0 && curPos >= totalDur)
+            if (ended != isEnded) {
+                isEnded = ended
+                if (ended) {
+                    controlsVisible = true
+                    // seek 到结尾等场景下焦点已在控制行内，直接把焦点落到重播按钮，
+                    // 避免依赖 LaunchedEffect 重启时序导致焦点滞留在快进按钮上。
+                    runCatching { playFocus.requestFocus() }
+                }
+            }
             error = player.playerError?.let(::playbackErrorMessage)
             delay(250)
         }
@@ -812,7 +897,9 @@ private fun VideoPlayer(
     val subtitle = subtitles.lastOrNull { position >= it.startMs }?.takeIf { position < it.endMs }?.text ?: embeddedSubtitle.takeIf(String::isNotBlank)
     val noSubtitles = subtitles.isEmpty() && embeddedSubtitle.isBlank()
     val effectiveScaleMode = effectiveVideoScaleMode(scaleMode, videoSize)
-    BackHandler(enabled = controlsVisible) { controlsVisible = false }
+    BackHandler(enabled = showInfoDialog || controlsVisible) {
+        if (showInfoDialog) showInfoDialog = false else controlsVisible = false
+    }
     Box(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(playerFocus).focusable()
             .onPreviewKeyEvent { event ->
@@ -820,8 +907,15 @@ private fun VideoPlayer(
                 when {
                     // 收起时 OK 在 KeyUp 消费并呼出：KeyUp 时本 handler 即焦点属主，呼出引发的移焦发生在下一帧重组，
                     // 本次 KeyUp 不会再落入任何按钮，从根上排除「呼出附带触发一次播放/暂停」的可能
-                    event.type == KeyEventType.KeyUp && isOk && !controlsVisible -> { controlsVisible = true; true }
-                    // 展开期间吞掉 KeyDown，KeyUp 交给焦点按钮（现状行为不变）
+                    event.type == KeyEventType.KeyUp && isOk && !controlsVisible -> {
+                        if (isEnded) {
+                            player.seekTo(0)
+                            player.play()
+                        } else {
+                            controlsVisible = true
+                        }
+                        true
+                    }
                     event.type == KeyEventType.KeyDown && isOk -> true
                     event.type == KeyEventType.KeyDown && !controlsVisible && event.key == Key.DirectionLeft -> {
                         onPrevious()
@@ -886,6 +980,25 @@ private fun VideoPlayer(
                 Text(it, color = TvColors.Error, style = TvType.body)
             }
         }
+        if (isEnded) {
+            Row(
+                modifier = Modifier.align(Alignment.Center)
+                    .clip(TvPanelShape)
+                    .background(TvColors.Panel.copy(alpha = 0.92f))
+                    .border(1.dp, TvColors.Focus, TvPanelShape)
+                    .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            ) {
+                Icon(
+                    imageVector = TvIcons.RotateCcw,
+                    contentDescription = null,
+                    tint = TvColors.Focus,
+                    modifier = Modifier.size(28.dp),
+                )
+                Text("播放结束，按确认键重播", color = TvColors.TextPrimary, style = TvType.sectionTitle)
+            }
+        }
         PreviewControlsVisibility(visible = controlsVisible) {
             Column(Modifier.fillMaxSize()) {
                 Row(
@@ -919,15 +1032,25 @@ private fun VideoPlayer(
                         Spacer(Modifier.width(TvSpacing.md))
                         TvChip("未检测到字幕")
                     }
+                    Spacer(Modifier.width(TvSpacing.md))
+                    TvActionButton(
+                        icon = TvIcons.Info,
+                        label = "信息",
+                        onClick = { showInfoDialog = true },
+                        modifier = Modifier.focusProperties {
+                            down = playFocus
+                            up = FocusRequester.Cancel
+                        },
+                    )
                 }
                 Spacer(Modifier.weight(1f))
                 MediaControls(
                     player = player,
                     playing = playing,
+                    isEnded = isEnded,
+                    seekStepSeconds = seekStepSeconds,
                     position = position,
                     duration = duration,
-                    modifier = Modifier.fillMaxWidth()
-                        .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.lg),
                     speed = speed,
                     onSpeed = {
                         speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2f; else -> 1f }
@@ -951,6 +1074,49 @@ private fun VideoPlayer(
             }
         }
     }
+        if (showInfoDialog) {
+            val videoItem = FileItem(
+                name = name,
+                handle = FileHandle(media.source.key, SourceKind.Local, media.item.handle.path),
+                kind = FileKind.Video,
+                size = media.item.size,
+                modifiedAtMillis = media.item.modifiedAtMillis,
+            )
+            val extraProps = buildList {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    add(FileProperty("分辨率", "${videoSize.width} × ${videoSize.height}"))
+                }
+                if (duration > 0) {
+                    add(FileProperty("时长", format(duration)))
+                }
+                player.videoFormat?.sampleMimeType?.let { mime ->
+                    add(FileProperty("视频编码", mime.substringAfterLast('/').uppercase(Locale.ROOT)))
+                }
+                player.videoFormat?.frameRate?.takeIf { it > 0 }?.let { fps ->
+                    add(FileProperty("帧率", "%.2f fps".format(fps)))
+                }
+                player.videoFormat?.bitrate?.takeIf { it > 0 }?.let { bps ->
+                    add(FileProperty("码率", "${bps / 1000} kbps"))
+                }
+                player.audioFormat?.sampleMimeType?.let { mime ->
+                    add(FileProperty("音频编码", mime.substringAfterLast('/').uppercase(Locale.ROOT)))
+                }
+                player.audioFormat?.channelCount?.let { ch ->
+                    add(FileProperty("声道", "$ch 声道"))
+                }
+                player.audioFormat?.sampleRate?.takeIf { it > 0 }?.let { rate ->
+                    add(FileProperty("采样率", "${rate / 1000.0} kHz"))
+                }
+            }
+            FileInfoDialog(
+                visible = true,
+                info = FileInfoBuilder.build(
+                    item = videoItem,
+                    extraMediaProperties = extraProps,
+                ),
+                onDismissRequest = { showInfoDialog = false },
+            )
+        }
 }
 
 @Composable
@@ -977,6 +1143,8 @@ private fun VideoSurface(player: ExoPlayer, mode: VideoScaleMode, videoSize: Vid
 private fun MediaControls(
     player: ExoPlayer,
     playing: Boolean,
+    isEnded: Boolean,
+    seekStepSeconds: Int,
     position: Long,
     duration: Long,
     modifier: Modifier = Modifier,
@@ -997,9 +1165,9 @@ private fun MediaControls(
     backFocus: FocusRequester,
     lastControlsButton: MutableState<FocusRequester>,
 ) {
-    // ±10 秒动作的唯一实现：按钮确认键与进度条左右键共用，保证两条入口步进口径一致
-    val rewind10 = { player.seekTo((position - 10_000).coerceAtLeast(0)) }
-    val forward10 = { player.seekTo((position + 10_000).coerceAtMost(duration)) }
+    val stepMs = seekStepSeconds * 1000L
+    val rewind = { player.seekTo((position - stepMs).coerceAtLeast(0)) }
+    val forward = { player.seekTo((position + stepMs).coerceAtMost(duration)) }
     Column(
         modifier = modifier
             .clip(TvPanelShape)
@@ -1025,9 +1193,9 @@ private fun MediaControls(
                 }.onFocusChanged { if (it.isFocused) lastControlsButton.value = prevFocus },
             )
             TvActionButton(
-                icon = TvIcons.Rewind10,
-                label = "−10 秒",
-                onClick = rewind10,
+                icon = TvIcons.Rewind,
+                label = "−$seekStepSeconds 秒",
+                onClick = rewind,
                 modifier = Modifier.focusRequester(rewind10Focus).focusProperties {
                     left = prevFocus
                     right = playFocus
@@ -1036,9 +1204,18 @@ private fun MediaControls(
                 }.onFocusChanged { if (it.isFocused) lastControlsButton.value = rewind10Focus },
             )
             TvActionButton(
-                icon = if (playing) TvIcons.Pause else TvIcons.Play,
-                label = if (playing) "暂停" else "播放",
-                onClick = { if (player.isPlaying) player.pause() else player.play() },
+                icon = if (isEnded) TvIcons.RotateCcw else if (playing) TvIcons.Pause else TvIcons.Play,
+                label = if (isEnded) "重播" else if (playing) "暂停" else "播放",
+                onClick = {
+                    if (isEnded) {
+                        player.seekTo(0)
+                        player.play()
+                    } else if (player.isPlaying) {
+                        player.pause()
+                    } else {
+                        player.play()
+                    }
+                },
                 modifier = Modifier.focusRequester(playFocus).focusProperties {
                     left = rewind10Focus
                     right = forward10Focus
@@ -1047,9 +1224,9 @@ private fun MediaControls(
                 }.onFocusChanged { if (it.isFocused) lastControlsButton.value = playFocus },
             )
             TvActionButton(
-                icon = TvIcons.Forward10,
-                label = "+10 秒",
-                onClick = forward10,
+                icon = TvIcons.FastForward,
+                label = "+$seekStepSeconds 秒",
+                onClick = forward,
                 modifier = Modifier.focusRequester(forward10Focus).focusProperties {
                     left = playFocus
                     right = nextFocus
@@ -1096,11 +1273,8 @@ private fun MediaControls(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(format(position), color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1)
             Spacer(Modifier.width(TvSpacing.sm))
-            // 进度条左右键在本层 onPreviewKeyEvent（preview 阶段先于 TvSeekBar 内部消费）接管为
-            // 「±10 秒步进 + 焦点移入方向对应的 seek 按钮」。进度条行内无其他可聚焦控件，若由
-            // TvSeekBar 原地消费左右键，焦点将永远无法离开进度条；步进仍随按键生效，落点按钮即
-            // 同一动作的按钮化身，后续可用确认键继续逐次步进。
-            // ↑ 手动拦截回最近聚焦的按钮（默认播放/暂停），↓ 原地；时长未知时不消费左右键（不移出）。
+            var holdStartTime by remember { mutableLongStateOf(0L) }
+            var lastDirectionKey by remember { mutableStateOf<Key?>(null) }
             TvSeekBar(
                 positionMs = position,
                 durationMs = duration,
@@ -1108,28 +1282,42 @@ private fun MediaControls(
                 bufferedMs = player.bufferedPosition,
                 modifier = Modifier.weight(1f).focusRequester(seekFocus)
                     .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) false else when (event.key) {
-                            Key.DirectionUp -> { lastControlsButton.value.requestFocus(); true }
-                            Key.DirectionDown -> true
-                            Key.DirectionLeft -> if (duration > 0) {
-                                rewind10()
-                                rewind10Focus.requestFocus()
-                                true
-                            } else {
-                                false
+                        if (event.type == KeyEventType.KeyUp) {
+                            if (event.key == Key.DirectionLeft || event.key == Key.DirectionRight) {
+                                holdStartTime = 0L
+                                lastDirectionKey = null
                             }
-                            Key.DirectionRight -> if (duration > 0) {
-                                forward10()
-                                forward10Focus.requestFocus()
-                                true
-                            } else {
-                                false
+                            false
+                        } else if (event.type == KeyEventType.KeyDown) {
+                            when (event.key) {
+                                Key.DirectionUp -> {
+                                    lastControlsButton.value.requestFocus()
+                                    true
+                                }
+                                Key.DirectionDown -> true
+                                Key.DirectionLeft, Key.DirectionRight -> {
+                                    if (duration <= 0) return@onPreviewKeyEvent false
+                                    val now = android.os.SystemClock.uptimeMillis()
+                                    if (lastDirectionKey != event.key || holdStartTime == 0L || now - holdStartTime > 600L && event.nativeKeyEvent.repeatCount == 0) {
+                                        holdStartTime = now
+                                        lastDirectionKey = event.key
+                                    }
+                                    val holdDurationMs = (now - holdStartTime).coerceAtLeast(0L)
+                                    val gradientStepMs = when {
+                                        holdDurationMs < 800L -> stepMs
+                                        holdDurationMs < 2000L -> (stepMs * 2).coerceAtLeast(20_000L)
+                                        holdDurationMs < 4000L -> 60_000L
+                                        else -> 120_000L
+                                    }
+                                    val delta = if (event.key == Key.DirectionLeft) -gradientStepMs else gradientStepMs
+                                    player.seekTo((player.currentPosition + delta).coerceIn(0L, duration))
+                                    true
+                                }
+                                else -> false
                             }
-                            else -> false
-                        }
+                        } else false
                     },
             )
-            Spacer(Modifier.width(TvSpacing.sm))
             Text(format(duration), color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1)
         }
     }
