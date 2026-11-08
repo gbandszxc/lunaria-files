@@ -2,6 +2,8 @@ package com.github.gbandszxc.goodtvplorer
 
 import android.content.pm.PackageManager
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
@@ -54,6 +56,7 @@ class SettingsActivityTest {
 
     @Test
     fun initialDisplaySectionIsSelectedAndFocused() {
+        waitForDisplayMenuFocused()
         composeRule
             .onNode(hasText("显示设置") and hasClickAction())
             .assertIsSelected()
@@ -62,6 +65,7 @@ class SettingsActivityTest {
 
     @Test
     fun touchSelectionMovesFocusToTheSelectedSection() {
+        waitForSettingsReady()
         composeRule
             .onNode(hasText("缓存设置") and hasClickAction())
             .performClick()
@@ -71,12 +75,11 @@ class SettingsActivityTest {
 
     @Test
     fun aboutRowsExposeStaticAndActionSemantics() {
-        sendKey(Key.DirectionDown)
-        sendKey(Key.DirectionDown)
-        sendKey(Key.DirectionCenter)
-
+        waitForDisplayMenuFocused()
+        // 侧栏菜单顺序会随功能增减变化（如新增“播放设置”），直接点按“关于”避免依赖 ↓ 次数。
         composeRule
             .onNode(hasText("关于") and hasClickAction())
+            .performClick()
             .assertIsSelected()
 
         sendKey(Key.DirectionRight)
@@ -93,6 +96,8 @@ class SettingsActivityTest {
 
     @Test
     fun fontScaleStepperSupportsDpadBoundariesAndReset() {
+        // 首帧由持久化比例门控，方向键依赖初始焦点已落到“显示设置”菜单。
+        waitForDisplayMenuFocused()
         composeRule
             .onNode(hasText("恢复默认") and hasClickAction())
             .performClick()
@@ -111,7 +116,8 @@ class SettingsActivityTest {
             .assertIsNotEnabled()
 
         composeRule.activityRule.scenario.recreate()
-        composeRule.waitForIdle()
+        // 重建后同样等待持久化比例到达、页面重新组合并恢复初始焦点。
+        waitForDisplayMenuFocused()
         composeRule
             .onNode(hasText("显示设置") and hasClickAction())
             .assertIsFocused()
@@ -145,6 +151,7 @@ class SettingsActivityTest {
 
     @Test
     fun interfaceScaleChangesSettingsDimensionsAndText() {
+        waitForSettingsReady()
         composeRule
             .onNode(hasText("恢复默认") and hasClickAction())
             .performClick()
@@ -181,6 +188,34 @@ class SettingsActivityTest {
             .onNode(hasText("恢复默认") and hasClickAction())
             .performClick()
         waitForScale("100%")
+    }
+
+    /**
+     * 页面组合由 Room 中的持久化缩放比例门控，语义树在首帧之后才出现业务节点，
+     * 因此所有交互与断言前统一等待“显示设置”菜单项就绪。
+     */
+    private fun waitForSettingsReady() {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                composeRule
+                    .onAllNodes(hasText("显示设置") and hasClickAction())
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }.getOrDefault(false)
+        }
+        composeRule.waitForIdle()
+    }
+
+    /** 等待页面就绪并完成初始焦点请求（焦点恢复发生在组合后的效果中）。 */
+    private fun waitForDisplayMenuFocused() {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                composeRule
+                    .onAllNodes(hasText("显示设置") and hasClickAction())
+                    .fetchSemanticsNodes()
+                    .any { it.config.getOrNull(SemanticsProperties.Focused) == true }
+            }.getOrDefault(false)
+        }
     }
 
     private fun sendKey(key: Key) {

@@ -36,6 +36,7 @@ class ConnectionManagementActivityTest {
 
     @Test
     fun smbFormSupportsDpadTraversalWithoutStealingCaretKeys() {
+        waitForScreenReady()
         composeRule.onNodeWithText("添加网络地址").performClick()
         sendKey(Key.DirectionDown)
         composeRule
@@ -85,6 +86,7 @@ class ConnectionManagementActivityTest {
 
     @Test
     fun anonymousToggleHidesCredentialsAndKeepsSaveAvailableWithoutShare() {
+        waitForScreenReady()
         composeRule.onNodeWithText("添加网络地址").performClick()
         composeRule.onNode(hasText("SMB") and hasClickAction()).performClick()
         waitForNameFieldFocus()
@@ -109,6 +111,7 @@ class ConnectionManagementActivityTest {
 
     @Test
     fun saveButtonStaysDisabledUntilHostIsFilled() {
+        waitForScreenReady()
         composeRule.onNodeWithText("添加网络地址").performClick()
         composeRule.onNode(hasText("SMB") and hasClickAction()).performClick()
         waitForNameFieldFocus()
@@ -120,6 +123,7 @@ class ConnectionManagementActivityTest {
 
     @Test
     fun smbDialogStaysInsideViewportWithActionsVisible() {
+        waitForScreenReady()
         composeRule.onNodeWithText("添加网络地址").performClick()
         composeRule.onNode(hasText("SMB") and hasClickAction()).performClick()
         waitForNameFieldFocus()
@@ -140,6 +144,7 @@ class ConnectionManagementActivityTest {
 
     @Test
     fun smbDialogDimensionsAndTextFollowGlobalDisplayScale() {
+        waitForScreenReady()
         val displaySettings = DisplaySettingsRepository(composeRule.activity)
         val density = composeRule.activity.resources.displayMetrics.density
         try {
@@ -186,6 +191,16 @@ class ConnectionManagementActivityTest {
         } finally {
             runBlocking { displaySettings.setFontScale(1f) }
         }
+    }
+
+    /** 页面组合由 Room 中的持久化缩放比例门控，交互前等待标题出现。 */
+    private fun waitForScreenReady() {
+        composeRule.waitUntil(5_000) {
+            runCatching {
+                composeRule.onAllNodes(hasText("连接管理")).fetchSemanticsNodes().isNotEmpty()
+            }.getOrDefault(false)
+        }
+        composeRule.waitForIdle()
     }
 
     private fun field(index: Int) = composeRule.onAllNodes(hasSetTextAction())[index]

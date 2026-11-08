@@ -19,7 +19,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,15 +26,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import com.github.gbandszxc.goodtvplorer.domain.FileSourceImageFetcher
 import com.github.gbandszxc.goodtvplorer.domain.ImageModelKeyer
-import com.github.gbandszxc.goodtvplorer.data.effectiveFontScale
 import com.github.gbandszxc.goodtvplorer.ui.browser.BrowserScreen
 import com.github.gbandszxc.goodtvplorer.ui.components.TvHintHost
 import com.github.gbandszxc.goodtvplorer.ui.components.rememberTvHintState
@@ -45,6 +41,7 @@ import com.github.gbandszxc.goodtvplorer.ui.preview.AudioPreview
 import com.github.gbandszxc.goodtvplorer.ui.preview.ImageViewer
 import com.github.gbandszxc.goodtvplorer.ui.preview.TextPreview
 import com.github.gbandszxc.goodtvplorer.ui.preview.VideoPreview
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvDisplayScale
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvTheme
 import com.github.gbandszxc.goodtvplorer.viewmodel.MainViewModel
 import com.github.gbandszxc.goodtvplorer.viewmodel.Screen
@@ -100,14 +97,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                val density = LocalDensity.current
-                val displayScale = state.fontScale.coerceIn(0.8f, 1.2f)
-                CompositionLocalProvider(
-                    LocalDensity provides Density(
-                        density = density.density * displayScale,
-                        fontScale = effectiveFontScale(displayScale) / displayScale,
-                    ),
-                ) {
+                // 持久化比例到位前只显示主题底色，避免首帧按 100% 组合后再缩放。
+                TvDisplayScale(fontScale = state.fontScale) {
                     BackHandler(onBack = viewModel::goBack)
                     val hint = rememberTvHintState()
                     LaunchedEffect(Unit) { uiMessages.collect { hint.show(it) } }
