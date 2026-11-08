@@ -308,9 +308,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             connectionsStore.all.collectLatest { connections ->
-                browserJob?.cancel()
-                previewJob?.cancel()
-                cancelThumbnailRequests()
+                // 首次发射仅是启动时读到的 SMB 连接清单，此时 sources 里还没有任何旧 SMB 源需要失效；
+                // 若无条件取消，会误伤 openLocal() 同时启动的本地目录列表任务，使浏览器一直停在加载骨架。
+                // 后续连接清单变化时仍有旧 SMB 源，按原逻辑取消并重建。
+                val hadSmbSources = sources.keys.any { it.startsWith("smb:") }
+                if (hadSmbSources) {
+                    browserJob?.cancel()
+                    previewJob?.cancel()
+                    cancelThumbnailRequests()
+                }
                 browserCache.clear()
                 val oldSources = sources.values.filterIsInstance<SmbFileSource>()
                 val oldThumbnailSources = thumbnailSources.values.filterIsInstance<SmbFileSource>()
