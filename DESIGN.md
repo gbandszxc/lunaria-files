@@ -162,6 +162,7 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
 - 字体内置 `0.75` 校准系数，用于把 Android 原始字号校准到电视观看距离下的标准视觉大小；该系数不对用户显示。
 - 根 `Density` 使用 `density = baseDensity.density * displayScale`、`fontScale = effectiveFontScale(displayScale) / displayScale`，其中 `effectiveFontScale = 0.75 * displayScale`，因此 `dp` 与 `sp` 各只缩放一次。
 - `displayScale` 限制在 `0.8f-1.2f`，九档、步长 `5%`，默认 `100%`。
+- 页面必须在 Room 中持久化的比例首次到达后再组合：未就绪时只渲染 `TvColors.Background` 全屏底，不组合业务 UI、不触发焦点请求；禁止先按 `100%` 组合、随后跳到持久化比例。三个 Activity 统一通过 `ui/theme/TvDisplayScale.kt` 的 `TvDisplayScale(fontScale: Float?)` 门控，主页面比例来源为 `MainUiState.fontScale`（`null` 表示未就绪）；设置页内 `+/−` 调整仍实时生效。
 - 页面、组件、普通弹窗一律使用设计基准 `dp/sp`，禁止逐层传递缩放参数或手工乘以 `displayScale`。
 
 ### 5.3 文本溢出与长文件名
@@ -382,7 +383,9 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
 
 - 浏览器模式：视图切换（图标显示“将要切换到的视图”）、刷新、返回上级从上到下排列，顶部留出 `56dp + 16dp` 空间，避免浮出标签遮挡顶栏来源；底部固定连接管理、设置。浏览页不重复“网络位置”，来源切换在顶栏。
 - 网络中心模式：底部固定网络位置（`Link`）、连接管理（`Server`）、设置。
-- Dock 上下按视觉顺序移动，不首尾循环；→ 恢复到主区域最后焦点（来源/顶栏控件/内容区）；← 固定原位。
+- Dock 上下按视觉顺序移动，不首尾循环；← 固定原位。
+- 浏览模式 `→`：顶部“切换视图”动作直接回到顶栏上次焦点（默认“编辑路径”），不先回内容区；其余动作（刷新、返回上级、连接管理、设置）回到主区域最后焦点（来源/顶栏控件/内容区）。
+- 网络中心模式 `→`：所有 Dock 动作仍回到主区域最后焦点。
 - 确认 Dock 动作后，焦点继续停留在原按钮，直到用户再次使用方向键。
 - `TvRailAction` 标签药丸绘制在按钮右侧 `x = 56dp`，使用 `Panel` 底 + `1dp OutlineVariant` + `TvType.meta`，不参与布局，因此不推挤内容。
 
@@ -659,6 +662,8 @@ TvDialog(
     visible, onDismissRequest, title,
     modifier = Modifier, icon = null,
     width = 520.dp, dismissible = true,
+    titleTrailing = null,
+    onPreviewKeyEvent = null,
     content, actions,
 )
 
@@ -671,13 +676,16 @@ TvMenu(
 
 - 使用 `Dialog(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)`；窗口必须设置 `dimAmount = 0`、透明背景、`setWindowAnimations(0)`，并把窗口铺满屏幕；遮罩由组件自绘 `Scrim`，不得使用系统 dim。
 - 面板：居中（`TvDialog`）或右上角（`TvMenu`，顶部 `72dp`、右侧 `24dp`）；`Panel` 底 + `1dp OutlineVariant` + 圆角 `12dp`；`TvDialog` 内边距 `24dp`，`TvMenu` 内边距 `8dp`。
+- `TvDialog` 面板高度上限为“窗口可用高度 - `16dp`”（`TvSpacing.lg`）；正文槽包在 `Column(Modifier.fillMaxWidth().weight(1f, fill = false))` 中，窗口不足时正文先收缩，标题与操作区因此始终可见；窗口富余时正文仍按内容自然高度布局，既有弹窗外观不变。
 - 进入动画：遮罩 `180ms` 线性；面板 `200ms` 展开曲线 + `scale 0.96 → 1` + fade；退出随窗口关闭。
-- `TvDialog` 标题行：可选 `Accent` 图标 `24dp` + `sectionTitle` 标题；标题与正文间距 `20dp`，正文与操作区间距 `20dp`，操作区右对齐、按钮间距 `8dp`。
+- `TvDialog` 标题行：可选 `Accent` 图标 `24dp` + `sectionTitle` 标题；可选 `titleTrailing` 弱提示槽位于标题行右端（默认 `null` 不渲染，不占正文高度）；标题与正文间距 `20dp`，正文与操作区间距 `20dp`，操作区右对齐、按钮间距 `8dp`。
+- `onPreviewKeyEvent`（默认 `null`）挂在弹窗根节点（`fillMaxSize` 的 `BoxWithConstraints`，覆盖面板与自绘遮罩），在焦点链之前接管按键；默认 `null` 时按键行为与既有弹窗完全一致。用于关闭按钮持焦时由上层接管方向键（见 `FileInfoDialog`）。
 - `TvDialog` 默认宽 `520dp`，SMB 表单固定 `560dp`；`dismissOnClickOutside = false`，仅 `Back` 关闭（`dismissible` 控制）。
 - `TvMenu` 默认宽 `340dp`，遮罩可点击关闭；面板内使用 `TvMenuItem`；打开时由调用方把焦点放到当前选中项。
 - 弹窗是独立窗口，可能重置 `LocalDensity`：`TvDialog` / `TvMenu` 必须在创建前捕获已缩放 `Density` 并在内容根部重新 provide，保证 80%-120% 缩放生效。
 - 焦点被困在独立窗口内：关闭前焦点不会落回底层页面；关闭后由调用方恢复触发按钮焦点（排序菜单、音频定时弹窗、音频覆盖层均已显式恢复）。
-- 弹窗整体必须位于视口内，标题与操作区常驻可见；正文超出时由调用方放入滚动容器（SMB 表单正文最大高度 `360dp`）。
+- 弹窗整体必须位于视口内：面板高度上限跟随窗口，正文先收缩并为调用方的滚动容器让出空间，标题与操作区常驻可见（SMB 表单正文最大高度 `360dp`，FileInfoDialog 正文最大 `380dp`）。
+
 ### 10.11 FileInfoDialog（文件信息弹窗）
 
 ```kotlin
@@ -691,9 +699,12 @@ FileInfoDialog(
 
 - 统一基于 `TvDialog` 构建，宽度固定 `560dp`，标题为“文件信息”，图标为 `TvIcons.Info`。
 - 结构：卡片式分块展示“基本信息”与“媒体元信息”，单卡片使用 `Surface` 底色 + `1dp OutlineVariant` 描边 + `8dp` 圆角。
-- 属性行：左侧标签宽 `112dp`（`TextSecondary`，单行），右侧属性值（`TextPrimary`），行内垂直居中对齐（避免中英文字形行高差造成的基线错位），内容区最大高度 `380dp`，超出时纵向滚动。
+- 属性行：左侧标签宽 `112dp`（`TextSecondary`，单行），右侧属性值（`TextPrimary`），行内垂直居中对齐（避免中英文字形行高差造成的基线错位），正文容器上限 `heightIn(max = 380.dp)`，超出时纵向滚动；窗口更矮时由 `TvDialog` 面板上限与正文收缩进一步压缩，仍可滚动阅读。
+- 滚动：使用 `ScrollState`，仅 `KeyEventType.KeyDown` 且内容可滚动（`scrollState.maxValue > 0`）时处理——↑/↓ 每次约 `72dp`，`PageUp`/`PageDown` 翻一屏（取视口高度，未测量时回退 `300dp`），通过 `dispatchRawDelta` 立即滚动；其余按键（含 `KeyUp`、OK、Back）交回默认处理。
+- 关闭按钮始终持焦（打开时请求焦点），滚动由 `TvDialog` 的 `onPreviewKeyEvent` 在 preview 阶段接管，不移动焦点。
+- 可滚动时标题行右侧显示 `TvType.caption` + `TvColors.TextMuted` 的“按 ↑ ↓ 滚动”；正文右侧绘制 `3dp` 指示条（`OutlineVariant` 轨道 + `Accent` 滑块，`TvRadius.pill`，滑块最小 `24dp`），只覆盖绘制、不参与正文布局；不可滚动时提示与指示条都不出现。
 - 媒体信息加载中显示 `TvSpinner(24dp)` + “正在读取媒体元信息…”。
-- 底部操作区为单个高 `48dp` 的 Primary“关闭”纯文字动作按钮（无图标），初始自动持焦，按 OK 或 Back 关闭。
+- 底部操作区为单个高 `48dp` 的 Primary“关闭”纯文字动作按钮（无图标），按 OK 或 Back 关闭。
 
 ### 10.12 稳定 testTag 与语义
 
@@ -709,6 +720,7 @@ FileInfoDialog(
 | `browser-items` | 列表/网格滚动容器 |
 | `preview-panel` / `preview-content` | 快速预览面板 / 内容 |
 | `connection-dialog` | SMB 表单弹窗面板 |
+| `file-info-content` | 文件信息弹窗正文滚动容器 |
 | `smb-anonymous-toggle` | 匿名访问开关 |
 
 关键可访问性文案：本机、网络、排序、编辑路径、搜索当前目录、切换为网格视图、切换为列表视图、刷新、返回上级、连接管理、设置、去配置、缩小界面、放大界面、保存、取消、返回。
