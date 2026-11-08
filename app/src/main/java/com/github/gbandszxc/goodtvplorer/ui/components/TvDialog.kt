@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -65,6 +69,12 @@ private const val PanelEnterMs = 200
  *
  * 仅在 [visible] 时组合 [Dialog]；内容通过捕获的已缩放 [androidx.compose.ui.unit.Density]
  * 重新 provide，保证 80%-120% 显示缩放在独立弹窗窗口内同样生效。
+ *
+ * 面板高度不超过窗口，正文区在窗口不足时收缩（由调用方放入滚动容器）：
+ * 标题与操作区因此始终可见。此外提供两个可选的弹窗内交互扩展：
+ * - [titleTrailing]：标题行右端的弱提示（如滚动提示），默认 null 不渲染；
+ * - [onPreviewKeyEvent]：挂在面板根节点，供标题/操作区持焦时接管方向键（如滚动正文），
+ *   默认 null 时行为与既有弹窗完全一致。
  */
 @Composable
 fun TvDialog(
@@ -75,6 +85,8 @@ fun TvDialog(
     icon: ImageVector? = null,
     width: Dp = 520.dp,
     dismissible: Boolean = true,
+    titleTrailing: (@Composable () -> Unit)? = null,
+    onPreviewKeyEvent: ((KeyEvent) -> Boolean)? = null,
     content: @Composable ColumnScope.() -> Unit,
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -98,6 +110,8 @@ fun TvDialog(
                 modifier = modifier,
                 icon = icon,
                 width = width,
+                titleTrailing = titleTrailing,
+                previewKeyHandler = onPreviewKeyEvent,
                 content = content,
                 actions = actions,
             )
@@ -191,6 +205,8 @@ private fun DialogPanel(
     modifier: Modifier,
     icon: ImageVector?,
     width: Dp,
+    titleTrailing: (@Composable () -> Unit)?,
+    previewKeyHandler: ((KeyEvent) -> Boolean)?,
     content: @Composable ColumnScope.() -> Unit,
     actions: @Composable RowScope.() -> Unit,
 ) {
@@ -215,7 +231,20 @@ private fun DialogPanel(
     )
     val shape = RoundedCornerShape(TvRadius.lg)
 
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .then(
+                if (previewKeyHandler != null) {
+                    Modifier.onPreviewKeyEvent(previewKeyHandler)
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        // 面板高度上限跟随窗口：正文区先收缩、再交出剩余空间，标题与操作区因此始终可见。
+        // 窗口富余时正文仍按内容自然高度布局（weight 的 fill = false），不改变既有弹窗外观。
+        val panelMaxHeight = (maxHeight - TvSpacing.lg).coerceAtLeast(0.dp)
         Box(
             Modifier
                 .matchParentSize()
@@ -225,6 +254,7 @@ private fun DialogPanel(
             modifier = Modifier
                 .align(Alignment.Center)
                 .width(width)
+                .heightIn(max = panelMaxHeight)
                 .then(modifier)
                 .graphicsLayer {
                     alpha = panelProgress
@@ -237,6 +267,7 @@ private fun DialogPanel(
                 .padding(TvSpacing.xxl),
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
             ) {
@@ -253,9 +284,20 @@ private fun DialogPanel(
                     color = TvColors.TextPrimary,
                     style = TvType.sectionTitle,
                 )
+                if (titleTrailing != null) {
+                    Spacer(Modifier.weight(1f))
+                    titleTrailing()
+                }
             }
             Spacer(Modifier.height(TvSpacing.xl))
-            content()
+            // 正文包装成可收缩的 Column：不限制内部固定/最大高度，但会把可用剩余高度传下去，
+            // 让调用方的 heightIn + verticalScroll 在窗口不足时自然变小并产生滚动。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                content = content,
+            )
             Spacer(Modifier.height(TvSpacing.xl))
             Row(
                 modifier = Modifier.fillMaxWidth(),
