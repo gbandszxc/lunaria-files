@@ -286,7 +286,18 @@ private fun SideDock(
         if (browserActionsVisible) {
             val viewLabel = if (browserViewMode == BrowserViewMode.Grid) "切换为列表视图" else "切换为网格视图"
             val viewIcon = if (browserViewMode == BrowserViewMode.Grid) TvIcons.List else TvIcons.Grid
-            DockAction(viewIcon, viewLabel, navigation.view, FocusRequester.Cancel, navigation.refresh, dockRight, navigation, onToggleView)
+            // 切换视图是内容区左键进入 Dock 的落点，右键直接回顶栏上次焦点（默认编辑路径），
+            // 不先落回内容区；其余 Dock 动作右键仍回主区域最后焦点。
+            DockAction(
+                viewIcon,
+                viewLabel,
+                navigation.view,
+                FocusRequester.Cancel,
+                navigation.refresh,
+                navigation.toolbarTarget,
+                navigation,
+                onToggleView,
+            )
             Spacer(Modifier.height(TvSpacing.sm))
             DockAction(TvIcons.RefreshCw, "刷新", navigation.refresh, navigation.view, navigation.back, dockRight, navigation, onRefresh)
             Spacer(Modifier.height(TvSpacing.sm))

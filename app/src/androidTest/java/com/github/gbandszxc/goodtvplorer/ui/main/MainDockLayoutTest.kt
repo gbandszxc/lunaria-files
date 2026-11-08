@@ -110,6 +110,35 @@ class MainDockLayoutTest {
     }
 
     @Test
+    fun viewToggleMovesRightToToolbar() {
+        setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false)
+
+        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.onNodeWithContentDescription("切换为列表视图").assertIsFocused()
+        // 内容区进入 Dock 的落点是切换视图，但右键直接回顶栏而不是内容区。
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
+    }
+
+    @Test
+    fun viewToggleMovesRightToLastToolbarTarget() {
+        setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false)
+
+        composeRule.onNodeWithContentDescription("编辑路径")
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("搜索当前目录").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.onNodeWithContentDescription("切换为列表视图").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("搜索当前目录").assertIsFocused()
+    }
+
+    @Test
     fun listRemainsReachableAfterSwitchingFromAnOffscreenGridItem() {
         setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false, itemCount = 40)
         composeRule.onNodeWithTag("browser-items")
@@ -123,6 +152,9 @@ class MainDockLayoutTest {
             .assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.onNodeWithContentDescription("切换为网格视图").assertIsFocused()
+        // 切换视图右键回顶栏，改由“刷新”右键回到内容区验证列表仍可达。
+        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
 
