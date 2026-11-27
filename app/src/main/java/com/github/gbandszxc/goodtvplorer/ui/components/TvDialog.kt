@@ -185,7 +185,7 @@ fun TvMenu(
                             scaleY = 0.96f + 0.04f * panelProgress
                         }
                         .clip(TvDialogShape)
-                        .tvGlass(TvDialogShape, TvColors.GlassStrong)
+                        .tvGlass(TvDialogShape, TvColors.GlassOverlay)
                         .padding(TvSpacing.sm),
                 ) {
                     content()

@@ -35,7 +35,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,6 +58,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -95,15 +95,16 @@ import com.github.gbandszxc.goodtvplorer.ui.components.TvSpinner
 import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
 import com.github.gbandszxc.goodtvplorer.ui.main.MainFocusNavigation
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvChipShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserPreviewMetadataState
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserSort
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserSortField
@@ -347,7 +348,9 @@ private fun SourceActions(navigation: MainFocusNavigation) {
     // 无内容时来源控件的下行回落到路径，避免焦点停在顶栏。
     val contentDown = if (navigation.contentAvailable) navigation.content else navigation.path
     Row(
-        Modifier.height(TvSizes.toolbar).testTag("source-bar"),
+        Modifier.height(TvSizes.toolbar).testTag("source-bar")
+            .tvGlass(TvPanelShape)
+            .padding(horizontal = TvSpacing.xs),
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -427,7 +430,7 @@ private fun PathField(
         label = "path-border-width",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (focused || editing) TvColors.FocusRing else TvColors.OutlineVariant,
+        targetValue = if (focused || editing) TvColors.FocusRing else Color.Transparent,
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "path-border-color",
     )
@@ -436,7 +439,7 @@ private fun PathField(
         modifier = modifier
             .height(TvSizes.action)
             .clip(TvControlShape)
-            .background(TvColors.Panel)
+            .tvGlass(TvControlShape, tint = TvColors.SurfaceSunken)
             .border(borderWidth, borderColor, TvControlShape)
             .focusProperties {
                 up = navigation.selectedSource
@@ -472,7 +475,7 @@ private fun PathField(
             Icon(
                 imageVector = TvIcons.Folder,
                 contentDescription = null,
-                tint = if (focused || editing) TvColors.Focus else TvColors.Accent,
+                tint = if (focused || editing) TvColors.FocusRing else TvColors.Accent,
                 modifier = Modifier.size(TvSizes.icon),
             )
             if (editing) {
@@ -533,7 +536,7 @@ private fun PathField(
                     Icon(
                         imageVector = TvIcons.Pencil,
                         contentDescription = null,
-                        tint = TvColors.Focus,
+                        tint = TvColors.FocusRing,
                         modifier = Modifier.size(TvSizes.icon),
                     )
                 }
@@ -569,7 +572,7 @@ private fun SearchField(
         label = "search-border-width",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else TvColors.OutlineVariant,
+        targetValue = if (focused) TvColors.FocusRing else Color.Transparent,
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "search-border-color",
     )
@@ -593,7 +596,7 @@ private fun SearchField(
             .width(width)
             .height(TvSizes.action)
             .clip(TvControlShape)
-            .background(TvColors.Panel)
+            .tvGlass(TvControlShape, tint = TvColors.SurfaceSunken)
             .border(borderWidth, borderColor, TvControlShape)
             // 触屏点击容器时把焦点交给内部输入框；折叠态下输入框仍有非零宽度。
             .pointerInput(navigation) {
@@ -665,7 +668,7 @@ private fun SearchField(
         Icon(
             imageVector = TvIcons.Search,
             contentDescription = null,
-            tint = if (focused) TvColors.Focus else TvColors.TextSecondary,
+            tint = if (focused) TvColors.FocusRing else TvColors.TextSecondary,
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = iconStart)
@@ -1092,8 +1095,7 @@ private fun NavigateUpTile(focusModifier: Modifier, initiallyFocused: Boolean, o
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 10f)
-                    .clip(RoundedCornerShape(TvRadius.sm))
-                    .background(if (focused) TvColors.Focus else TvColors.SurfaceSunken),
+                    .background(TvColors.SurfaceSunken, TvChipShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1195,12 +1197,16 @@ private fun FocusSurface(
     val focusRequester = remember { FocusRequester() }
     val motionEnabled = LocalTvMotionEnabled.current
     val background by animateColorAsState(
-        targetValue = if (focused) TvColors.Focus else TvColors.Surface,
+        targetValue = if (focused) TvColors.Focus else TvColors.GlassItem,
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "focus-surface-background",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else TvColors.OutlineVariant,
+        targetValue = when {
+            focused -> TvColors.FocusRing
+            scaleOnFocus -> TvColors.OutlineVariant
+            else -> Color.Transparent
+        },
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "focus-surface-border-color",
     )
@@ -1232,8 +1238,7 @@ private fun FocusSurface(
                 scaleY = scale
             }
             .clip(TvControlShape)
-            .background(background)
-            .border(borderWidth, borderColor, TvControlShape)
+            .tvGlass(TvControlShape, tint = background, edge = borderColor, edgeWidth = borderWidth)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocus()
@@ -1259,8 +1264,7 @@ private fun PreviewPanel(item: FileItem?, thumbnail: File?, metadata: BrowserPre
             .width(TvSizes.previewPanel)
             .fillMaxHeight()
             .testTag("preview-panel")
-            .clip(TvPanelShape)
-            .background(TvColors.Panel)
+            .tvGlass(TvPanelShape)
             .padding(TvSpacing.lg),
     ) {
         Row(
@@ -1305,8 +1309,7 @@ private fun PreviewPanel(item: FileItem?, thumbnail: File?, metadata: BrowserPre
                 metadataMatchesItem && textSnippet != null -> Box(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(TvRadius.md))
-                        .background(TvColors.SurfaceSunken)
+                        .background(TvColors.SurfaceSunken, TvControlShape)
                         .padding(TvSpacing.md),
                 ) {
                     Text(
@@ -1357,9 +1360,8 @@ private fun MediaThumb(
     val model: Any? = thumbnail
     Box(
         modifier
-            .clip(RoundedCornerShape(TvRadius.sm))
-            // 网格卡片聚焦时让缩略图井与卡片同色，避免深色井吞掉深色图标。
-            .background(if (focused) TvColors.Focus else TvColors.SurfaceSunken),
+            .clip(TvChipShape)
+            .background(TvColors.SurfaceSunken),
         contentAlignment = Alignment.Center,
     ) {
         if (model != null) {
@@ -1386,6 +1388,7 @@ private fun LoadingPanel() {
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = TvSizes.rowMin)
+                    .tvGlass(TvControlShape, tint = TvColors.GlassItem, edge = Color.Transparent)
                     .padding(TvSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
@@ -1413,7 +1416,7 @@ private fun LoadingPanel() {
 
 @Composable
 private fun ErrorPanel(cause: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().tvGlass(TvPanelShape), contentAlignment = Alignment.Center) {
         Column(
             Modifier.padding(TvSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1434,7 +1437,7 @@ private fun ErrorPanel(cause: String) {
 
 @Composable
 private fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier) {
-    Box(modifier, contentAlignment = Alignment.Center) {
+    Box(modifier.tvGlass(TvPanelShape), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
@@ -1453,7 +1456,7 @@ private fun EmptyState(icon: ImageVector, title: String, body: String, modifier:
 
 @Composable
 private fun SearchingState(modifier: Modifier) {
-    Box(modifier, contentAlignment = Alignment.Center) {
+    Box(modifier.tvGlass(TvPanelShape), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),

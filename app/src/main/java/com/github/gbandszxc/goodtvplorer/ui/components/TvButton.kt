@@ -266,6 +266,7 @@ private fun TvActionButtonImpl(
  * 竖向 Dock 使用的图标动作。
  *
  * 按钮本体固定 48dp；标签在按钮右侧（x = 56dp）独立绘制，不推挤 Dock 或内容区。
+ * [labelOffsetY] 仅调整标签的垂直位置。
  */
 @Composable
 fun TvRailAction(
@@ -275,6 +276,7 @@ fun TvRailAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     selected: Boolean = false,
+    labelOffsetY: Dp = 0.dp,
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
     val density = LocalDensity.current
@@ -337,7 +339,7 @@ fun TvRailAction(
             Modifier
                 .align(AbsoluteAlignment.CenterLeft)
                 .wrapContentSize(AbsoluteAlignment.CenterLeft, unbounded = true)
-                .absoluteOffset(x = 56.dp)
+                .absoluteOffset(x = 56.dp, y = labelOffsetY)
                 .size(width = pillWidth, height = pillHeight)
                 .graphicsLayer { alpha = labelAlpha }
                 .then(pillGlass)

@@ -3,13 +3,13 @@ package com.github.gbandszxc.goodtvplorer.ui.main
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -38,11 +39,14 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.github.gbandszxc.goodtvplorer.data.SmbConnectionInfo
@@ -55,11 +59,15 @@ import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvDockShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvBackdrop
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserViewMode
 
 /** 网络中心连接行高度（规格要求 64dp）。 */
@@ -176,7 +184,7 @@ internal fun MainDockLayout(
         if (showNetworkHub) navigation.contentAvailable = true
     }
     Row(
-        Modifier.fillMaxSize().testTag("main-layout").background(TvColors.Background),
+        Modifier.fillMaxSize().testTag("main-layout").tvBackdrop(),
     ) {
         SideDock(
             onNetworkHub,
@@ -220,6 +228,9 @@ private fun TopDock(
     Row(
         Modifier.fillMaxWidth().height(TvSizes.toolbar)
             .testTag("source-bar")
+            .wrapContentWidth(Alignment.Start)
+            .tvGlass(TvPanelShape)
+            .padding(horizontal = TvSpacing.xs)
             .focusRestorer(fallback = navigation.selectedSource)
             .focusGroup(),
         horizontalArrangement = Arrangement.Start,
@@ -272,20 +283,37 @@ private fun SideDock(
     onBack: () -> Unit,
     navigation: MainFocusNavigation,
     showNetworkHub: Boolean,
-) {
+) = BoxWithConstraints(Modifier.zIndex(2f)) {
     val browserActionsVisible = browserViewMode != null
     val dockRight = navigation.mainTarget(showNetworkHub)
+    val availableHeightPx = constraints.maxHeight
     Column(
         Modifier.width(TvSizes.dock).fillMaxHeight().testTag("main-dock")
-            // 聚焦时右侧浮出的标签药丸要绘制在内容区之上。
-            .zIndex(2f)
-            .background(TvColors.Panel).padding(vertical = TvSpacing.lg)
+            // 层级由外层控制，聚焦标签可绘制到右侧内容区。
+            .padding(horizontal = TvSpacing.xs, vertical = TvSpacing.sm)
+            .tvGlass(TvDockShape, tint = TvColors.GlassDock)
+            .padding(vertical = TvSpacing.sm)
             .focusGroup(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (browserActionsVisible) {
+            val density = LocalDensity.current
+            val nominalInset = with(density) {
+                (TvSizes.toolbar.roundToPx() + 2 * TvSpacing.lg.roundToPx() - 2 * TvSpacing.sm.roundToPx()).toDp()
+            }
+            val topInset = with(density) {
+                val spacing = TvSpacing.sm.roundToPx()
+                val dockPadding = 4 * spacing
+                val actionsHeight = 5 * TvSizes.action.roundToPx() + 3 * spacing
+                // 短屏优先保留五个操作和现有间距，剩余高度才用于顶部留白。
+                val available = (availableHeightPx - dockPadding - actionsHeight).coerceAtLeast(0)
+                available.toDp()
+            }.coerceAtMost(nominalInset)
+            Spacer(Modifier.height(topInset))
             val viewLabel = if (browserViewMode == BrowserViewMode.Grid) "切换为列表视图" else "切换为网格视图"
             val viewIcon = if (browserViewMode == BrowserViewMode.Grid) TvIcons.List else TvIcons.Grid
+            // 浮签向上避开首行文件名，短屏缩减留白时同步减少偏移。
+            val labelLift = 16.dp
             // 切换视图是内容区左键进入 Dock 的落点，右键直接回顶栏上次焦点（默认编辑路径），
             // 不先落回内容区；其余 Dock 动作右键仍回主区域最后焦点。
             DockAction(
@@ -297,6 +325,7 @@ private fun SideDock(
                 navigation.toolbarTarget,
                 navigation,
                 onToggleView,
+                labelOffsetY = -(topInset - nominalInset + labelLift).coerceIn(0.dp, labelLift),
             )
             Spacer(Modifier.height(TvSpacing.sm))
             DockAction(TvIcons.RefreshCw, "刷新", navigation.refresh, navigation.view, navigation.back, dockRight, navigation, onRefresh)
@@ -343,6 +372,7 @@ private fun DockAction(
     right: FocusRequester,
     navigation: MainFocusNavigation,
     onClick: () -> Unit,
+    labelOffsetY: Dp = 0.dp,
 ) {
     TvRailAction(
         icon = icon,
@@ -361,6 +391,7 @@ private fun DockAction(
             }
             .focusRequester(requester)
             .onFocusChanged { navigation.focusDock(requester, it.isFocused) },
+        labelOffsetY = labelOffsetY,
     )
 }
 
@@ -376,7 +407,11 @@ private fun NetworkHub(
         ?: connections.firstOrNull()?.id
     if (connections.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(TvSpacing.lg)) {
+            Column(
+                Modifier.tvGlass(TvPanelShape).padding(TvSpacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.lg),
+            ) {
                 Text("尚未配置 SMB / NAS", color = TvColors.TextPrimary, style = TvType.sectionTitle)
                 Text("添加连接后即可浏览网络媒体库。", color = TvColors.TextSecondary, style = TvType.body)
                 TvActionButton(
@@ -430,7 +465,7 @@ private fun NetworkHub(
 
 /**
  * 网络中心连接行：Server 图标 + 名称/目标，整行作为单一焦点目标。
- * 聚焦时琥珀底 + 2dp FocusRing，与浏览页列表行保持同一视觉语言。
+ * 聚焦时使用蓝色填充和 2dp 焦点描边，与浏览页列表行保持一致。
  */
 @Composable
 private fun ConnectionRow(
@@ -444,12 +479,12 @@ private fun ConnectionRow(
     val name = connection.name
     val target = connection.displayTarget()
     val background by animateColorAsState(
-        targetValue = if (focused) TvColors.Focus else TvColors.Surface,
+        targetValue = if (focused) TvColors.Focus else TvColors.GlassItem,
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "connection-row-background",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else TvColors.OutlineVariant,
+        targetValue = if (focused) TvColors.FocusRing else Color.Transparent,
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "connection-row-border-color",
     )
@@ -457,8 +492,8 @@ private fun ConnectionRow(
         modifier = focusModifier
             .height(ConnectionRowHeight)
             .clip(TvControlShape)
-            .background(background)
-            .border(if (focused) 2.dp else 1.dp, borderColor, TvControlShape)
+            .tvGlass(TvControlShape, tint = background)
+            .border(2.dp, borderColor, TvControlShape)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
