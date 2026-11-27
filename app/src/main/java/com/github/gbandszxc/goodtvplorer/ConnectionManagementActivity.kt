@@ -4,8 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -39,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -73,10 +69,12 @@ import com.github.gbandszxc.goodtvplorer.ui.components.TvToggle
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvDisplayScale
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvTheme
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvBackdrop
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 import java.util.UUID
 import kotlinx.coroutines.launch
 
@@ -171,18 +169,17 @@ private fun ConnectionManagementScreen(
         if (adding || editing != null) SmbFormState(editing) else null
     }
     val showingForm = adding || editing != null
-    val rowShape = RoundedCornerShape(TvRadius.md)
 
     Column(
         Modifier
             .fillMaxSize()
-            .background(TvColors.Background)
+            .tvBackdrop()
             .padding(36.dp),
         verticalArrangement = Arrangement.spacedBy(TvSpacing.xl),
     ) {
         // 顶栏：返回动作在左，标题紧随其后；整行仍从 36dp 横向内边距开始。
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().tvGlass(TvPanelShape, tint = TvColors.GlassItem),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
         ) {
@@ -210,6 +207,9 @@ private fun ConnectionManagementScreen(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = "当前暂无网络连接",
+                    modifier = Modifier
+                        .tvGlass(TvPanelShape)
+                        .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
                     color = TvColors.TextSecondary,
                     style = TvType.sectionTitle,
                 )
@@ -224,7 +224,6 @@ private fun ConnectionManagementScreen(
                 connections.forEach { connection ->
                     ConnectionRow(
                         connection = connection,
-                        shape = rowShape,
                         onEdit = { editing = connection },
                         onDelete = { deleting = connection },
                     )
@@ -378,7 +377,6 @@ private fun ConnectionManagementScreen(
 @Composable
 private fun ConnectionRow(
     connection: SmbConnectionInfo,
-    shape: RoundedCornerShape,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -386,9 +384,7 @@ private fun ConnectionRow(
         Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = ConnectionRowMinHeight)
-            .clip(shape)
-            .background(TvColors.Surface)
-            .border(1.dp, TvColors.OutlineVariant, shape)
+            .tvGlass(TvPanelShape)
             .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),

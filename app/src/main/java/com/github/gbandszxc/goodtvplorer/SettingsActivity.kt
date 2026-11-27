@@ -10,7 +10,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -75,15 +73,19 @@ import com.github.gbandszxc.goodtvplorer.ui.components.rememberTvHintState
 import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
 import com.github.gbandszxc.goodtvplorer.ui.components.tvTabClick
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvChipShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvDisplayScale
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvTheme
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvBackdrop
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 import kotlinx.coroutines.launch
 
 /** 侧栏宽度（规格要求 240dp，非通用 token）。 */
@@ -171,13 +173,13 @@ private fun SettingsScreen(
 
     LaunchedEffect(Unit) { displayMenuFocus.requestFocus() }
 
-    Box(Modifier.fillMaxSize().background(TvColors.Background)) {
+    Box(Modifier.fillMaxSize().tvBackdrop()) {
         Row(Modifier.fillMaxSize()) {
             Column(
                 Modifier
                     .width(SettingsSidebarWidth)
                     .fillMaxHeight()
-                    .background(TvColors.Panel)
+                    .tvGlass(TvPanelShape, tint = TvColors.GlassStrong)
                     .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.xxxl),
             ) {
                 Text(
@@ -230,7 +232,7 @@ private fun SettingsScreen(
                 )
             }
 
-            Box(Modifier.width(1.dp).fillMaxHeight().background(TvColors.OutlineVariant))
+            Spacer(Modifier.width(1.dp))
 
             Column(
                 Modifier
@@ -309,11 +311,10 @@ private fun SettingsMenuItem(
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(TvRadius.md)
     val background by animateColorAsState(
         targetValue = when {
             focused -> TvColors.Focus
-            selected -> TvColors.Surface
+            selected -> TvColors.GlassBlue
             else -> Color.Transparent
         },
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
@@ -338,14 +339,20 @@ private fun SettingsMenuItem(
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "$text-border-color",
     )
+    val surface = if (selected || background != Color.Transparent || borderWidth > 0.dp) {
+        Modifier.tvGlass(
+            TvControlShape,
+            tint = background,
+            edge = borderColor.takeIf { !selected || borderWidth > 0.dp },
+            edgeWidth = if (borderWidth > 0.dp) borderWidth else 1.dp,
+        )
+    } else Modifier
 
     Row(
         modifier
             .fillMaxWidth()
             .height(SettingsMenuItemHeight)
-            .clip(shape)
-            .background(background)
-            .border(borderWidth, borderColor, shape)
+            .then(surface)
             .then(if (rightFocus == null) Modifier else Modifier.focusProperties { right = rightFocus })
             .focusRequester(focusRequester)
             .onFocusChanged { focused = it.isFocused }
@@ -590,14 +597,11 @@ private fun SettingsGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(TvRadius.md)
     Column(
         modifier
             .fillMaxWidth()
             .focusGroup()
-            .clip(shape)
-            .background(TvColors.Surface)
-            .border(1.dp, TvColors.OutlineVariant, shape)
+            .tvGlass(TvPanelShape)
             .padding(TvSpacing.xs),
         content = content,
     )
@@ -629,7 +633,6 @@ private fun SettingsRow(
     val interactive = onClick != null
     val active = interactive && enabled
     val isFocused = interactive && focused
-    val shape = RoundedCornerShape(TvRadius.sm)
     val disabledAlpha = 0.45f
 
     val background by animateColorAsState(
@@ -675,6 +678,14 @@ private fun SettingsRow(
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "$title-border-color",
     )
+    val surface = if (background != Color.Transparent || borderWidth > 0.dp) {
+        Modifier.tvGlass(
+            TvChipShape,
+            tint = background,
+            edge = borderColor,
+            edgeWidth = borderWidth,
+        )
+    } else Modifier
     // 操作行禁用时保持可聚焦并完整显示焦点样式，确认是否生效交由 tvClickable 的 enabled 决定。
     val interactionModifier = when {
         !interactive -> Modifier
@@ -688,9 +699,7 @@ private fun SettingsRow(
         modifier
             .fillMaxWidth()
             .heightIn(min = SettingsRowMinHeight)
-            .clip(shape)
-            .background(background)
-            .border(borderWidth, borderColor, shape)
+            .then(surface)
             .then(interactionModifier)
             .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
