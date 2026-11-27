@@ -4,15 +4,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -25,7 +22,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -33,15 +29,17 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvFocusGlass
 import kotlin.math.roundToLong
 
 /** 遥控器左右键步进 seek 的步长（毫秒），与音频页现状一致。 */
@@ -59,8 +57,8 @@ private val SeekBarThumbFocused = 8.dp
 /**
  * 音 / 视频共用的遥控器进度条（自绘，无 Material 指示器）。
  *
- * - 轨道 8dp 全圆角：静止 OutlineVariant、缓冲 SurfaceRaised、进度 Accent（聚焦 Focus）。
- * - 滑块 12dp（聚焦 16dp），聚焦时 2dp FocusRing 描边 + Surface 背景。
+ * - 轨道 8dp 全圆角：底轨 OutlineVariant、缓冲 Outline，进度 Accent（聚焦 FocusRing）。
+ * - 滑块 12dp（聚焦 16dp），深色填充，聚焦时使用 2dp FocusRing 描边。
  * - 触屏：点击立即 onSeek；水平拖动只预览（dragging/previewMs），松手提交，取消不提交。
  * - 遥控器：KeyDown 左右按 10 秒步进并消费；durationMs <= 0 时不消费方向键、不响应触屏。
  */
@@ -78,19 +76,8 @@ fun TvSeekBar(
     var dragging by remember { mutableStateOf(false) }
     var previewMs by remember { mutableLongStateOf(positionMs) }
 
-    val shape = RoundedCornerShape(TvRadius.md)
-    val borderWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else 1.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "seek-border-width",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else TvColors.OutlineVariant,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "seek-border-color",
-    )
     val progressColor by animateColorAsState(
-        targetValue = if (focused) TvColors.Focus else TvColors.Accent,
+        targetValue = if (focused) TvColors.FocusRing else TvColors.Accent,
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "seek-progress-color",
     )
@@ -103,6 +90,10 @@ fun TvSeekBar(
         },
         label = "seek-thumb-radius",
     )
+    val density = LocalDensity.current
+    val thumbStroke = remember(density, focused) {
+        with(density) { Stroke(width = if (focused) 2.dp.toPx() else 1.dp.toPx()) }
+    }
 
     val displayPosition = if (dragging) previewMs else positionMs
     val progressFraction = if (durationMs <= 0) 0f else (displayPosition.toFloat() / durationMs).coerceIn(0f, 1f)
@@ -111,9 +102,13 @@ fun TvSeekBar(
     Box(
         modifier = modifier
             .height(TvSizes.action)
-            .clip(shape)
-            .background(if (focused) TvColors.Surface else Color.Transparent)
-            .border(borderWidth, borderColor, shape)
+            .clip(TvControlShape)
+            .tvFocusGlass(
+                shape = TvControlShape,
+                focused = focused,
+                tint = TvColors.GlassItem,
+                focusedTint = TvColors.GlassStrong,
+            )
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .semantics { contentDescription = "播放进度，左右键或触屏拖动调整" }
@@ -173,7 +168,7 @@ fun TvSeekBar(
             )
             if (bufferedFraction > 0f) {
                 drawRoundRect(
-                    color = TvColors.SurfaceRaised,
+                    color = TvColors.Outline,
                     topLeft = Offset(inset, trackTop),
                     size = Size(trackWidth * bufferedFraction, trackHeight),
                     cornerRadius = cornerRadius,
@@ -191,12 +186,12 @@ fun TvSeekBar(
                 val radius = thumbRadius.toPx()
                 val centerX = inset + trackWidth * progressFraction
                 val center = Offset(centerX, size.height / 2f)
-                drawCircle(color = TvColors.Surface, radius = radius, center = center)
+                drawCircle(color = TvColors.Panel, radius = radius, center = center)
                 drawCircle(
-                    color = if (focused) TvColors.FocusRing else TvColors.OutlineVariant,
+                    color = if (focused) TvColors.FocusRing else TvColors.Accent,
                     radius = radius,
                     center = center,
-                    style = Stroke(width = if (focused) 2.dp.toPx() else 1.dp.toPx()),
+                    style = thumbStroke,
                 )
             }
         }

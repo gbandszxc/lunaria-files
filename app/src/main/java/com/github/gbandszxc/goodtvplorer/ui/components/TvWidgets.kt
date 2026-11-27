@@ -1,6 +1,7 @@
 package com.github.gbandszxc.goodtvplorer.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -15,7 +16,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
@@ -49,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -77,12 +78,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvChipShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPillShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvFocusGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 import kotlinx.coroutines.delay
 
 /** 元信息行图标尺寸（规格要求 18dp，非通用 token）。 */
@@ -127,27 +133,10 @@ fun TvToggle(
     val trackHeight = ToggleTrackHeight
     val thumbSize = ToggleThumbSize
     val edgePadding = ToggleEdgePadding
-    val pill = RoundedCornerShape(TvRadius.pill)
-
-    val trackColor by androidx.compose.animation.animateColorAsState(
-        targetValue = if (checked) TvColors.Accent else TvColors.SurfaceRaised,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "tv-toggle-track",
-    )
-    val thumbColor by androidx.compose.animation.animateColorAsState(
-        targetValue = if (checked) TvColors.Panel else TvColors.TextSecondary,
+    val thumbColor by animateColorAsState(
+        targetValue = if (checked) TvColors.OnFocus else TvColors.TextSecondary,
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "tv-toggle-thumb",
-    )
-    val ringWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else 1.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "tv-toggle-ring-width",
-    )
-    val ringColor by androidx.compose.animation.animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else TvColors.OutlineVariant,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "tv-toggle-ring-color",
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) trackWidth - thumbSize - edgePadding else edgePadding,
@@ -187,17 +176,14 @@ fun TvToggle(
             modifier = Modifier
                 .width(trackWidth)
                 .height(trackHeight)
-                .clip(pill)
-                .background(trackColor)
-                .border(ringWidth, ringColor, pill),
+                .tvFocusGlass(TvPillShape, focused, tint = if (checked) TvColors.Focus else TvColors.GlassPanel),
         ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .offset(x = thumbOffset)
                     .size(thumbSize)
-                    .clip(pill)
-                    .background(thumbColor),
+                    .background(thumbColor, TvPillShape),
             )
         }
         Text(
@@ -213,7 +199,7 @@ fun TvToggle(
  * 自绘输入框：`BasicTextField` + 自定义容器装饰。
  *
  * label 默认在容器上方；`inlineLabel = true` 时改为在 56dp 容器内两行显示。
- * 容器 56dp 高、SurfaceSunken 底、1dp Outline 描边、聚焦 2dp FocusRing。
+ * 容器 56dp 高、烟灰玻璃填充，聚焦使用 2dp FocusRing 描边。
  * `BasicTextField` 自带 SetText 语义，仪器测试可通过 `hasSetTextAction()` 命中。
  *
  * @param modifier 作用在真正获得焦点的 [BasicTextField] 上，
@@ -237,19 +223,7 @@ fun TvTextField(
     singleLine: Boolean = true,
     inlineLabel: Boolean = false,
 ) {
-    val motionEnabled = LocalTvMotionEnabled.current
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(TvRadius.sm)
-    val borderWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else 1.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "tv-text-field-border-width",
-    )
-    val borderColor by androidx.compose.animation.animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else TvColors.Outline,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "tv-text-field-border-color",
-    )
 
     Column(containerModifier.graphicsLayer { alpha = if (enabled) 1f else 0.45f }) {
         if (!inlineLabel && label.isNotBlank()) {
@@ -267,9 +241,8 @@ fun TvTextField(
                 // 内联标签占用了容器内的第一行，整体高度收紧到 52dp；
                 // 12dp 垂直内边距仍能把 label + 输入行完整容纳在裁剪范围内。
                 .height(if (inlineLabel) 52.dp else 56.dp)
-                .clip(shape)
-                .background(TvColors.SurfaceSunken)
-                .border(borderWidth, borderColor, shape),
+                .clip(TvChipShape)
+                .tvFocusGlass(TvChipShape, focused, tint = TvColors.GlassStrong, edge = TvColors.Outline),
             contentAlignment = Alignment.CenterStart,
         ) {
             BasicTextField(
@@ -349,18 +322,15 @@ fun TvChip(
     modifier: Modifier = Modifier,
     accent: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(TvRadius.sm)
     Box(
         modifier = modifier
-            .clip(shape)
-            .background(TvColors.SurfaceSunken)
-            .border(1.dp, TvColors.OutlineVariant, shape)
+            .tvGlass(TvChipShape, TvColors.GlassOverlay)
             .padding(horizontal = TvSpacing.sm, vertical = TvSpacing.xs),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            color = if (accent) TvColors.Accent else TvColors.TextSecondary,
+            color = if (accent) TvColors.FocusRing else TvColors.TextSecondary,
             style = TvType.caption,
             maxLines = 1,
         )
@@ -384,24 +354,29 @@ fun TvSpinner(
                 repeatMode = RepeatMode.Restart,
             ),
             label = "tv-spinner-angle",
-        ).value
-    } else {
-        0f
-    }
-    Canvas(modifier.size(size)) {
-        val strokeWidth = SpinnerStroke.toPx()
-        val diameter = kotlin.math.min(this.size.width, this.size.height)
-        val inset = strokeWidth / 2f
-        drawArc(
-            color = TvColors.Accent,
-            startAngle = angle,
-            sweepAngle = 270f,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(diameter - strokeWidth, diameter - strokeWidth),
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
         )
+    } else {
+        null
     }
+    Box(modifier.size(size).drawWithCache {
+        val strokeWidth = SpinnerStroke.toPx()
+        val diameter = minOf(this.size.width, this.size.height) - strokeWidth
+        if (diameter <= 0f) return@drawWithCache onDrawBehind {}
+        val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+        val arcSize = Size(diameter, diameter)
+        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+        onDrawBehind {
+            drawArc(
+                color = TvColors.Accent,
+                startAngle = angle?.value ?: 0f,
+                sweepAngle = 270f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = stroke,
+            )
+        }
+    })
 }
 
 /** 自绘进度条（替换 Material LinearProgressIndicator）。 */
@@ -411,17 +386,13 @@ fun TvProgressBar(
     modifier: Modifier = Modifier,
     focused: Boolean = false,
 ) {
-    Canvas(modifier.fillMaxWidth().height(8.dp)) {
+    val glassTrack = remember { Modifier.tvGlass(TvPillShape, TvColors.GlassStrong) }
+    Canvas(modifier.fillMaxWidth().height(8.dp).then(glassTrack)) {
         val fraction = progress.coerceIn(0f, 1f)
-        val cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
-        drawRoundRect(
-            color = TvColors.OutlineVariant,
-            size = size,
-            cornerRadius = cornerRadius,
-        )
+        val cornerRadius = CornerRadius(size.height / 2f)
         if (fraction > 0f) {
             drawRoundRect(
-                color = if (focused) TvColors.Focus else TvColors.Accent,
+                color = if (focused) TvColors.FocusRing else TvColors.Accent,
                 size = Size(size.width * fraction, size.height),
                 cornerRadius = cornerRadius,
             )
@@ -443,32 +414,37 @@ fun TvSkeleton(modifier: Modifier = Modifier) {
                 repeatMode = RepeatMode.Restart,
             ),
             label = "tv-skeleton-phase",
-        ).value
+        )
     } else {
-        0f
+        null
     }
-    Canvas(modifier) {
-        val cornerRadius = CornerRadius(TvRadius.sm.toPx(), TvRadius.sm.toPx())
-        if (!motionEnabled || size.width <= 0f) {
-            drawRoundRect(
-                color = TvColors.SurfaceRaised,
-                size = size,
-                cornerRadius = cornerRadius,
+    Box(modifier.drawWithCache {
+        val cornerRadius = CornerRadius(TvRadius.sm.toPx())
+        val shimmer = if (phase != null && size.width > 0f) {
+            Brush.linearGradient(
+                colors = listOf(TvColors.Surface, TvColors.SurfaceRaised, TvColors.Surface),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
             )
         } else {
-            val sweepStart = (phase * 2f - 1f) * size.width
-            val sweepEnd = phase * 2f * size.width
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(TvColors.Surface, TvColors.SurfaceRaised, TvColors.Surface),
-                    start = Offset(sweepStart, 0f),
-                    end = Offset(sweepEnd, size.height),
-                ),
-                size = size,
-                cornerRadius = cornerRadius,
-            )
+            null
         }
-    }
+        onDrawBehind {
+            if (shimmer == null || phase == null) {
+                drawRoundRect(color = TvColors.SurfaceRaised, cornerRadius = cornerRadius)
+            } else {
+                val sweepStart = (phase.value * 2f - 1f) * size.width
+                translate(left = sweepStart) {
+                    drawRoundRect(
+                        brush = shimmer,
+                        topLeft = Offset(-sweepStart, 0f),
+                        size = size,
+                        cornerRadius = cornerRadius,
+                    )
+                }
+            }
+        }
+    })
 }
 
 /** 图标 + 元信息文本行，间距 8dp。 */
@@ -549,7 +525,6 @@ fun TvHintHost(
     val slidePx = with(density) { 12.dp.roundToPx() }
     val enterMs = if (motionEnabled) TvMotion.scrimMs else 0
     val exitMs = if (motionEnabled) TvMotion.collapseMs else 0
-    val pill = RoundedCornerShape(TvRadius.pill)
 
     Box(modifier = modifier, contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(
@@ -567,9 +542,7 @@ fun TvHintHost(
         ) {
             Box(
                 modifier = Modifier
-                    .clip(pill)
-                    .background(TvColors.Panel)
-                    .border(1.dp, TvColors.OutlineVariant, pill)
+                    .tvGlass(TvPillShape, TvColors.GlassOverlay)
                     .padding(horizontal = TvSpacing.lg, vertical = TvHintVerticalPadding),
             ) {
                 Text(
@@ -597,14 +570,7 @@ fun TvMenuItem(
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(TvRadius.md)
-
-    val background by androidx.compose.animation.animateColorAsState(
-        targetValue = if (focused) TvColors.Focus else Color.Transparent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "tv-menu-item-background",
-    )
-    val contentColor by androidx.compose.animation.animateColorAsState(
+    val contentColor by animateColorAsState(
         targetValue = when {
             focused -> TvColors.OnFocus
             selected -> TvColors.Accent
@@ -613,23 +579,18 @@ fun TvMenuItem(
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "tv-menu-item-content",
     )
-    val ringWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else 0.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "tv-menu-item-ring-width",
-    )
-    val ringColor by androidx.compose.animation.animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else Color.Transparent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "tv-menu-item-ring-color",
-    )
 
     Row(
         modifier = modifier
             .height(TvMenuItemHeight)
-            .clip(shape)
-            .background(background)
-            .border(ringWidth, ringColor, shape)
+            .clip(TvControlShape)
+            .tvFocusGlass(
+                shape = TvControlShape,
+                focused = focused,
+                tint = if (selected) TvColors.GlassBlue else Color.Transparent,
+                focusedTint = TvColors.Focus,
+                edgeWidth = 0.dp,
+            )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused }
             .focusable()

@@ -2,7 +2,6 @@ package com.github.gbandszxc.goodtvplorer.ui.components
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,7 +21,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -38,10 +35,12 @@ import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.goodtvplorer.domain.FileInfoModel
 import com.github.gbandszxc.goodtvplorer.domain.FileProperty
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPillShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 
 /** 方向键单次滚动步长：约 2-3 行属性，遥控器逐段阅读时既有推进感又不丢上下文。 */
 private val ScrollStep = 72.dp
@@ -134,15 +133,13 @@ fun FileInfoDialog(
                         .testTag("file-info-content"),
                     verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
                 ) {
-                    PropertyCard("基本信息", info.basicProperties)
+                    PropertySection("基本信息", info.basicProperties)
 
                     if (loading) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(TvRadius.md))
-                                .background(TvColors.Surface)
-                                .border(1.dp, TvColors.OutlineVariant, RoundedCornerShape(TvRadius.md))
+                                .tvGlass(TvControlShape, TvColors.GlassItem, edgeWidth = 0.dp)
                                 .padding(TvSpacing.lg),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
@@ -155,13 +152,13 @@ fun FileInfoDialog(
                             )
                         }
                     } else if (info.mediaProperties.isNotEmpty()) {
-                        PropertyCard("媒体元信息", info.mediaProperties)
+                        PropertySection("媒体元信息", info.mediaProperties)
                     }
                 }
                 if (scrollable) {
                     ScrollIndicator(
                         scrollState = scrollState,
-                        // 借弹窗 24dp 内边距绘制指示条：既不压住卡片右侧描边，也不挤占正文宽度。
+                        // 借弹窗 24dp 内边距绘制指示条，避开属性内容和正文宽度。
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = TvSpacing.sm),
@@ -203,34 +200,29 @@ private fun ScrollIndicator(
         .coerceAtMost(trackHeight)
     val thumbOffset = (trackHeight - thumbHeight) *
         (scrollState.value.toFloat() / scrollState.maxValue.toFloat())
-    val shape = RoundedCornerShape(TvRadius.pill)
 
     Box(
         modifier = modifier
             .width(ScrollIndicatorWidth)
             .height(trackHeight)
-            .clip(shape)
-            .background(TvColors.OutlineVariant),
+            .background(TvColors.OutlineVariant, TvPillShape),
     ) {
         Box(
             Modifier
                 .offset(y = thumbOffset)
                 .fillMaxWidth()
                 .height(thumbHeight)
-                .clip(shape)
-                .background(TvColors.Accent),
+                .background(TvColors.Accent, TvPillShape),
         )
     }
 }
 
 @Composable
-private fun PropertyCard(title: String, properties: List<FileProperty>) {
+private fun PropertySection(title: String, properties: List<FileProperty>) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(TvRadius.md))
-            .background(TvColors.Surface)
-            .border(1.dp, TvColors.OutlineVariant, RoundedCornerShape(TvRadius.md))
+            .tvGlass(TvControlShape, TvColors.GlassItem, edgeWidth = 0.dp)
             .padding(TvSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {

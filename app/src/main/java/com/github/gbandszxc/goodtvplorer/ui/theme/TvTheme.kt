@@ -5,6 +5,8 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -34,6 +36,11 @@ private val TvColorScheme = darkColorScheme(
     onError = TvColors.OnError,
     outline = TvColors.Outline,
     outlineVariant = TvColors.OutlineVariant,
+)
+
+private val TvTextSelectionColors = TextSelectionColors(
+    handleColor = TvColors.Accent,
+    backgroundColor = TvColors.Focus.copy(alpha = 0.55f),
 )
 
 /**
@@ -71,6 +78,8 @@ private fun ContentResolver.animatorDurationScaleEnabled(): Boolean =
 fun TvTheme(content: @Composable () -> Unit) {
     val motionEnabled = rememberTvMotionEnabled()
     CompositionLocalProvider(LocalTvMotionEnabled provides motionEnabled) {
-        MaterialTheme(colorScheme = TvColorScheme, content = content)
+        MaterialTheme(colorScheme = TvColorScheme) {
+            CompositionLocalProvider(LocalTextSelectionColors provides TvTextSelectionColors, content = content)
+        }
     }
 }

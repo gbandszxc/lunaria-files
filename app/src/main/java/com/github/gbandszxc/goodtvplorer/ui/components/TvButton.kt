@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
@@ -14,13 +13,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,17 +34,15 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -68,10 +66,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPillShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvFocusGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 
 /** 动作按钮的视觉语气。 */
 enum class TvActionTone { Neutral, Primary, Destructive, Ghost }
@@ -141,60 +142,30 @@ private fun TvActionButtonImpl(
     val textMeasurer = rememberTextMeasurer()
     var focused by remember { mutableStateOf(false) }
 
-    val shape = RoundedCornerShape(TvRadius.md)
     val height = if (compact) TvSizes.actionCompact else TvSizes.action
 
-    val idleBackground = when (tone) {
-        TvActionTone.Neutral -> TvColors.Surface
-        TvActionTone.Primary -> TvColors.Panel
-        TvActionTone.Destructive -> TvColors.Surface
-        TvActionTone.Ghost -> Color.Transparent
+    val idleTint = when {
+        selected || tone == TvActionTone.Primary -> TvColors.GlassBlue
+        tone == TvActionTone.Destructive -> TvColors.GlassRed
+        tone == TvActionTone.Ghost -> Color.Transparent
+        else -> TvColors.GlassPanel
     }
-    val idleContent = when (tone) {
-        TvActionTone.Neutral -> TvColors.TextPrimary
-        TvActionTone.Primary -> TvColors.Accent
-        TvActionTone.Destructive -> TvColors.Error
-        TvActionTone.Ghost -> TvColors.TextSecondary
+    val idleContent = when {
+        selected || tone == TvActionTone.Primary -> TvColors.FocusRing
+        tone == TvActionTone.Destructive -> TvColors.Error
+        tone == TvActionTone.Ghost -> TvColors.TextSecondary
+        else -> TvColors.TextPrimary
     }
-    val idleBorderColor = when (tone) {
-        TvActionTone.Neutral -> TvColors.OutlineVariant
-        TvActionTone.Destructive -> TvColors.Error.copy(alpha = 0.35f)
-        else -> Color.Transparent
+    val idleEdge = when {
+        selected || tone == TvActionTone.Primary -> TvColors.GlassBlueRim
+        tone == TvActionTone.Destructive -> TvColors.GlassRedRim
+        else -> null
     }
-    val idleBorderWidth = when (tone) {
-        TvActionTone.Neutral, TvActionTone.Destructive -> 1.dp
-        TvActionTone.Primary, TvActionTone.Ghost -> 0.dp
-    }
-    val focusBackground = if (tone == TvActionTone.Destructive) TvColors.Error else TvColors.Focus
-    val focusContent = if (tone == TvActionTone.Destructive) TvColors.OnError else TvColors.OnFocus
-
-    val background by animateColorAsState(
-        targetValue = when {
-            focused -> focusBackground
-            selected -> TvColors.Panel
-            else -> idleBackground
-        },
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "tv-action-background",
-    )
+    val focusTint = if (tone == TvActionTone.Destructive) TvColors.DangerFocus else TvColors.Focus
     val contentColor by animateColorAsState(
-        targetValue = when {
-            focused -> focusContent
-            selected -> TvColors.Accent
-            else -> idleContent
-        },
+        targetValue = if (focused) TvColors.OnFocus else idleContent,
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "tv-action-content",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else idleBorderColor,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "tv-action-border-color",
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else idleBorderWidth,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "tv-action-border-width",
     )
 
     val contentAlpha = if (enabled) 1f else 0.45f
@@ -233,9 +204,15 @@ private fun TvActionButtonImpl(
         modifier = modifier
             .height(height)
             .defaultMinSize(minWidth = TvSizes.action)
-            .clip(shape)
-            .background(background)
-            .border(borderWidth, borderColor, shape)
+            .clip(TvControlShape)
+            .tvFocusGlass(
+                shape = TvControlShape,
+                focused = focused,
+                tint = idleTint,
+                focusedTint = focusTint,
+                edge = idleEdge,
+                edgeWidth = if (tone == TvActionTone.Ghost && !selected) 0.dp else 1.dp,
+            )
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .tvClickable(enabled = enabled, role = Role.Button, onClick = onClick)
@@ -288,8 +265,7 @@ private fun TvActionButtonImpl(
 /**
  * 竖向 Dock 使用的图标动作。
  *
- * 按钮本体固定 48dp 不变宽；标签药丸通过 [androidx.compose.ui.draw.drawBehind]
- * 画到按钮右侧（x = 56dp），不参与布局，因此不会推挤 Dock 或内容区。
+ * 按钮本体固定 48dp；标签在按钮右侧（x = 56dp）独立绘制，不推挤 Dock 或内容区。
  */
 @Composable
 fun TvRailAction(
@@ -305,12 +281,6 @@ fun TvRailAction(
     val textMeasurer = rememberTextMeasurer()
     var focused by remember { mutableStateOf(false) }
 
-    val shape = RoundedCornerShape(TvRadius.md)
-    val background by animateColorAsState(
-        targetValue = if (focused) TvColors.Focus else Color.Transparent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "tv-rail-background",
-    )
     val contentColor by animateColorAsState(
         targetValue = when {
             focused -> TvColors.OnFocus
@@ -319,16 +289,6 @@ fun TvRailAction(
         },
         animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
         label = "tv-rail-content",
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else 0.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "tv-rail-border-width",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else Color.Transparent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "tv-rail-border-color",
     )
     val labelAlpha by animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
@@ -350,46 +310,19 @@ fun TvRailAction(
     }
     val pillWidth = with(density) { labelLayout.size.width.toDp() } + 20.dp
     val pillHeight = with(density) { labelLayout.size.height.toDp() } + 12.dp
+    val pillGlass = remember { Modifier.tvGlass(TvPillShape, TvColors.GlassOverlay) }
 
     Box(
         modifier = modifier
             .size(TvSizes.action)
             .zIndex(if (focused) 1f else 0f)
-            // 标签药丸绘制在 48dp 本体之外，必须位于 clip 之前，否则会被裁掉。
-            .drawBehind {
-                if (labelAlpha <= 0.01f) return@drawBehind
-                val left = 56.dp.toPx()
-                val top = (size.height - pillHeight.toPx()) / 2f
-                val width = pillWidth.toPx()
-                val height = pillHeight.toPx()
-                val radius = TvRadius.md.toPx()
-                drawRoundRect(
-                    color = TvColors.Panel.copy(alpha = labelAlpha),
-                    topLeft = Offset(left, top),
-                    size = Size(width, height),
-                    cornerRadius = CornerRadius(radius, radius),
-                )
-                drawRoundRect(
-                    color = TvColors.OutlineVariant.copy(alpha = labelAlpha),
-                    topLeft = Offset(left, top),
-                    size = Size(width, height),
-                    cornerRadius = CornerRadius(radius, radius),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-                drawText(
-                    textLayoutResult = labelLayout,
-                    color = TvColors.TextPrimary.copy(
-                        alpha = labelAlpha * if (enabled) 1f else 0.45f,
-                    ),
-                    topLeft = Offset(
-                        left + 10.dp.toPx(),
-                        top + (height - labelLayout.size.height) / 2f,
-                    ),
-                )
-            }
-            .clip(shape)
-            .background(background)
-            .border(borderWidth, borderColor, shape)
+            .tvFocusGlass(
+                shape = TvControlShape,
+                focused = focused,
+                tint = Color.Transparent,
+                focusedTint = TvColors.Focus,
+                edgeWidth = 0.dp,
+            )
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .tvClickable(enabled = enabled, role = Role.Button, onClick = onClick)
@@ -399,6 +332,23 @@ fun TvRailAction(
             },
         contentAlignment = Alignment.Center,
     ) {
+        // 标签可以越过按钮本体的 48dp 绘制，仍由本体提供唯一的语义和焦点节点。
+        Box(
+            Modifier
+                .align(AbsoluteAlignment.CenterLeft)
+                .wrapContentSize(AbsoluteAlignment.CenterLeft, unbounded = true)
+                .absoluteOffset(x = 56.dp)
+                .size(width = pillWidth, height = pillHeight)
+                .graphicsLayer { alpha = labelAlpha }
+                .then(pillGlass)
+                .drawBehind {
+                    drawText(
+                        textLayoutResult = labelLayout,
+                        color = TvColors.TextPrimary.copy(alpha = if (enabled) 1f else 0.45f),
+                        topLeft = Offset(10.dp.toPx(), (size.height - labelLayout.size.height) / 2f),
+                    )
+                },
+        )
         Icon(
             imageVector = icon,
             contentDescription = null,

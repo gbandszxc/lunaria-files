@@ -7,8 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +23,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEvent
@@ -52,11 +50,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvDialogShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 
 /** 菜单面板距屏幕顶部的距离，为 56dp 顶栏留出空间。 */
 private val TvMenuTopPadding = 72.dp
@@ -65,7 +64,7 @@ private val TvMenuTopPadding = 72.dp
 private const val PanelEnterMs = 200
 
 /**
- * 统一 TV 弹窗：自绘遮罩 + Panel 面板，无系统 dim 与系统窗口动画。
+ * 统一 TV 弹窗：自绘遮罩与玻璃面板，无系统 dim 与系统窗口动画。
  *
  * 仅在 [visible] 时组合 [Dialog]；内容通过捕获的已缩放 [androidx.compose.ui.unit.Density]
  * 重新 provide，保证 80%-120% 显示缩放在独立弹窗窗口内同样生效。
@@ -120,7 +119,7 @@ fun TvDialog(
 }
 
 /**
- * 统一 TV 菜单：全屏透明 Dialog + 自绘遮罩 + 右上角 Panel 面板。
+ * 统一 TV 菜单：全屏透明 Dialog、自绘遮罩和右上角玻璃面板。
  *
  * Dialog 窗口天然把焦点限制在菜单内，替代 Material DropdownMenu。
  */
@@ -165,13 +164,11 @@ fun TvMenu(
                 ),
                 label = "tv-menu-panel",
             )
-            val shape = RoundedCornerShape(TvRadius.lg)
-
             Box(Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(TvColors.Scrim.copy(alpha = TvColors.Scrim.alpha * scrimAlpha))
+                        .drawBehind { drawRect(TvColors.Scrim, alpha = scrimAlpha) }
                         .pointerInput(Unit) {
                             detectTapGestures { onDismissRequest() }
                         },
@@ -187,9 +184,8 @@ fun TvMenu(
                             scaleX = 0.96f + 0.04f * panelProgress
                             scaleY = 0.96f + 0.04f * panelProgress
                         }
-                        .clip(shape)
-                        .background(TvColors.Panel)
-                        .border(1.dp, TvColors.OutlineVariant, shape)
+                        .clip(TvDialogShape)
+                        .tvGlass(TvDialogShape, TvColors.GlassStrong)
                         .padding(TvSpacing.sm),
                 ) {
                     content()
@@ -229,8 +225,6 @@ private fun DialogPanel(
         ),
         label = "tv-dialog-panel",
     )
-    val shape = RoundedCornerShape(TvRadius.lg)
-
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -248,7 +242,7 @@ private fun DialogPanel(
         Box(
             Modifier
                 .matchParentSize()
-                .background(TvColors.Scrim.copy(alpha = TvColors.Scrim.alpha * scrimAlpha)),
+                .drawBehind { drawRect(TvColors.Scrim, alpha = scrimAlpha) },
         )
         Column(
             modifier = Modifier
@@ -261,9 +255,8 @@ private fun DialogPanel(
                     scaleX = 0.96f + 0.04f * panelProgress
                     scaleY = 0.96f + 0.04f * panelProgress
                 }
-                .clip(shape)
-                .background(TvColors.Panel)
-                .border(1.dp, TvColors.OutlineVariant, shape)
+                .clip(TvDialogShape)
+                .tvGlass(TvDialogShape, TvColors.GlassStrong)
                 .padding(TvSpacing.xxl),
         ) {
             Row(
