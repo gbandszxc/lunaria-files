@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -74,23 +75,14 @@ import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvTheme
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
 import com.github.gbandszxc.goodtvplorer.ui.theme.tvBackdrop
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
 import java.util.UUID
 import kotlinx.coroutines.launch
 
-/** 连接行最小高度（规格要求 84dp）。 */
 private val ConnectionRowMinHeight = 84.dp
-
-/** 连接行左侧服务器图标尺寸（规格要求 28dp）。 */
 private val ConnectionIconSize = 28.dp
-
-/** 连接目标文字样式：18sp 常规字重。 */
 private val ConnectionTargetStyle = TvType.body.copy(fontSize = 18.sp)
 
-/**
- * SMB 表单状态提升到 Dialog 之外，使共享 [TvDialog] 的 actions 能读取并保存字段。
- * 每次进入新增/编辑时由 Screen 的 `remember(editing, adding)` 重建。
- */
 @Stable
 private class SmbFormState(existing: SmbConnectionInfo?) {
     var name by mutableStateOf(existing?.name.orEmpty())
@@ -102,13 +94,9 @@ private class SmbFormState(existing: SmbConnectionInfo?) {
     var domain by mutableStateOf(existing?.domain.orEmpty())
     var anonymous by mutableStateOf(existing?.isAnonymousCredentials ?: false)
 
-    /** 是否为新建（非编辑）连接，用于切换说明文案。 */
     val isNew: Boolean = existing == null
-
-    /** 主机必填。 */
     val canSave: Boolean get() = host.isNotBlank()
 
-    /** 构造连接信息，逻辑与重构前完全一致。 */
     fun toConnection(existing: SmbConnectionInfo?): SmbConnectionInfo =
         SmbConnectionInfo(
             existing?.id ?: UUID.randomUUID().toString(),
@@ -131,7 +119,6 @@ class ConnectionManagementActivity : ComponentActivity() {
         setContent {
             TvTheme {
                 val connections by connectionsStore.all.collectAsState(initial = emptyList())
-                // 显式 Float?：Room 中的持久化比例到达前保持 null，由 TvDisplayScale 门控首帧。
                 val fontScale: Float? by displaySettings.fontScale.collectAsState(initial = null)
                 TvDisplayScale(fontScale = fontScale) {
                     BackHandler { finish() }
@@ -163,8 +150,6 @@ private fun ConnectionManagementScreen(
     val cancelActionFocus = remember { FocusRequester() }
     val saveActionFocus = remember { FocusRequester() }
     val lastFieldFocus = remember { FocusRequester() }
-    // 协议选择与 SMB 表单共用一个 Dialog 窗口：只切换内容而不重建窗口，
-    // 避免同一帧销毁旧窗口/创建新窗口导致新窗口拿不到按键焦点。
     val formState = remember(editing, adding) {
         if (adding || editing != null) SmbFormState(editing) else null
     }
@@ -177,9 +162,9 @@ private fun ConnectionManagementScreen(
             .padding(36.dp),
         verticalArrangement = Arrangement.spacedBy(TvSpacing.xl),
     ) {
-        // 顶栏：返回动作在左，标题紧随其后；整行仍从 36dp 横向内边距开始。
+        // 顶栏彻底去除外层玻璃大框，消除与两侧圆形/胶囊按钮的圆角冲突
         Row(
-            Modifier.fillMaxWidth().tvGlass(TvPanelShape, tint = TvColors.GlassItem),
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
         ) {
@@ -208,8 +193,8 @@ private fun ConnectionManagementScreen(
                 Text(
                     text = "当前暂无网络连接",
                     modifier = Modifier
-                        .tvGlass(TvPanelShape)
-                        .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
+                        .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel, elevationShadow = true)
+                        .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.lg),
                     color = TvColors.TextSecondary,
                     style = TvType.sectionTitle,
                 )
@@ -249,7 +234,6 @@ private fun ConnectionManagementScreen(
             modifier = if (choosingProtocol) Modifier else Modifier.testTag("connection-dialog"),
             content = {
                 if (choosingProtocol) {
-                    // 内容在独立子组合中布局，等一帧后再请求焦点，确保节点已挂载。
                     LaunchedEffect(Unit) {
                         withFrameNanos { }
                         runCatching { protocolSmbFocus.requestFocus() }
@@ -267,11 +251,10 @@ private fun ConnectionManagementScreen(
                             choosingProtocol = false
                             adding = true
                         },
+                        labelMode = TvLabelMode.Always,
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(protocolSmbFocus)
-                            // 当前只有 SMB 一种协议：向下保持当前焦点（Cancel 终止搜索），向右进入取消，
-                            // 不依赖几何猜测，也满足既有测试“向下仍聚焦 SMB”的断言。
                             .focusProperties {
                                 down = FocusRequester.Cancel
                                 right = protocolCancelFocus
@@ -293,6 +276,7 @@ private fun ConnectionManagementScreen(
                         icon = TvIcons.X,
                         label = "取消",
                         onClick = { choosingProtocol = false },
+                        labelMode = TvLabelMode.Always,
                         modifier = Modifier
                             .focusRequester(protocolCancelFocus)
                             .focusProperties {
@@ -309,6 +293,7 @@ private fun ConnectionManagementScreen(
                                 adding = false
                                 editing = null
                             },
+                            labelMode = TvLabelMode.Always,
                             modifier = Modifier
                                 .focusRequester(cancelActionFocus)
                                 .focusProperties {
@@ -325,6 +310,7 @@ private fun ConnectionManagementScreen(
                                 adding = false
                                 editing = null
                             },
+                            labelMode = TvLabelMode.Always,
                             modifier = Modifier
                                 .focusRequester(saveActionFocus)
                                 .focusProperties {
@@ -359,6 +345,7 @@ private fun ConnectionManagementScreen(
                     icon = TvIcons.X,
                     label = "取消",
                     onClick = { deleting = null },
+                    labelMode = TvLabelMode.Always,
                 )
                 TvActionButton(
                     icon = TvIcons.Trash2,
@@ -368,6 +355,7 @@ private fun ConnectionManagementScreen(
                         deleting = null
                     },
                     tone = TvActionTone.Destructive,
+                    labelMode = TvLabelMode.Always,
                 )
             },
         )
@@ -384,7 +372,8 @@ private fun ConnectionRow(
         Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = ConnectionRowMinHeight)
-            .tvGlass(TvPanelShape)
+            .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel, elevationShadow = true)
+            .clip(TvPanelShape)
             .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
@@ -431,7 +420,6 @@ private fun SmbConnectionForm(
 ) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    // 焦点链节点：0 名称 1 主机 2 端口 3 共享目录 4 匿名访问 5 用户名 6 密码 7 域；7 下方固定进入取消
     val fieldRequesters = remember { List(8) { BringIntoViewRequester() } }
     val focusRequesters = remember { List(8) { FocusRequester() } }
     val visibleNodes = buildList {
@@ -439,11 +427,8 @@ private fun SmbConnectionForm(
         if (!state.anonymous) addAll(5..6)
         add(7)
     }
-    // 域字段的 requester 提升到 Screen，供 actions 的 up 指向它。
     fun requesterFor(node: Int): FocusRequester =
         if (node == 7) lastFieldFocus else focusRequesters[node]
-    // 协议与表单共用同一个 Dialog 窗口，窗口此时已存在，首次请求通常立即成功；
-    // 仍保留 View.postDelayed 重试覆盖窗口装饰调整，避免焦点被重置后不再回来。
     val view = LocalView.current
     var initialFocusSettled by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
@@ -461,7 +446,6 @@ private fun SmbConnectionForm(
         view.post(action)
         onDispose { view.removeCallbacks(action) }
     }
-    // 只负责焦点链：作用在 TvTextField 的 modifier（BasicTextField）。
     fun Modifier.formFocus(node: Int, downOverride: FocusRequester? = null): Modifier {
         val position = visibleNodes.indexOf(node)
         return focusRequester(requesterFor(node))
@@ -478,14 +462,9 @@ private fun SmbConnectionForm(
             }
     }
 
-    // 负责方向键：作用在 TvTextField 的 containerModifier（焦点节点的祖先）。
-    // BasicTextField 的真实焦点节点在内侧，挂在字段 modifier 上的 preview handler
-    // 收不到按键，因此必须由外层容器在 preview 阶段消费。
     fun Modifier.formKeys(): Modifier = onPreviewKeyEvent { event ->
         when (event.key) {
             Key.DirectionUp, Key.DirectionDown -> {
-                // KeyDown 一并消费，阻止系统默认几何焦点搜索先移动一次；
-                // KeyUp 只按 focusProperties 链显式移动一次。
                 if (event.type == KeyEventType.KeyUp) {
                     focusManager.moveFocus(
                         if (event.key == Key.DirectionUp) FocusDirection.Up else FocusDirection.Down,

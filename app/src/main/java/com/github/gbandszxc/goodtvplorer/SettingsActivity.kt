@@ -7,8 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
@@ -26,8 +24,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -54,7 +52,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -67,37 +64,33 @@ import com.github.gbandszxc.goodtvplorer.data.persistence.PlaybackSettingsReposi
 import com.github.gbandszxc.goodtvplorer.domain.CacheRepository
 import com.github.gbandszxc.goodtvplorer.domain.Formatters
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
-import com.github.gbandszxc.goodtvplorer.ui.components.TvLabelMode
 import com.github.gbandszxc.goodtvplorer.ui.components.TvHintHost
+import com.github.gbandszxc.goodtvplorer.ui.components.TvLabelMode
 import com.github.gbandszxc.goodtvplorer.ui.components.rememberTvHintState
-import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
 import com.github.gbandszxc.goodtvplorer.ui.components.tvTabClick
+import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvChipShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvDisplayScale
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvFocusStyle
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvInputShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvTheme
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvThumbShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
 import com.github.gbandszxc.goodtvplorer.ui.theme.tvBackdrop
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLuminousFocus
 import kotlinx.coroutines.launch
 
-/** 侧栏宽度（规格要求 240dp，非通用 token）。 */
-private val SettingsSidebarWidth = 240.dp
-
-/** 侧栏/设置行最小高度（规格要求 84dp）。 */
+private val SettingsSidebarWidth = 252.dp
 private val SettingsRowMinHeight = 84.dp
-
-/** 菜单项高度（规格要求 64dp）。 */
-private val SettingsMenuItemHeight = 64.dp
-
-/** 设置行文字样式：18sp 正文，说明文字使用常规字重。 */
+private val SettingsMenuItemHeight = 60.dp
 private val SettingsDescriptionStyle = TvType.label.copy(fontWeight = FontWeight.Normal)
 
 private enum class SettingsSection(val title: String) {
@@ -115,11 +108,9 @@ class SettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             TvTheme {
-                // 显式 Float?：Room 中的持久化比例到达前保持 null，由 TvDisplayScale 门控首帧。
                 val fontScale: Float? by displaySettings.fontScale.collectAsState(initial = null)
                 val seekStepSeconds by playbackSettings.seekStepSeconds.collectAsState(initial = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS)
                 TvDisplayScale(fontScale = fontScale) {
-                    // 进入内容时比例必然已就绪。
                     val displayScale = checkNotNull(fontScale).coerceIn(0.8f, 1.2f)
                     BackHandler { finish() }
                     SettingsScreen(
@@ -159,8 +150,6 @@ private fun SettingsScreen(
     val aboutActionFocus = remember { FocusRequester() }
     val cacheContentFocus = remember { FocusRequester() }
     val percentage = fontScalePercent(fontScale)
-    // 侧栏菜单右行统一指向当前 section 内容区的首个可操作控件：
-    // 显式目标与内容区在 key(section) 内同帧挂载，不再有指向未附加 requester 的哑火死角。
     val sectionContentFocus = when (section) {
         SettingsSection.Display -> if (percentage > 80) decreaseFontFocus else increaseFontFocus
         SettingsSection.Playback -> playbackActionFocus
@@ -174,18 +163,26 @@ private fun SettingsScreen(
     LaunchedEffect(Unit) { displayMenuFocus.requestFocus() }
 
     Box(Modifier.fillMaxSize().tvBackdrop()) {
-        Row(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(TvSpacing.xxl),
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.xxl),
+        ) {
+            // 真正悬浮于背景之上的液态玻璃侧板，不贴屏边
             Column(
                 Modifier
                     .width(SettingsSidebarWidth)
                     .fillMaxHeight()
-                    .tvGlass(TvPanelShape, tint = TvColors.GlassStrong)
-                    .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.xxxl),
+                    .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel, elevationShadow = true)
+                    .clip(TvPanelShape)
+                    .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.xxl),
             ) {
                 Text(
                     text = "设置",
                     color = TvColors.TextPrimary,
                     style = TvType.pageTitle,
+                    modifier = Modifier.padding(horizontal = TvSpacing.sm),
                 )
                 Spacer(Modifier.height(TvSpacing.xxl))
                 Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
@@ -232,58 +229,58 @@ private fun SettingsScreen(
                 )
             }
 
-            Spacer(Modifier.width(1.dp))
-
             Column(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .padding(horizontal = 36.dp, vertical = TvSpacing.xxxl),
+                    .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.md),
             ) {
-                Text(
-                    text = section.title,
-                    color = TvColors.Accent,
-                    style = TvType.pageTitle,
-                )
-                Spacer(Modifier.height(TvSpacing.xxl))
-                key(section) {
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        when (section) {
-                            SettingsSection.Display -> DisplaySettingsContent(
-                                fontScale = fontScale,
-                                menuFocus = displayMenuFocus,
-                                decreaseFontFocus = decreaseFontFocus,
-                                increaseFontFocus = increaseFontFocus,
-                                onFontScale = onFontScale,
-                            )
-                            SettingsSection.Playback -> PlaybackSettingsContent(
-                                seekStepSeconds = seekStepSeconds,
-                                onSeekStepChange = onSeekStepChange,
-                                menuFocus = playbackMenuFocus,
-                                firstActionFocus = playbackActionFocus,
-                            )
-                            SettingsSection.Cache -> CacheSettingsContent(
-                                cacheSize = cacheSize,
-                                clearCache = clearCache,
-                                menuFocus = cacheMenuFocus,
-                                firstActionFocus = cacheContentFocus,
-                            )
-                            SettingsSection.About -> AboutContent(
-                                version = "v${BuildConfig.VERSION_NAME} / ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}",
-                                menuFocus = aboutMenuFocus,
-                                firstActionFocus = aboutActionFocus,
-                                onCheckUpdate = { hint.show("检查更新功能开发中") },
-                                onOpenGithub = {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, githubUrl.toUri()))
-                                    }
-                                },
-                            )
+                Column(Modifier.widthIn(max = 720.dp).fillMaxHeight()) {
+                    Text(
+                        text = section.title,
+                        color = TvColors.TextPrimary,
+                        style = TvType.pageTitle,
+                    )
+                    Spacer(Modifier.height(TvSpacing.xxl))
+                    key(section) {
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            when (section) {
+                                SettingsSection.Display -> DisplaySettingsContent(
+                                    fontScale = fontScale,
+                                    menuFocus = displayMenuFocus,
+                                    decreaseFontFocus = decreaseFontFocus,
+                                    increaseFontFocus = increaseFontFocus,
+                                    onFontScale = onFontScale,
+                                )
+                                SettingsSection.Playback -> PlaybackSettingsContent(
+                                    seekStepSeconds = seekStepSeconds,
+                                    onSeekStepChange = onSeekStepChange,
+                                    menuFocus = playbackMenuFocus,
+                                    firstActionFocus = playbackActionFocus,
+                                )
+                                SettingsSection.Cache -> CacheSettingsContent(
+                                    cacheSize = cacheSize,
+                                    clearCache = clearCache,
+                                    menuFocus = cacheMenuFocus,
+                                    firstActionFocus = cacheContentFocus,
+                                )
+                                SettingsSection.About -> AboutContent(
+                                    version = "v${BuildConfig.VERSION_NAME} / ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}",
+                                    menuFocus = aboutMenuFocus,
+                                    firstActionFocus = aboutActionFocus,
+                                    onCheckUpdate = { hint.show("检查更新功能开发中") },
+                                    onOpenGithub = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, githubUrl.toUri()))
+                                        }
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -299,6 +296,9 @@ private fun SettingsScreen(
     }
 }
 
+/**
+ * 去除图标与文字间的圆点，选中态使用轻透玻璃胶囊 + Accent 图标，聚焦态使用冰白光学胶囊。
+ */
 @Composable
 private fun SettingsMenuItem(
     icon: ImageVector,
@@ -311,48 +311,39 @@ private fun SettingsMenuItem(
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
     var focused by remember { mutableStateOf(false) }
-    val background by animateColorAsState(
-        targetValue = when {
-            focused -> TvColors.Focus
-            selected -> TvColors.GlassBlue
-            else -> Color.Transparent
-        },
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "$text-background",
-    )
     val contentColor by animateColorAsState(
         targetValue = when {
             focused -> TvColors.OnFocus
-            selected -> TvColors.Accent
-            else -> TvColors.TextPrimary
+            selected -> TvColors.TextPrimary
+            else -> TvColors.TextSecondary
         },
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
+        animationSpec = TvMotion.colorSpec(motionEnabled),
         label = "$text-color",
     )
-    val borderWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else 0.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "$text-border",
+    val iconColor by animateColorAsState(
+        targetValue = when {
+            focused -> TvColors.OnFocus
+            selected -> TvColors.Accent
+            else -> TvColors.TextSecondary
+        },
+        animationSpec = TvMotion.colorSpec(motionEnabled),
+        label = "$text-icon",
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else Color.Transparent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "$text-border-color",
-    )
-    val surface = if (selected || background != Color.Transparent || borderWidth > 0.dp) {
-        Modifier.tvGlass(
-            TvControlShape,
-            tint = background,
-            edge = borderColor.takeIf { !selected || borderWidth > 0.dp },
-            edgeWidth = if (borderWidth > 0.dp) borderWidth else 1.dp,
-        )
-    } else Modifier
 
     Row(
         modifier
             .fillMaxWidth()
             .height(SettingsMenuItemHeight)
-            .then(surface)
+            .tvLuminousFocus(
+                shape = TvControlShape,
+                focused = focused,
+                style = TvFocusStyle.LuminousPill,
+                idleTint = if (selected) TvColors.GlassSelected else Color.Transparent,
+                idleRimColor = if (selected) TvColors.GlassSelectedRim else Color.Transparent,
+                idleRimWidth = if (selected) 0.75.dp else 0.dp,
+                scaleOnFocus = 1.02f,
+            )
+            .clip(TvControlShape)
             .then(if (rightFocus == null) Modifier else Modifier.focusProperties { right = rightFocus })
             .focusRequester(focusRequester)
             .onFocusChanged { focused = it.isFocused }
@@ -366,28 +357,14 @@ private fun SettingsMenuItem(
             )
             .padding(horizontal = TvSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = contentColor,
+            tint = iconColor,
             modifier = Modifier.size(TvSizes.icon),
         )
-        // 选中态在图标与文字之间显示小圆点；槽位常驻，文字起始位置不随选中/聚焦变化。
-        Spacer(Modifier.width(TvSpacing.sm))
-        Box(
-            Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        selected && focused -> TvColors.OnFocus
-                        selected -> TvColors.Accent
-                        else -> Color.Transparent
-                    },
-                ),
-        )
-        Spacer(Modifier.width(TvSpacing.sm))
         Text(
             text = text,
             color = contentColor,
@@ -407,68 +384,125 @@ private fun DisplaySettingsContent(
 ) {
     val percentage = fontScalePercent(fontScale)
 
-    SettingsGroup {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = SettingsRowMinHeight)
-                .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
-        ) {
-            Text(
-                text = "界面缩放",
-                color = TvColors.TextPrimary,
-                style = TvType.sectionTitle,
-            )
-            Text(
-                text = "调整电视端的信息密度；尺寸和文字同步变化，100% 为应用标准大小，更改会立即生效。",
-                color = TvColors.TextSecondary,
-                style = SettingsDescriptionStyle,
-            )
-            Spacer(Modifier.height(TvSpacing.lg))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+    Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.lg)) {
+        SettingsGroup {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = SettingsRowMinHeight)
+                    .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.lg),
             ) {
-                TvActionButton(
-                    icon = TvIcons.Minus,
-                    label = "缩小界面",
-                    onClick = { onFontScale(nextFontScale(fontScale, -0.05f)) },
-                    modifier = Modifier
-                        .focusRequester(decreaseFontFocus)
-                        .focusProperties { left = menuFocus },
-                    enabled = percentage > 80,
+                Text(
+                    text = "界面缩放",
+                    color = TvColors.TextPrimary,
+                    style = TvType.sectionTitle,
                 )
-                Box(
-                    Modifier
-                        .width(112.dp)
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = "当前界面缩放 $percentage%" },
-                    contentAlignment = Alignment.Center,
+                Spacer(Modifier.height(TvSpacing.xs))
+                Text(
+                    text = "调整电视端的信息密度；尺寸和文字同步变化，100% 为应用标准大小，更改会立即生效。",
+                    color = TvColors.TextSecondary,
+                    style = SettingsDescriptionStyle,
+                )
+                Spacer(Modifier.height(TvSpacing.lg))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
                 ) {
-                    Text(
-                        text = "$percentage%",
-                        color = TvColors.TextPrimary,
-                        style = TvType.sectionTitle.copy(fontSize = 28.sp),
-                        maxLines = 1,
+                    TvActionButton(
+                        icon = TvIcons.Minus,
+                        label = "缩小界面",
+                        onClick = { onFontScale(nextFontScale(fontScale, -0.05f)) },
+                        modifier = Modifier
+                            .focusRequester(decreaseFontFocus)
+                            .focusProperties { left = menuFocus },
+                        enabled = percentage > 80,
+                    )
+                    Box(
+                        Modifier
+                            .width(112.dp)
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = "当前界面缩放 $percentage%" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "$percentage%",
+                            color = TvColors.TextPrimary,
+                            style = TvType.sectionTitle.copy(fontSize = 28.sp),
+                            maxLines = 1,
+                        )
+                    }
+                    TvActionButton(
+                        icon = TvIcons.Plus,
+                        label = "放大界面",
+                        onClick = { onFontScale(nextFontScale(fontScale, 0.05f)) },
+                        modifier = Modifier.focusRequester(increaseFontFocus),
+                        enabled = percentage < 120,
+                    )
+                    TvActionButton(
+                        icon = TvIcons.RefreshCw,
+                        label = "恢复默认",
+                        onClick = { onFontScale(1f) },
+                        labelMode = TvLabelMode.Always,
+                        modifier = Modifier.focusProperties { right = FocusRequester.Cancel },
                     )
                 }
-                TvActionButton(
-                    icon = TvIcons.Plus,
-                    label = "放大界面",
-                    onClick = { onFontScale(nextFontScale(fontScale, 0.05f)) },
-                    modifier = Modifier.focusRequester(increaseFontFocus),
-                    enabled = percentage < 120,
+            }
+        }
+
+        // 实时缩放样张卡：直观感受当前比例在列表中的视距可读性
+        SettingsGroup {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            ) {
+                Text(
+                    text = "当前比例效果预览",
+                    color = TvColors.TextSecondary,
+                    style = TvType.caption,
                 )
-                TvActionButton(
-                    icon = TvIcons.RefreshCw,
-                    label = "恢复默认",
-                    onClick = { onFontScale(1f) },
-                    modifier = Modifier.focusProperties { right = FocusRequester.Cancel },
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(TvColors.GlassSunken, TvInputShape)
+                        .padding(TvSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                ) {
+                    Box(
+                        Modifier
+                            .size(TvSizes.action)
+                            .background(Color(0xFF1A2538), TvThumbShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = TvIcons.Film,
+                            contentDescription = null,
+                            tint = Color(0xFFF39EA8),
+                            modifier = Modifier.size(TvSizes.iconLarge),
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "4K HDR 测试样片.mkv",
+                            color = TvColors.TextPrimary,
+                            style = TvType.rowTitle,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "2.4 GB  ·  视频文件",
+                            color = TvColors.TextSecondary,
+                            style = TvType.meta,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }
 }
+
 @Composable
 private fun PlaybackSettingsContent(
     seekStepSeconds: Int,
@@ -481,13 +515,14 @@ private fun PlaybackSettingsContent(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = SettingsRowMinHeight)
-                .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
+                .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.lg),
         ) {
             Text(
                 text = "快进 / 快退步长",
                 color = TvColors.TextPrimary,
                 style = TvType.sectionTitle,
             )
+            Spacer(Modifier.height(TvSpacing.xs))
             Text(
                 text = "设置视频播放页快进与快退按钮单次跳跃的时间长度。",
                 color = TvColors.TextSecondary,
@@ -515,7 +550,6 @@ private fun PlaybackSettingsContent(
         }
     }
 }
-
 
 @Composable
 private fun CacheSettingsContent(
@@ -601,7 +635,8 @@ private fun SettingsGroup(
         modifier
             .fillMaxWidth()
             .focusGroup()
-            .tvGlass(TvPanelShape)
+            .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel, elevationShadow = true)
+            .clip(TvPanelShape)
             .padding(TvSpacing.xs),
         content = content,
     )
@@ -614,7 +649,7 @@ private fun SettingsGroupDivider() {
             .fillMaxWidth()
             .padding(horizontal = TvSpacing.xl)
             .height(1.dp)
-            .background(TvColors.OutlineVariant),
+            .background(TvColors.Divider),
     )
 }
 
@@ -635,18 +670,13 @@ private fun SettingsRow(
     val isFocused = interactive && focused
     val disabledAlpha = 0.45f
 
-    val background by animateColorAsState(
-        targetValue = if (isFocused) TvColors.Focus else Color.Transparent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "$title-background",
-    )
     val titleColor by animateColorAsState(
         targetValue = when {
             isFocused -> TvColors.OnFocus
             interactive && !enabled -> TvColors.TextPrimary.copy(alpha = disabledAlpha)
             else -> TvColors.TextPrimary
         },
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
+        animationSpec = TvMotion.colorSpec(motionEnabled),
         label = "$title-color",
     )
     val supportingColor by animateColorAsState(
@@ -655,7 +685,7 @@ private fun SettingsRow(
             interactive && !enabled -> TvColors.TextSecondary.copy(alpha = disabledAlpha)
             else -> TvColors.TextSecondary
         },
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
+        animationSpec = TvMotion.colorSpec(motionEnabled),
         label = "$title-supporting-color",
     )
     val iconColor by animateColorAsState(
@@ -665,42 +695,31 @@ private fun SettingsRow(
             interactive -> TvColors.Accent
             else -> TvColors.TextSecondary
         },
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
+        animationSpec = TvMotion.colorSpec(motionEnabled),
         label = "$title-icon-color",
     )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isFocused) 2.dp else 0.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "$title-border",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isFocused) TvColors.FocusRing else Color.Transparent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "$title-border-color",
-    )
-    val surface = if (background != Color.Transparent || borderWidth > 0.dp) {
-        Modifier.tvGlass(
-            TvChipShape,
-            tint = background,
-            edge = borderColor,
-            edgeWidth = borderWidth,
-        )
-    } else Modifier
-    // 操作行禁用时保持可聚焦并完整显示焦点样式，确认是否生效交由 tvClickable 的 enabled 决定。
-    val interactionModifier = when {
-        !interactive -> Modifier
-        else -> Modifier
+    val surfaceModifier = if (interactive) {
+        Modifier
+            .tvLuminousFocus(
+                shape = TvControlShape,
+                focused = isFocused,
+                style = TvFocusStyle.LuminousPill,
+                idleTint = Color.Transparent,
+                scaleOnFocus = 1.01f,
+            )
+            .clip(TvControlShape)
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .tvClickable(enabled = active, role = Role.Button, onClick = { onClick() })
+    } else {
+        Modifier
     }
 
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = SettingsRowMinHeight)
-            .then(surface)
-            .then(interactionModifier)
+            .then(surfaceModifier)
             .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
