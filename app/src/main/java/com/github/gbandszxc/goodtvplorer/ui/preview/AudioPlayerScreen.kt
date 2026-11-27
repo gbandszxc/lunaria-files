@@ -3,13 +3,13 @@ package com.github.gbandszxc.goodtvplorer.ui.preview
 import android.graphics.Bitmap
 import android.graphics.Color as BitmapColor
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,6 +42,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -55,7 +58,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.rememberAsyncImagePainter
@@ -66,27 +68,26 @@ import coil3.request.transformations
 import coil3.size.Scale
 import coil3.size.Size
 import coil3.transform.Transformation
+import com.github.gbandszxc.goodtvplorer.domain.FileInfoBuilder
+import com.github.gbandszxc.goodtvplorer.domain.FileProperty
+import com.github.gbandszxc.goodtvplorer.ui.components.FileInfoDialog
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionTone
 import com.github.gbandszxc.goodtvplorer.ui.components.TvChip
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSeekBar
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSpinner
-import com.github.gbandszxc.goodtvplorer.domain.FileInfoBuilder
-import com.github.gbandszxc.goodtvplorer.domain.FileProperty
-import com.github.gbandszxc.goodtvplorer.ui.components.FileInfoDialog
 import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
-import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvChipShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvDockShape
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvFocusStyle
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPillShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
 import com.github.gbandszxc.goodtvplorer.ui.theme.tvBackdrop
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLuminousFocus
 import com.github.gbandszxc.goodtvplorer.viewmodel.PreviewState
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -94,7 +95,7 @@ import java.util.concurrent.TimeUnit
 private enum class AudioOverlay { None, Cover, Lyrics }
 
 private const val AudioAmbientEdgePx = 160
-private const val AudioAmbientRadiusPx = 10
+private const val AudioAmbientRadiusPx = 12
 
 @Composable
 fun AudioPreview(
@@ -136,12 +137,8 @@ fun AudioPreview(
 
     val hasMedia = state.media != null
     LaunchedEffect(hasMedia) { if (hasMedia) playFocus.requestFocus() }
-    // 覆盖层或定时弹窗关闭后在下一次组合中恢复焦点，避免在覆盖层仍持有焦点时抢先请求。
-    // 弹窗拥有独立窗口，关闭时主窗口的 Compose 焦点整体丢失（实测 0 个 focused 节点），
-    // 不显式恢复的话后续按键会被系统安置到任意控件。
     LaunchedEffect(overlay, showSleepTimer, showInfoDialog, pendingFocus) {
         if (overlay == AudioOverlay.None && !showSleepTimer && !showInfoDialog) {
-            // 媒体在弹窗/覆盖层打开期间被移除时目标按钮可能已不在组合中，恢复失败则交给系统焦点救援
             runCatching { pendingFocus?.requestFocus() }
             pendingFocus = null
         }
@@ -152,7 +149,6 @@ fun AudioPreview(
         overlay = AudioOverlay.None
     }
 
-    // 定时弹窗经 Back、取消或选择档位关闭后，焦点统一回到「定时退出」按钮
     fun closeSleepTimer() {
         pendingFocus = sleepTimerFocus
         showSleepTimer = false
@@ -161,9 +157,14 @@ fun AudioPreview(
     BackHandler(enabled = showInfoDialog) { showInfoDialog = false }
     BackHandler(enabled = overlay == AudioOverlay.Cover) { closeOverlay(coverFocus) }
     BackHandler(enabled = overlay == AudioOverlay.Lyrics) { closeOverlay(lyricsButtonFocus) }
+
     Box(Modifier.fillMaxSize().tvBackdrop()) {
         if (overlay == AudioOverlay.None) AudioAmbient(ambientArtwork)
-        Column(Modifier.fillMaxSize().padding(TvSpacing.xxl)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = TvSpacing.xxxl, vertical = TvSpacing.xxl),
+        ) {
             AudioTopBar(title = title, subtitle = subtitle, onBack = actions.onBack, onInfo = { showInfoDialog = true })
             when {
                 state.loading -> Box(
@@ -262,7 +263,7 @@ fun AudioPreview(
     }
 }
 
-/** 顶栏：返回图标动作 + 标题 + 艺术家/专辑副标题，固定 56dp 高。 */
+/** 顶栏彻底去框：独立悬浮圆形返回与信息按钮 + 飘浮标题信息。 */
 @Composable
 private fun AudioTopBar(
     title: String,
@@ -273,9 +274,7 @@ private fun AudioTopBar(
     val backFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
     Row(
-        modifier = Modifier.fillMaxWidth().height(TvSizes.toolbar)
-            .tvGlass(TvPanelShape, TvColors.GlassStrong)
-            .padding(horizontal = TvSpacing.md),
+        modifier = Modifier.fillMaxWidth().height(TvSizes.toolbar),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TvActionButton(
@@ -286,7 +285,7 @@ private fun AudioTopBar(
                 right = infoFocus
             },
         )
-        Spacer(Modifier.width(TvSpacing.md))
+        Spacer(Modifier.width(TvSpacing.lg))
         Column(Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -318,9 +317,6 @@ private fun AudioTopBar(
     }
 }
 
-/**
- * 居中的图标 + 标题空态/错误态。
- */
 @Composable
 private fun AudioMessage(
     icon: ImageVector,
@@ -331,8 +327,9 @@ private fun AudioMessage(
 ) {
     Box(modifier, contentAlignment = Alignment.Center) {
         Column(
-            modifier = Modifier.tvGlass(TvPanelShape, TvColors.GlassStrong)
-                .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.xl),
+            modifier = Modifier
+                .tvLiquidGlass(TvPanelShape, TvColors.GlassPanel, elevationShadow = true)
+                .padding(horizontal = TvSpacing.xxxl, vertical = TvSpacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
         ) {
@@ -369,6 +366,7 @@ private fun AudioBody(
 ) {
     val seekFocus = remember { FocusRequester() }
     val timerMinutes = sleepTimerMinutes(audio.sleepTimerRemainingMs)
+
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -376,20 +374,28 @@ private fun AudioBody(
                 .weight(1f)
                 .fillMaxWidth()
                 .horizontalSwipe(actions.onPrevious, actions.onNext),
-            horizontalArrangement = Arrangement.spacedBy(TvSpacing.xl),
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.xxxl),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            CoverPane(
-                cover = state.cover,
-                onOpen = onOpenCover,
-                focusRequester = coverFocus,
-                playFocusRequester = playFocus,
-                modifier = Modifier.weight(0.36f),
-            )
+            Box(
+                modifier = Modifier.weight(0.38f).fillMaxHeight(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CoverPane(
+                    cover = state.cover,
+                    onOpen = onOpenCover,
+                    focusRequester = coverFocus,
+                    playFocusRequester = playFocus,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f, matchHeightConstraintsFirst = true),
+                )
+            }
             AudioLyricsPanel(
                 cues = state.timedText,
                 positionMs = audio.positionMs,
                 loading = state.lyricsLoading,
-                modifier = Modifier.weight(0.64f),
+                modifier = Modifier.weight(0.62f).fillMaxHeight(),
             )
         }
         audio.error?.let {
@@ -397,17 +403,27 @@ private fun AudioBody(
                 text = it,
                 color = TvColors.Error,
                 style = TvType.meta,
-                modifier = Modifier.padding(top = TvSpacing.sm)
-                    .tvGlass(TvChipShape, TvColors.GlassStrong)
+                modifier = Modifier
+                    .padding(top = TvSpacing.sm)
+                    .tvLiquidGlass(TvPillShape, TvColors.GlassOverlay)
                     .padding(horizontal = TvSpacing.md, vertical = TvSpacing.xs),
             )
         }
+        // 底部播放控制区彻底去除了巨大外壳框，保留无框进度轨与居中悬浮胶囊组。
         Column(
-            Modifier.fillMaxWidth().padding(top = TvSpacing.md)
-                .tvGlass(TvDockShape, TvColors.GlassDock)
-                .padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = TvSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = formatAudioTime(audio.positionMs),
+                    color = TvColors.TextSecondary,
+                    style = TvType.meta,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(TvSpacing.sm))
                 TvSeekBar(
                     positionMs = audio.positionMs,
                     durationMs = audio.durationMs,
@@ -420,80 +436,84 @@ private fun AudioBody(
                             down = playFocus
                         },
                 )
-                Spacer(Modifier.width(TvSpacing.lg))
+                Spacer(Modifier.width(TvSpacing.sm))
                 Text(
-                    text = "${formatAudioTime(audio.positionMs)} / ${formatAudioTime(audio.durationMs)}",
+                    text = formatAudioTime(audio.durationMs),
                     color = TvColors.TextSecondary,
                     style = TvType.meta,
                     maxLines = 1,
                 )
             }
-            // 状态行：即使没有焦点，也能看到当前播放模式、定时剩余和歌词来源。
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = TvSpacing.md),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
             ) {
-                TvChip(text = audio.playMode.label)
-                if (timerMinutes > 0) {
-                    TvChip(text = "定时 $timerMinutes 分", accent = true)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                ) {
+                    TvChip(text = audio.playMode.label)
+                    if (timerMinutes > 0) {
+                        TvChip(text = "定时 $timerMinutes 分", accent = true)
+                    }
+                    state.lyricsSource?.let {
+                        Text(
+                            text = it,
+                            color = TvColors.TextMuted,
+                            style = TvType.caption,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                state.lyricsSource?.let {
-                    Text(
-                        text = it,
-                        modifier = Modifier.weight(1f),
-                        color = TvColors.TextSecondary,
-                        style = TvType.caption,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                FlowRow(
+                    modifier = Modifier.focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                ) {
+                    TvActionButton(
+                        icon = TvIcons.SkipBack,
+                        label = "上一首",
+                        onClick = actions.onPrevious,
+                        modifier = Modifier.focusProperties { up = seekFocus },
+                    )
+                    TvActionButton(
+                        icon = if (audio.playing) TvIcons.Pause else TvIcons.Play,
+                        label = if (audio.playing) "暂停" else "播放",
+                        onClick = actions.onTogglePlayPause,
+                        tone = TvActionTone.Primary,
+                        modifier = Modifier.focusRequester(playFocus).focusProperties { up = seekFocus },
+                    )
+                    TvActionButton(
+                        icon = TvIcons.SkipForward,
+                        label = "下一首",
+                        onClick = actions.onNext,
+                        modifier = Modifier.focusProperties { up = seekFocus },
+                    )
+                    TvActionButton(
+                        icon = playModeIcon(audio.playMode),
+                        label = audio.playMode.label,
+                        onClick = actions.onCyclePlayMode,
+                        modifier = Modifier.focusProperties { up = seekFocus },
+                    )
+                    TvActionButton(
+                        icon = TvIcons.Timer,
+                        label = sleepTimerLabel(audio.sleepTimerRemainingMs),
+                        onClick = onOpenSleepTimer,
+                        selected = timerMinutes > 0,
+                        modifier = Modifier.focusRequester(sleepTimerFocus).focusProperties { up = seekFocus },
+                    )
+                    TvActionButton(
+                        icon = TvIcons.Expand,
+                        label = "全屏歌词",
+                        onClick = onOpenLyrics,
+                        modifier = Modifier
+                            .focusRequester(lyricsButtonFocus)
+                            .focusProperties { up = seekFocus },
                     )
                 }
-            }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(top = TvSpacing.md).focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                TvActionButton(
-                    icon = TvIcons.SkipBack,
-                    label = "上一首",
-                    onClick = actions.onPrevious,
-                    modifier = Modifier.focusProperties { up = seekFocus },
-                )
-                TvActionButton(
-                    icon = if (audio.playing) TvIcons.Pause else TvIcons.Play,
-                    label = if (audio.playing) "暂停" else "播放",
-                    onClick = actions.onTogglePlayPause,
-                    tone = TvActionTone.Primary,
-                    modifier = Modifier.focusRequester(playFocus).focusProperties { up = seekFocus },
-                )
-                TvActionButton(
-                    icon = TvIcons.SkipForward,
-                    label = "下一首",
-                    onClick = actions.onNext,
-                    modifier = Modifier.focusProperties { up = seekFocus },
-                )
-                TvActionButton(
-                    icon = playModeIcon(audio.playMode),
-                    label = audio.playMode.label,
-                    onClick = actions.onCyclePlayMode,
-                    modifier = Modifier.focusProperties { up = seekFocus },
-                )
-                TvActionButton(
-                    icon = TvIcons.Timer,
-                    label = sleepTimerLabel(audio.sleepTimerRemainingMs),
-                    onClick = onOpenSleepTimer,
-                    selected = timerMinutes > 0,
-                    modifier = Modifier.focusRequester(sleepTimerFocus).focusProperties { up = seekFocus },
-                )
-                TvActionButton(
-                    icon = TvIcons.Expand,
-                    label = "全屏歌词",
-                    onClick = onOpenLyrics,
-                    modifier = Modifier
-                        .focusRequester(lyricsButtonFocus)
-                        .focusProperties { up = seekFocus },
-                )
+                Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -522,23 +542,35 @@ private fun CoverPane(
     playFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    val motionEnabled = LocalTvMotionEnabled.current
     var focused by remember { mutableStateOf(false) }
-    val borderWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else 1.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(0),
-        label = "cover-border-width",
-    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val touchPressed by interactionSource.collectIsPressedAsState()
+    var keyPressed by remember { mutableStateOf(false) }
+
     Box(
         modifier
-            .fillMaxSize()
+            .tvLuminousFocus(
+                shape = TvPanelShape,
+                focused = focused,
+                pressed = touchPressed || keyPressed,
+                style = TvFocusStyle.OpticalFrame,
+                idleTint = TvColors.Surface,
+                idleRimColor = TvColors.OutlineVariant,
+                idleRimWidth = 0.75.dp,
+                scaleOnFocus = 1.04f,
+                focusFrameWidth = 2.dp,
+                elevationShadow = true,
+            )
             .clip(TvPanelShape)
-            .background(TvColors.GlassStrong)
             .onFocusChanged { focused = it.isFocused }
             .focusRequester(focusRequester)
             .focusProperties { down = playFocusRequester }
             .focusable()
-            .tvClickable(onClick = onOpen)
+            .tvClickable(
+                onClick = onOpen,
+                interactionSource = interactionSource,
+                onKeyPressChange = { keyPressed = it },
+            )
             .semantics { contentDescription = "音频封面，按确认键查看全屏封面" },
         contentAlignment = Alignment.Center,
     ) {
@@ -550,39 +582,36 @@ private fun CoverPane(
                 contentScale = ContentScale.Crop,
             )
         } else {
-            Icon(
-                imageVector = TvIcons.Disc,
-                contentDescription = "暂无音频封面",
-                tint = TvColors.TextMuted,
-                modifier = Modifier.size(72.dp),
-            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(listOf(Color(0xFF211C36), Color(0xFF11131D))),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = TvIcons.Disc,
+                    contentDescription = "暂无音频封面",
+                    tint = Color(0xFFA799FF),
+                    modifier = Modifier.size(80.dp),
+                )
+            }
         }
-        Box(
-            Modifier.matchParentSize().tvGlass(
-                TvPanelShape,
-                tint = Color.Transparent,
-                edge = if (focused) TvColors.FocusRing else null,
-                edgeWidth = borderWidth,
-            ),
-        )
         if (focused) {
-            TvChip(
-                text = "确认键查看全屏封面",
-                modifier = Modifier
+            Box(
+                Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(TvSpacing.md),
-            )
+                    .padding(TvSpacing.md)
+                    .tvLiquidGlass(TvPillShape, TvColors.GlassOverlay)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Text("确认键查看全屏封面", color = TvColors.TextPrimary, style = TvType.caption)
+            }
         }
     }
 }
 
-/**
- * 全屏覆盖层的焦点根节点：打开时独占焦点，或把初始焦点交给 [contentFocus] 指定的内部控件，
- * 避免方向键落回被覆盖的底层控件。
- * 未传 [contentFocus] 时（如封面层）确认键由本层消费并关闭；
- * 传入 [contentFocus] 时（如歌词层「返回」按钮）确认键穿透给内部控件自行处理，
- * 否则本层的 onPreviewKeyEvent 会在 KeyUp 抢先关闭覆盖层，内部按钮无法被独立确认。
- */
 @Composable
 private fun FullscreenLayer(
     onClose: () -> Unit,
@@ -623,16 +652,16 @@ private fun CoverOverlay(
     FullscreenLayer(
         onClose = onClose,
         modifier = Modifier
-            .background(Color.Black)
+            .background(TvColors.Background)
             .pointerInput(Unit) { detectTapGestures { onClose() } }
             .semantics { contentDescription = "全屏封面，按返回键关闭" },
     ) {
-        AudioAmbient(ambientArtwork, alpha = 0.18f)
+        AudioAmbient(ambientArtwork, alpha = 0.28f)
         if (cover != null) {
             AsyncImage(
                 model = cover,
                 contentDescription = "音频封面",
-                modifier = Modifier.fillMaxSize().padding(48.dp),
+                modifier = Modifier.fillMaxSize().padding(56.dp),
                 contentScale = ContentScale.Fit,
             )
         } else {
@@ -650,13 +679,12 @@ private fun CoverOverlay(
                 Text("暂无封面", color = TvColors.TextSecondary, style = TvType.body)
             }
         }
-        // 底部信息面板遮住标题正后的亮色封面，画面的其余部分保持原色。
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = TvSpacing.xxxl, vertical = TvSpacing.xl)
-                .tvGlass(TvPanelShape, TvColors.GlassOverlay)
-                .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.md),
+                .tvLiquidGlass(TvPanelShape, TvColors.GlassOverlay, elevationShadow = true)
+                .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
         ) {
@@ -678,8 +706,8 @@ private fun CoverOverlay(
             }
             Text(
                 text = "按返回键关闭",
-                modifier = Modifier.padding(top = TvSpacing.sm),
-                color = TvColors.TextSecondary,
+                modifier = Modifier.padding(top = TvSpacing.xs),
+                color = TvColors.TextMuted,
                 style = TvType.caption,
             )
         }
@@ -712,19 +740,29 @@ private fun LyricsOverlay(
 }
 
 @Composable
-private fun BoxScope.AudioAmbient(artwork: Painter?, alpha: Float = 0.24f) {
-    if (artwork == null) return
-    // 即使封面纯白也保持背景偏暗，给正文和玻璃上的次级文字留出对比度。
-    Image(
-        painter = artwork,
-        contentDescription = null,
-        modifier = Modifier.matchParentSize(),
-        contentScale = ContentScale.Crop,
-        alpha = alpha,
+private fun BoxScope.AudioAmbient(artwork: Painter?, alpha: Float = 0.34f) {
+    if (artwork != null) {
+        Image(
+            painter = artwork,
+            contentDescription = null,
+            modifier = Modifier.matchParentSize(),
+            contentScale = ContentScale.Crop,
+            alpha = alpha,
+        )
+    }
+    Box(
+        Modifier
+            .matchParentSize()
+            .background(
+                Brush.verticalGradient(
+                    0f to TvColors.Background.copy(alpha = 0.45f),
+                    0.5f to TvColors.Background.copy(alpha = 0.58f),
+                    1f to TvColors.Background.copy(alpha = 0.84f),
+                ),
+            ),
     )
 }
 
-/** Coil 在后台为每张低分辨率封面准备一次模糊位图，并缓存变换结果。 */
 private object AudioAmbientBlur : Transformation() {
     override val cacheKey = "AudioAmbientBlur:$AudioAmbientRadiusPx"
 
@@ -734,7 +772,6 @@ private object AudioAmbientBlur : Transformation() {
         val pixels = IntArray(width * height)
         val scratch = IntArray(pixels.size)
         input.getPixels(pixels, 0, width, 0, 0, width, height)
-        // 两个方向的滑动均值重复三轮，近似参考播放器的高斯模糊。
         repeat(3) {
             blurAxis(pixels, scratch, lineLength = width, lineCount = height, stride = 1, lineStep = width)
             blurAxis(scratch, pixels, lineLength = height, lineCount = width, stride = width, lineStep = 1)

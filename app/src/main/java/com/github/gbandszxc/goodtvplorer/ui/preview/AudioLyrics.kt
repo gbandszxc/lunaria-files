@@ -5,11 +5,11 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,8 +28,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -44,14 +50,10 @@ import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSpinner
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -61,21 +63,41 @@ import kotlin.math.abs
 private const val FOLLOW_RESUME_DELAY_MS = 4_000L
 private const val NEARBY_CUE_COUNT = 3
 
-/** 歌词面板当前行 / 其余行。 */
 private val PanelCurrentStyle = TvType.body.copy(
-    fontSize = 28.sp,
-    lineHeight = 40.sp,
-    fontWeight = FontWeight.SemiBold,
+    fontSize = 30.sp,
+    lineHeight = 42.sp,
+    fontWeight = FontWeight.Bold,
 )
-private val PanelOtherStyle = TvType.body.copy(fontSize = 22.sp, lineHeight = 32.sp)
+private val PanelOtherStyle = TvType.body.copy(
+    fontSize = 22.sp,
+    lineHeight = 34.sp,
+)
 
-/** 全屏歌词当前行 / 其余行。 */
 private val FullscreenCurrentStyle = TvType.body.copy(
-    fontSize = 34.sp,
-    lineHeight = 48.sp,
-    fontWeight = FontWeight.SemiBold,
+    fontSize = 36.sp,
+    lineHeight = 50.sp,
+    fontWeight = FontWeight.Bold,
 )
-private val FullscreenOtherStyle = TvType.body.copy(fontSize = 26.sp, lineHeight = 40.sp)
+private val FullscreenOtherStyle = TvType.body.copy(
+    fontSize = 26.sp,
+    lineHeight = 40.sp,
+)
+
+/** 垂直边缘羽化渐隐遮罩：让歌词自然淡入淡出，无需外层玻璃盒子边框。 */
+private fun Modifier.lyricsVerticalFadeMask(): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Transparent,
+                0.12f to Color.Black,
+                0.86f to Color.Black,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
 
 @Composable
 fun AudioLyricsPanel(
@@ -91,8 +113,7 @@ fun AudioLyricsPanel(
     Box(
         modifier
             .fillMaxSize()
-            .tvGlass(TvPanelShape, TvColors.GlassPanel)
-            .padding(TvSpacing.xl),
+            .padding(vertical = TvSpacing.sm),
     ) {
         if (cues.isEmpty()) {
             LyricsPlaceholder(
@@ -106,14 +127,17 @@ fun AudioLyricsPanel(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .lyricsVerticalFadeMask(),
+                contentPadding = PaddingValues(vertical = TvSpacing.xxxl),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 itemsIndexed(cues) { index, cue ->
                     val current = index == currentIndex
                     Text(
                         text = cue.text,
-                        color = if (current) TvColors.TextPrimary else TvColors.TextSecondary,
+                        color = if (current) Color.White else TvColors.TextSecondary.copy(alpha = 0.55f),
                         style = if (current) PanelCurrentStyle else PanelOtherStyle,
                     )
                 }
@@ -137,15 +161,10 @@ fun AudioLyricsFullscreen(
     val currentIndex = currentCueIndex(cues, positionMs)
     val following = rememberFollowEnabled(listState)
     FollowCurrentCue(listState, currentIndex, following)
-    Box(modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize().padding(horizontal = TvSpacing.xxxl, vertical = TvSpacing.xxl)) {
         Column(Modifier.fillMaxSize()) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(TvSizes.toolbar)
-                    .padding(horizontal = TvSpacing.md)
-                    .tvGlass(TvPanelShape, TvColors.GlassStrong)
-                    .padding(horizontal = TvSpacing.md),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TvActionButton(
@@ -180,13 +199,17 @@ fun AudioLyricsFullscreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 48.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 48.dp)
+                        .lyricsVerticalFadeMask(),
+                    contentPadding = PaddingValues(vertical = TvSpacing.xxxl),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     itemsIndexed(cues) { index, cue ->
                         val current = index == currentIndex
-                        // 单行且无时间标签时不提供跳转；多行歌词即使首行从 0 开始也可回跳。
                         val seekable = cue.startMs > 0 || cues.size > 1
                         Text(
                             text = cue.text,
@@ -196,7 +219,7 @@ fun AudioLyricsFullscreen(
                                     detectTapGestures { if (seekable) onSeek(cue.startMs) }
                                 }
                                 .padding(vertical = TvSpacing.xs),
-                            color = if (current) TvColors.TextPrimary else TvColors.TextSecondary,
+                            color = if (current) Color.White else TvColors.TextSecondary.copy(alpha = 0.55f),
                             style = if (current) FullscreenCurrentStyle else FullscreenOtherStyle,
                             textAlign = TextAlign.Center,
                         )
@@ -207,10 +230,6 @@ fun AudioLyricsFullscreen(
     }
 }
 
-/**
- * 歌词占位：加载时显示自绘旋转弧线；无歌词时用 Music 图标 + 标题 + 说明，
- * 不使用 Material 进度控件或空态组件。
- */
 @Composable
 private fun LyricsPlaceholder(
     loading: Boolean,
@@ -253,10 +272,6 @@ private fun LyricsPlaceholder(
     }
 }
 
-/**
- * 触摸拖动时暂停自动跟随，停止滚动 4 秒后恢复。
- * 只把用户拖动（[DragInteraction]）视为暂停来源，程序化的自动滚动不触发暂停。
- */
 @Composable
 private fun rememberFollowEnabled(listState: LazyListState): Boolean {
     var following by remember(listState) { mutableStateOf(true) }
@@ -298,15 +313,12 @@ private fun FollowCurrentCue(
 ) {
     LaunchedEffect(listState, currentIndex, following) {
         if (!following || currentIndex < 0) return@LaunchedEffect
-        // 视口高度在首次布局后才可用，等待一次非零测量再计算 1/3 偏移。
         val viewportHeight = snapshotFlow { listState.layoutInfo.viewportSize.height }
             .first { it > 0 }
-        // scrollOffset 为正值会把目标行向上推，负值才能在行首预留视口 1/3 的空白。
         val offset = -(viewportHeight / 3)
         if (abs(currentIndex - listState.firstVisibleItemIndex) <= NEARBY_CUE_COUNT) {
             listState.animateScrollToItem(currentIndex, offset)
         } else {
-            // 跨越大段进度（如 seek）时直接定位，避免逐项长距离动画。
             listState.scrollToItem(currentIndex, offset)
         }
     }

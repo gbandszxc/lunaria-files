@@ -71,7 +71,6 @@ fun SleepTimerDialog(
                     )
                 }
             }
-            // Dialog 内容在独立子组合中布局，等一帧后再请求焦点；未挂载时按帧重试。
             LaunchedEffect(Unit) {
                 repeat(3) {
                     withFrameNanos { }
@@ -87,11 +86,13 @@ fun SleepTimerDialog(
                 onClick = onCancelTimer,
                 enabled = remainingMs > 0,
                 tone = TvActionTone.Destructive,
+                labelMode = TvLabelMode.Always,
             )
             TvActionButton(
                 icon = TvIcons.X,
                 label = "取消",
                 onClick = onDismiss,
+                labelMode = TvLabelMode.Always,
             )
         },
     )
