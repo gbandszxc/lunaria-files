@@ -18,8 +18,8 @@
 Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克制、信息密度高，交互以遥控器为主路径、触屏为兜底。
 
 1. **遥控优先**：所有页面必须可用方向键完整遍历，跨区域跳转使用显式焦点目标，禁止依赖几何距离猜测跨区域落点。
-2. **焦点必须可见**：焦点目标在电视观看距离下必须有琥珀填充或 2dp 浅琥珀描边；焦点不得只靠颜色差异表达。
-3. **内容优先**：不使用卡片套卡片、毛玻璃、装饰性渐变、彩色侧边条或大标题编排；页面空间优先留给文件名、缩略图和媒体内容。
+2. **焦点必须可见**：可见焦点目标使用 `2dp` 浅蓝描边，离散动作与条目可叠加深蓝玻璃底，连续控件保留内容与轨道的语义。焦点必须有可辨别的轮廓。
+3. **内容优先**：文件名、缩略图和媒体内容占据主要空间。半透烟灰玻璃用于区分布局区域、操作控件与媒体控制层，镜面边与顶部内高光跟随同一套材质规则。
 4. **信息密度**：浏览页在 100% 缩放下目标是列表至少 6 行、网格至少 12 张卡片；在 120% 缩放下仍应保持可用密度。
 5. **克制动效**：动画只表达状态变化（焦点、展开、加载、面板显隐），时长与曲线统一来自 `TvMotion`；禁止 bounce、elastic、长交错入场。
 6. **无原生样式窗体**：不得出现 Toast、Material 下拉菜单、Checkbox、OutlinedTextField、Material 按钮/卡片/进度指示器或系统默认弹窗外观；统一使用本文件定义的 TV 组件。
@@ -36,36 +36,39 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
 
 | Token | Hex | 用途 |
 | --- | --- | --- |
-| `Background` | `#0B121A` | App 页面底色、预览页底色、设置内容区底色 |
-| `Panel` | `#101A26` | Dock、顶栏容器、快速预览面板、设置侧栏、弹窗/菜单面板、图片/视频覆盖层条 |
-| `Surface` | `#152232` | 静止列表行、网格卡片、设置分组、连接行、Neutral/Destructive 动作静止底 |
-| `SurfaceRaised` | `#1B2B3D` | 未选中开关轨道、进度条缓冲轨道、骨架微光中间色 |
-| `SurfaceSunken` | `#0D1621` | 缩略图井、输入框内底、Chip、歌词面板、文本摘录块 |
-| `Focus` | `#FFC857` | 焦点填充；聚焦进度条进度色 |
-| `FocusRing` | `#FFE3A1` | 焦点 `2dp` 描边 |
-| `OnFocus` | `#151007` | 焦点填充上的主文字/图标 |
-| `OnFocusMuted` | `#4C3B12` | 焦点填充上的次级文字（元信息、设置说明、菜单 trailing） |
-| `TextPrimary` | `#F3F7FA` | 主文字、图标默认色 |
-| `TextSecondary` | `#A8B8C7` | 次级文字、说明、图标弱化色 |
-| `TextMuted` | `#728397` | 占位符、行号、弱提示、空封面图标 |
-| `Accent` | `#7CC7D8` | 区块标题、选中图标/文字、Chip 强调、加载弧线、进度、光标、路径文件夹图标 |
-| `Error` | `#FFA3A3` | 错误文字/图标、Destructive 静止内容、Destructive 聚焦填充 |
-| `OnError` | `#351012` | Destructive 聚焦填充上的文字/图标 |
-| `Outline` | `#3A4D60` | 输入框静止描边 |
-| `OutlineVariant` | `#26384B` | 静止描边、分隔线、Chip 描边、进度条轨道、Dock 标签药丸描边 |
-| `Scrim` | `#D9050A0F` | 全屏遮罩；ARGB，约 85% 不透明的近黑色 |
+| `Background` | `#0D0E12` | 石墨页面底与窗口底 |
+| `Panel` | `#1A1C22` | 实色面板角色与开关圆点 |
+| `Surface` | `#26282E` | 实色结构面 |
+| `SurfaceRaised` | `#353A46` | 未选中开关轨道、缓冲轨道、骨架微光 |
+| `SurfaceSunken` | `#121317` | 媒体井、输入与路径/搜索深底 |
+| `GlassPanel` | `#73181B22` | 标准烟灰玻璃面板 |
+| `GlassStrong` | `#A6161920` | 加强玻璃面板 |
+| `GlassItem` | `#381E222B` | 轻玻璃条目 |
+| `GlassDock` | `#8014171F` | Dock 玻璃 |
+| `GlassOverlay` | `#D9161920` | 媒体上的深色控制层 |
+| `GlassBlue` / `GlassBlueRim` | `#3D2563EB` / `#5560A5FA` | 蓝色语义玻璃与边缘 |
+| `GlassRed` / `GlassRedRim` | `#40DC2626` / `#55F87171` | 危险动作玻璃与边缘 |
+| `Focus` / `FocusRing` | `#1D4ED8` / `#93C5FD` | 深蓝焦点底与 `2dp` 浅蓝焦点边 |
+| `OnFocus` / `OnFocusMuted` | `#FFFFFF` / `#DCEBFF` | 聚焦主内容与次级内容 |
+| `TextPrimary` / `TextSecondary` / `TextMuted` | `#EAF2FF` / `#CBD5E1` / `#94A3B8` | 主内容、元信息与说明、占位符与弱提示 |
+| `Accent` | `#60A5FA` | 区块标题、选中内容、进度、光标、加载弧线 |
+| `Error` / `OnError` / `DangerFocus` | `#FCA5A5` / `#351012` / `#8F2B39` | 错误语义、错误实色反显内容、危险动作焦点底 |
+| `Outline` / `OutlineVariant` | `#4C5564` / `#2C2F36` | 输入结构描边、分隔线与轨道 |
+| `Scrim` | `#D9080A0E` | 全屏遮罩，约 85% 不透明 |
+
+八位颜色按 `#AARRGGBB` 读取。`tvBackdrop` 在石墨底上绘制左上、右下两处静态冷灰径向光斑。`tvGlass` 组合半透明色面、顶部内高光与内缩镜面边。内高光从 `#1CFFFFFF` 淡出至 `#00FFFFFF`，覆盖面高的前 `28%`，按底色 alpha 的四倍调制且上限为 `1`；透明底不绘制内高光。默认 `1dp` 镜面边从左上向右下，在 `0 / 0.52 / 1` 处使用 `#52FFFFFF / #14FFFFFF / #26FFFFFF`；指定边色时使用实色，宽度为 `0dp` 时省略静止边。`tvFocusGlass` 在内容上绘制 `2dp FocusRing`，随真实焦点过渡替换静止边。
 
 ### 3.2 焦点、选中与禁用
 
-- **焦点**：可聚焦容器（动作按钮、列表行、网格卡、Dock 项、设置菜单项）使用 `Focus` 填充 + `OnFocus` 内容 + `2dp FocusRing` 描边。输入框、路径栏、搜索栏、进度条等连续控件不填琥珀底，改用 `2dp FocusRing` + 局部强调（光标、滑块、边框）表达焦点，避免破坏可读性与进度语义。
-- **选中 ≠ 焦点**：选中态使用 `Panel`/`Surface` 底 + `Accent` 内容 + 形状/位置指示条；聚焦时焦点样式覆盖选中样式，但保留控件的 `selected` 语义。
-  - `TvActionButton`：`Panel` 底 + `Accent` 图标/文字 + 底部 `24dp × 2dp` 指示条。
+- **焦点**：离散动作与条目使用深蓝焦点底、`OnFocus` 内容和 `2dp FocusRing` 描边；危险动作持焦使用 `DangerFocus` 底。输入、路径、搜索与进度使用深色玻璃与 `2dp FocusRing`，并以光标、滑块等局部强调表达焦点。
+- **选中 ≠ 焦点**：选中使用蓝色语义与形状/位置指示，聚焦时焦点样式优先并保留 `selected` 语义。
+  - `TvActionButton`：`GlassBlue` 底 + `FocusRing` 图标/文字 + 底部 `24dp × 2dp` 指示条。
   - `TvRailAction`：`Accent` 图标 + 底部 `20dp × 2dp` 指示条（距底部 `4dp`）。
-  - 设置侧栏菜单项：`Surface` 底 + `Accent` 图标/文字 + 图标与文字之间的 `6dp` Accent 圆点（聚焦且选中时圆点为 `OnFocus`）。
+  - 设置侧栏菜单项：蓝色语义玻璃 + 图标与文字之间的 `6dp` 圆点。
   - 图片胶卷当前项：`Accent` `2dp` 描边 + 右下角“当前”Chip。
   - 音频定时按钮：开启时 `selected`，按钮标签同时显示剩余分钟数。
 - **禁用**：`TvActionButton`、`TvRailAction`、设置操作行、保存按钮、翻页按钮、缩放步进按钮保持可聚焦并显示完整焦点样式，内容 alpha `0.45`，确认键不触发；`TvTextField` 禁用时整体 alpha `0.45` 且不可编辑；`TvToggle` 禁用时整体 alpha `0.45` 且不可切换。
-- **禁止**：渐变文字、发光、毛玻璃、彩色侧边条、卡片嵌套；封面覆盖层底部的黑色渐隐与字幕底色属于可读性遮罩，不是装饰。
+- **渐变用途**：玻璃镜面边、顶部内高光、石墨氛围底、骨架微光与媒体可读性遮罩使用各自的共享绘制规则。禁止渐变文字、独立发光、装饰性彩色侧边条和叠套同等层级的玻璃面板。
 
 ## 4. 间距、圆角与尺寸
 
@@ -86,12 +89,14 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
 
 | Token | 值 | 用途 |
 | --- | --- | --- |
-| `TvRadius.sm` | `6dp` | Chip、输入框、缩略图井、骨架块 |
-| `TvRadius.md` | `8dp` | 动作按钮、列表行、网格卡、设置菜单项、分组容器、进度条 |
-| `TvRadius.lg` | `12dp` | 弹窗/菜单面板、快速预览面板、歌词面板、视频控制面板 |
-| `TvRadius.pill` | `100dp` | 提示药丸、开关轨道 |
+| `TvRadius.sm` | `12dp` | Chip、缩略图井、骨架块 |
+| `TvRadius.md` | `16dp` | 控制容器、列表行、网格卡、菜单项 |
+| `TvRadius.lg` | `20dp` | 内容面板与设置分组 |
+| `TvRadius.dialog` | `24dp` | 对话框 |
+| `TvRadius.dock` | `28dp` | Dock |
+| `TvRadius.pill` | `100dp` | 圆形端点与滚动指示 |
 
-共享形状：`TvPanelShape`（12dp）、`TvControlShape`（8dp）、`TvChipShape`（6dp）。页面不得重复构造同义圆角。
+共享形状：`TvChipShape`（12dp）、`TvControlShape`（16dp）、`TvPanelShape`（20dp）、`TvDialogShape`（24dp）、`TvDockShape`（28dp）；浮签、提示、开关轨道与细进度使用 `TvPillShape`（50% 圆角）。
 
 ### 4.3 尺寸 token
 
@@ -124,7 +129,7 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
 | 连接管理外边距 / 连接行最小高度 | `36dp` / `84dp` |
 | 网络中心连接行高度 | `64dp` |
 | 弹窗宽度 | 默认 `520dp`；SMB 表单 `560dp`；排序菜单 `340dp` |
-| 设置侧栏分隔线 | `1dp OutlineVariant` |
+| 设置侧栏和内容区之间的留白 | `1dp` |
 
 所有尺寸随全局显示缩放一起变化，页面不得再乘以缩放倍率。
 
@@ -227,20 +232,20 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
 ┌─────────┬───────────────────────────────────────────────────────────────┐
 │ Dock 72 │ 顶栏 56dp                                                     │
 │         │ [本机] [网络]  [排序]  [文件夹 /当前/路径 ...........]  [搜索] │
-│ 视图 48 │                                                               │
-│ 刷新 48 ├───────────────────────────────────────────────┬───────────────┤
-│ 返回 48 │ 内容区（列表）                                │ 快速预览 280  │
-│         │ ┌───────────────────────────────────────────┐ │ ┌───────────┐ │
-│   ...   │ │ [缩略图 48] 文件名 22sp（单行/跑马灯）     │ │ │ 16:10 缩略 │ │
+│         │                                                               │
+│         ├───────────────────────────────────────────────┬───────────────┤
+│ 视图 48 │ 内容区（列表）                                │ 快速预览 280  │
+│ 刷新 48 │ ┌───────────────────────────────────────────┐ │ ┌───────────┐ │
+│ 返回 48 │ │ [缩略图 48] 文件名 22sp（单行/跑马灯）     │ │ │ 16:10 缩略 │ │
 │         │ │             大小  日期  类型 16sp          │ │ │ 文件名     │ │
 │ 连接 48 │ └───────────────────────────────────────────┘ │ │ 元数据     │ │
 │ 设置 48 │ 行最小 60dp，行间距 8dp                       │ └───────────┘ │
 └─────────┴───────────────────────────────────────────────┴───────────────┘
 ```
 
-- 左侧 Dock 宽 `72dp`，与屏幕上、下、左边界贴合；Dock 与主区域之间、主区域与屏幕上/右/下边界之间均为 `16dp`。
+- 左侧 Dock 槽宽 `72dp`，与屏幕左边界贴合并占满可用高度；Dock 与主区域之间、主区域与可用区域上/右/下边界之间均为 `16dp`。列表和网格在高度充足时均将 Dock 首个动作与内容区顶部对齐，短窗适配见 9.3。
 - 顶栏单行 `56dp`，内部控件间距 `12dp`；顶栏与内容区之间 `16dp`。
-- 列表模式右侧固定快速预览 `280dp`；预览与内容区之间 `16dp`。
+- 列表模式右侧固定快速预览 `280dp`；预览与内容区之间 `16dp`。Dock 玻璃壳在原槽位中内收，标签浮出玻璃壳且不裁切。
 
 ### 8.2 浏览主页（网格模式）
 
@@ -282,7 +287,7 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
 ┌────────────── 240dp ────────────┬────────────────────────────────────┐
 │ 设置 30sp                       │ 显示设置 30sp（Accent）            │
 │                                 │                                    │
-│ ▌[图标] 显示设置      64dp 菜单 │ ┌────────────────────────────────┐ │
+│  [图标] • 显示设置    64dp 菜单 │ ┌────────────────────────────────┐ │
 │  [图标] 缓存设置                │ │ 界面缩放            行最小 84dp│ │
 │  [图标] 关于                    │ │ [−]   100%   [+]   [恢复默认]  │ │
 │                                 │ └────────────────────────────────┘ │
@@ -290,7 +295,7 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
 └─────────────────────────────────┴────────────────────────────────────┘
 ```
 
-侧栏 `Panel` 底，内边距水平 `20dp`、垂直 `32dp`；底部留白用 `weight` 把“返回”推到底部。
+侧栏使用加强玻璃，内边距水平 `20dp`、垂直 `32dp`；底部留白用 `weight` 把“返回”推到底部。
 
 ### 8.5 连接管理
 
@@ -381,25 +386,25 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
                                    └────────┘
 ```
 
-- 浏览器模式：视图切换（图标显示“将要切换到的视图”）、刷新、返回上级从上到下排列，顶部留出 `56dp + 16dp` 空间，避免浮出标签遮挡顶栏来源；底部固定连接管理、设置。浏览页不重复“网络位置”，来源切换在顶栏。
+- 浏览器模式：视图切换（图标显示“将要切换到的视图”）、刷新、返回上级从上到下排列，底部固定连接管理、设置。可用高度充足时，首个动作顶部距可用区域顶部 `16dp + 56dp + 16dp`，与浏览内容顶部对齐。Dock 玻璃外侧与内部各有 `8dp` 纵向内收，对应额外顶部留白 `72dp`。短窗按扣除系统导航栏后的可用高度缩减这段留白，最少减到 `0dp`，优先保留五个 `48dp` 动作、三处 `8dp` 固定间距和底部两项的位置。来源切换由顶栏提供。
 - 网络中心模式：底部固定网络位置（`Link`）、连接管理（`Server`）、设置。
 - Dock 上下按视觉顺序移动，不首尾循环；← 固定原位。
 - 浏览模式 `→`：顶部“切换视图”动作直接回到顶栏上次焦点（默认“编辑路径”），不先回内容区；其余动作（刷新、返回上级、连接管理、设置）回到主区域最后焦点（来源/顶栏控件/内容区）。
 - 网络中心模式 `→`：所有 Dock 动作仍回到主区域最后焦点。
 - 确认 Dock 动作后，焦点继续停留在原按钮，直到用户再次使用方向键。
-- `TvRailAction` 标签药丸绘制在按钮右侧 `x = 56dp`，使用 `Panel` 底 + `1dp OutlineVariant` + `TvType.meta`，不参与布局，因此不推挤内容。
+- `TvRailAction` 标签药丸绘制在按钮右侧 `x = 56dp`，使用 `GlassOverlay` 和 `TvType.meta`，不参与布局。高度充足时，浏览模式首个动作的浮签中心比按钮中心高 `16dp`；短窗缩小该偏移。其他动作的浮签与按钮垂直居中。
 
 ### 9.4 快速预览、排序菜单、搜索
 
 - 快速预览只读，不加入焦点图，不获得焦点。
-- 排序按钮打开 `TvMenu`：宽 `340dp`，右上角，顶部留 `72dp`、右侧 `24dp`。菜单项为 3 个字段 × 2 个方向共 6 项，每项显示字段图标、字段名和 `↑/↓`；打开时焦点落在当前选中项，上下移动，确认应用并关闭，`Back` 关闭并回到排序按钮。
+- 排序按钮打开深色 `GlassOverlay` 的 `TvMenu`：宽 `340dp`，右上角，顶部留 `72dp`、右侧 `24dp`。菜单项为 3 个字段 × 2 个方向共 6 项，每项显示字段图标、字段名和 `↑/↓`；打开时焦点落在当前选中项，上下移动，确认应用并关闭，`Back` 关闭并回到排序按钮。
 - 搜索框折叠 `48dp`、聚焦或已有搜索词时展开到 `280dp`；展开/收起分别使用展开/收起曲线。搜索递归检索当前目录树，结果刷新不得移动焦点。
 
 ### 9.5 网络中心
 
 - 顶栏 `56dp` 显示本机/网络来源动作（标签常显），`↓` 进入首个连接；无连接时进入“去配置”主 CTA。
 - “去配置”↑ → 网络来源；← → Dock 上次聚焦项（默认连接管理）；其余方向固定原位。
-- 连接行：高 `64dp`、`Surface` 底、圆角 `8dp`、`1dp OutlineVariant`，聚焦 `Focus` 底 + `2dp FocusRing`；`Server` 图标 `24dp Accent`，名称 `rowTitle`，目标 `meta`（`host` + 可选 `/share`，不含端口）。
+- 连接行：高 `64dp`，使用 `TvControlShape` 轻玻璃，持焦使用深蓝底和 `2dp FocusRing`；`Server` 图标 `24dp`，名称 `rowTitle`，目标 `meta`（`host` + 可选 `/share`，不含端口）。
 - 连接行：首行 ↑ → 来源；末行 ↓ 固定原位；任意 ← → Dock 上次聚焦项；→ 固定原位。
 - 标题“网络位置”使用 `Accent` + `sectionTitle`。
 - 空态：居中 `sectionTitle` 标题“尚未配置 SMB / NAS” + `body` 说明“添加连接后即可浏览网络媒体库。” + `Primary` 主 CTA“去配置”。
@@ -506,7 +511,7 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
 │ [← 返回]  标题 22sp / 艺术家 · 专辑 16sp                     │ 56dp
 ├──────────────────────────────────────────────────────────────┤
 │ ┌──────── 36% ────────┐  ┌──────────── 64% ─────────────────┐│
-│ │                     │  │ 歌词面板 SurfaceSunken 12dp 圆角  ││
+│ │                     │  │ 歌词面板 20dp 玻璃              ││
 │ │      封面（可聚焦）  │  │ 当前行 28sp，其余 22sp            ││
 │ │                     │  │                                  ││
 │ └─────────────────────┘  └──────────────────────────────────┘│
@@ -521,7 +526,7 @@ Good TVplorer 是客厅电视上的媒体文件工具。视觉应当冷静、克
 - 六个控制动作 `↑` 均回进度条；`FlowRow` 允许在极端缩放下换行，换行后第二行按钮 `↑` 仍指向进度条。
 - 状态行常显：播放模式 Chip；定时开启时追加“定时 N 分”强调 Chip；歌词来源以 `caption` 文本显示（不是 Chip）。
 - 播放模式循环：顺序播放 → 单曲循环 → 列表循环 → 随机播放；顺序播放到末尾停止，其余模式按规则续播。
-- 封面：可聚焦，确认键或点击打开全屏封面；全屏封面为页面内覆盖层，模糊封面作背景、原图 Fit 居中、底部显示标题/副标题；`OK`、`Back` 或点击关闭，关闭后焦点回封面。
+- 封面：可聚焦，确认键或点击打开全屏封面；全屏封面复用音频氛围图，原图 Fit 居中，底部 `GlassOverlay` 显示标题/副标题；`OK`、`Back` 或点击关闭，关闭后焦点回封面。
 - 全屏歌词：顶栏返回动作初始聚焦；当前行 `34sp/48sp`、其余 `26sp/40sp` 居中；触屏点击歌词行跳转；`Back` 或返回动作关闭，关闭后焦点回“全屏歌词”按钮。歌词行跳转为触屏专属，遥控器调整进度需先关闭歌词层。
 - 歌词滚动：自动把当前行定位到视口约 `1/3` 处；用户触摸拖动暂停跟随，停止滚动 `4s` 后恢复。
 - 定时弹窗：`TvDialog` 宽 `520dp`，`15 / 30 / 60 / 120` 四档常显标签，初始焦点在“15 分钟”；“关闭定时”为 Destructive，未开启时禁用；“取消”关闭。经 `Back`、取消、选择档位关闭后，焦点统一回到“定时退出”按钮。
@@ -561,14 +566,14 @@ TvActionButton(
 
 | Tone | 静止底 | 静止内容 | 静止描边 | 聚焦底 / 内容 |
 | --- | --- | --- | --- | --- |
-| `Neutral` | `Surface` | `TextPrimary` | `1dp OutlineVariant` | `Focus` / `OnFocus` |
-| `Primary` | `Panel` | `Accent` | 无 | `Focus` / `OnFocus` |
-| `Destructive` | `Surface` | `Error` | `1dp Error 35%` | `Error` / `OnError` |
+| `Neutral` | `GlassPanel` | `TextPrimary` | `1dp` 镜面边 | `Focus` / `OnFocus` |
+| `Primary` | `GlassBlue` | `FocusRing` | `1dp GlassBlueRim` | `Focus` / `OnFocus` |
+| `Destructive` | `GlassRed` | `Error` | `1dp GlassRedRim` | `DangerFocus` / `OnFocus` |
 | `Ghost` | 透明 | `TextSecondary` | 无 | `Focus` / `OnFocus` |
 
-- 尺寸：高 `48dp`（`compact` 为 `40dp`），最小宽 `48dp`，圆角 `8dp`，横向内容内边距 `13dp`。
+- 尺寸：高 `48dp`（`compact` 为 `40dp`），最小宽 `48dp`，使用 `TvControlShape`，横向内容内边距 `13dp`；焦点使用 `2dp FocusRing`。
 - 内容：图标 `22dp` + `10dp` 间距 + 标签 `TvType.label`；`icon = null` 时仅渲染标签（必须配合 `labelMode = Always`），用于纯文字动作（如弹窗「关闭」）；未聚焦标签宽度 `0`、透明度 `0`，聚焦时宽度展开到“实测宽度 + 10dp”；标签单行、不换行、裁切。
-- `selected`（且未聚焦）：`Panel` 底 + `Accent` 内容 + 底部 `24dp × 2dp Accent` 指示条；聚焦时指示条隐藏，焦点样式优先。
+- `selected`（且未聚焦）：`GlassBlue` 底 + `FocusRing` 内容 + 底部 `24dp × 2dp` 指示条；聚焦时隐藏指示条。
 - 禁用：保持可聚焦与完整焦点样式，内容 alpha `0.45`，确认键不触发。
 - 无 ripple：`tvClickable` 使用 `indication = null`；触屏与遥控器确认都触发同一动作。
 - 共享交互修饰符：`tvClickable(enabled, role, onClick, onTouchClick?)` 用于所有按钮、行、卡，`OK/Enter` 在 `KeyUp` 触发；`tvTabClick(selected, onClick)` 用于设置侧栏，使用 `Role.Tab` + `selectable`，同时暴露 `selected` 语义并让触屏点击同步焦点。
@@ -576,28 +581,28 @@ TvActionButton(
 
 ### 10.2 TvRailAction
 
-- 固定 `48dp × 48dp`，圆角 `8dp`；图标 `24dp`；静止透明底 + `TextPrimary` 图标。
+- 固定 `48dp × 48dp`，使用 `TvControlShape`；图标 `24dp`；静止透明底 + `TextPrimary` 图标。
 - 焦点：`Focus` 填充 + `2dp FocusRing` + `OnFocus` 图标。
 - 选中（未聚焦）：`Accent` 图标 + 底部 `20dp × 2dp` 指示条（距底 `4dp`）。
-- 标签药丸：聚焦时绘制在按钮右侧 `x = 56dp`，`Panel` 底 + `1dp OutlineVariant` + `TvType.meta` 文本；尺寸为文本宽 + `20dp`、文本高 + `12dp`，只做透明度动画，不参与布局，不改变 Dock 宽度。
+- 标签药丸：聚焦时绘制在按钮右侧 `x = 56dp`，默认与按钮垂直居中；浏览首项按 9.3 设置纵向偏移。使用 `TvPillShape` + `GlassOverlay` + `TvType.meta`；尺寸为文本宽 + `20dp`、文本高 + `12dp`，只做透明度动画，不参与布局，不改变 Dock 宽度。
 - 禁用：alpha `0.45`，可聚焦，确认无效。
 - 语义同 `TvActionButton`，`contentDescription` 与 `text` 均为 `label`。
 
 ### 10.3 FocusSurface（列表行 / 网格卡）
 
-- 形状圆角 `8dp`；静止 `Surface` 底 + `1dp OutlineVariant`；聚焦 `Focus` 底 + `2dp FocusRing`，内容改 `OnFocus` / `OnFocusMuted`。
+- 使用 `TvControlShape`；静止 `GlassItem` 底，网格保留细边；聚焦 `Focus` 底 + `2dp FocusRing`，内容改 `OnFocus` / `OnFocusMuted`。
 - 网格卡额外 `scale 1.0 → 1.03`，`180ms` 展开曲线；列表行不缩放。
 - 列表行：最小高 `60dp`，内边距 `8dp`，缩略图 `48dp`，图文间距 `12dp`；第一行文件名 `rowTitle`，第二行元信息 `meta`，元信息项间距 `12dp`。
   - 文件：`大小  日期  类型`；目录：`文件夹  日期`。缺失项不显示。
-- 网格卡：内边距 `8dp`，缩略图 `16:10`、圆角 `6dp`、`SurfaceSunken` 底；标题 `gridTitle`；元信息为文件大小，大小为空时显示类型。
+- 网格卡：内边距 `8dp`，缩略图 `16:10`、`TvChipShape`、`SurfaceSunken` 底；标题 `gridTitle`；元信息为文件大小，大小为空时显示类型。
 - “返回上一级”行/卡使用 `FolderUp` 图标，网格卡同样使用 `16:10` 占位区与固定标题区，尺寸不随文件名变化；网格卡在标题下以等高元信息行占位（空格文本），与普通文件卡片保持同高。
 - 触屏：`touchFocusFirst = true` 时首次点击只聚焦，二次点击才打开；遥控器确认直接打开。图片胶卷与“返回上一级”行/卡不使用二次确认。
 
 ### 10.4 TvSeekBar
 
-- 容器高 `48dp`、圆角 `8dp`；静止 `1dp OutlineVariant` 描边、透明底；聚焦 `2dp FocusRing` 描边 + `Surface` 底。
-- 轨道：高 `8dp`、全圆角，左右内边距 `12dp`；静止轨道 `OutlineVariant`；缓冲轨道 `SurfaceRaised`；进度 `Accent`，聚焦时 `Focus`。
-- 滑块：静止直径 `12dp`、聚焦直径 `16dp`，`Surface` 填充 + `1dp OutlineVariant` / `2dp FocusRing` 描边；可隐藏（`showThumb = false`）。
+- 容器高 `48dp`，使用 `TvControlShape`；静止 `GlassItem`，聚焦 `GlassStrong` + `2dp FocusRing`。
+- 轨道：高 `8dp`、全圆角，左右内边距 `12dp`；静止轨道 `OutlineVariant`，缓冲 `Outline`，进度 `Accent`（聚焦时为 `FocusRing`）。
+- 滑块：静止直径 `12dp`、聚焦直径 `16dp`，`Panel` 填充，静止边为 `Accent`、聚焦为 `2dp FocusRing`；可隐藏（`showThumb = false`）。
 - 触屏：点击立即 seek；水平拖动只更新预览，松手提交，取消不提交。
 - 遥控器：左右键步进 `10s` 并消费；`durationMs <= 0` 时不消费方向键、不响应触屏，进度显示 `0`。
 - 上下键不消费，交给页面焦点图；页面可在自身 `onPreviewKeyEvent` 中接管左右键（预览阶段先于组件）。
@@ -617,7 +622,7 @@ TvTextField(
 )
 ```
 
-- 容器高 `56dp`（`inlineLabel = true` 时 `52dp`）、圆角 `6dp`、`SurfaceSunken` 底；静止 `1dp Outline`，聚焦 `2dp FocusRing`；文字 `TvType.body`，光标 `Accent`。
+- 容器高 `56dp`（`inlineLabel = true` 时 `52dp`），使用 `TvChipShape` 和 `GlassStrong`；静止 `1dp Outline`，聚焦 `2dp FocusRing`；文字 `TvType.body`，光标及选区手柄为 `Accent`，选区底为 `55%` 不透明的 `Focus`。
 - 默认模式：`caption` 标签在容器上方、间距 `4dp`。
 - `inlineLabel = true`：标签与输入行都在 `52dp` 容器内，标签 `12sp TextMuted`，输入行 `body`；SMB 表单统一使用该模式。
 - `BasicTextField` 自带 SetText 语义，仪器测试通过 `hasSetTextAction()` 命中；焦点相关修饰符必须挂在 `modifier`（字段自身），布局约束挂在 `containerModifier`。
@@ -626,8 +631,8 @@ TvTextField(
 ### 10.6 TvToggle
 
 - 自绘胶囊轨道 `52dp × 30dp`，圆点 `22dp`，四周内缩 `4dp`；使用 `Role.Checkbox`，单一焦点节点。
-- 选中：轨道 `Accent`、圆点 `Panel`；未选中：轨道 `SurfaceRaised`、圆点 `TextSecondary`。
-- 静止描边 `1dp OutlineVariant`，聚焦 `2dp FocusRing`；圆点位移使用展开/收起曲线。
+- 选中：轨道 `Focus`、圆点 `OnFocus`；未选中：轨道 `GlassPanel`、圆点 `TextSecondary`。
+- 静止使用镜面边，聚焦使用 `2dp FocusRing`；圆点位移使用展开/收起曲线。
 - 标签在轨道右侧，`TvType.label`，间距 `12dp`；整行可点击，触屏按下时同时把焦点移到该控件。
 - 禁用：整体 alpha `0.45`，不可切换。SMB 表单使用 `testTag("smb-anonymous-toggle")`。
 
@@ -635,23 +640,23 @@ TvTextField(
 
 | 组件 | 规范 |
 | --- | --- |
-| `TvChip` | `SurfaceSunken` 底 + `1dp OutlineVariant` + 圆角 `6dp`；内边距水平 `8dp`、垂直 `4dp`；`caption` 单行；`accent = true` 时文字用 `Accent`；不可聚焦。 |
+| `TvChip` | `TvChipShape` 和 `GlassOverlay`；内边距水平 `8dp`、垂直 `4dp`；`caption` 单行；`accent = true` 时文字用 `FocusRing`；不可聚焦。 |
 | `TvSpinner` | 自绘 `270°` 弧线，默认 `28dp`、线宽 `3dp`、`Accent` 色、`1000ms` 线性旋转；关闭动效时静止。 |
-| `TvProgressBar` | 高 `8dp` 全圆角；轨道 `OutlineVariant`，进度 `Accent`（`focused` 时 `Focus`）。作为通用组件保留，当前页面未直接使用。 |
-| `TvSkeleton` | 圆角 `6dp` 块；动效开启时用 `Surface → SurfaceRaised → Surface` 线性渐变横向扫过，周期 `1100ms`；关闭动效时静止为 `SurfaceRaised`。 |
+| `TvProgressBar` | 高 `8dp`，`TvPillShape` 加强玻璃，进度以蓝色表达。作为通用组件保留，当前页面未直接使用。 |
+| `TvSkeleton` | 使用 `TvChipShape`；动效开启时用 `Surface → SurfaceRaised → Surface` 线性渐变横向扫过，周期 `1100ms`；关闭动效时静止为 `SurfaceRaised`。 |
 | `TvMetaRow` | 图标 `18dp` + `8dp` 间距 + `meta` 文本；图标与文字均 `TextSecondary`，单行。 |
 
 ### 10.8 TvHintHost
 
 - `TvHintState.show(message)` 显示一条消息，`revision` 自增以重置计时；`TvHintHost` 负责展示和自动清除。
-- 底部居中药丸：`Panel` 底 + `1dp OutlineVariant` + `pill` 圆角；内边距水平 `16dp`、垂直 `10dp`；`body` 文本。
+- 底部居中药丸：`TvPillShape` 和 `GlassOverlay`；内边距水平 `16dp`、垂直 `10dp`；`body` 文本。
 - 进入 `180ms` fade + 上移 `12dp`，退出 `140ms`，显示 `2.2s` 后消失；关闭动效时瞬时。
 - 用于替代 Toast/Snackbar：退出确认、定时结束、设置页占位提示等。
 
 ### 10.9 TvMenuItem
 
-- 高 `52dp`、圆角 `8dp`、横向内边距 `12dp`；图标 `22dp` + `12dp` + 标签 `label` + 可选 trailing `meta`。
-- 聚焦：`Focus` 底 + `OnFocus` 内容 + `2dp FocusRing`；选中：`Accent` 内容；trailing 聚焦时为 `OnFocusMuted`，否则 `TextSecondary`。
+- 高 `52dp`，使用 `TvControlShape`，横向内边距 `12dp`；图标 `22dp` + `12dp` + 标签 `label` + 可选 trailing `meta`。
+- 聚焦：`Focus` 底 + `OnFocus` 内容 + `2dp FocusRing`；选中：`GlassBlue` 底 + `Accent` 内容；trailing 聚焦时为 `OnFocusMuted`，否则 `TextSecondary`。
 - 可通过 `focusRequester` 指定初始焦点；点击/确认后由调用方关闭菜单。
 - 语义：合并节点，`contentDescription` 与 `text` 均为标签。
 
@@ -675,8 +680,8 @@ TvMenu(
 ```
 
 - 使用 `Dialog(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)`；窗口必须设置 `dimAmount = 0`、透明背景、`setWindowAnimations(0)`，并把窗口铺满屏幕；遮罩由组件自绘 `Scrim`，不得使用系统 dim。
-- 面板：居中（`TvDialog`）或右上角（`TvMenu`，顶部 `72dp`、右侧 `24dp`）；`Panel` 底 + `1dp OutlineVariant` + 圆角 `12dp`；`TvDialog` 内边距 `24dp`，`TvMenu` 内边距 `8dp`。
-- `TvDialog` 面板高度上限为“窗口可用高度 - `16dp`”（`TvSpacing.lg`）；正文槽包在 `Column(Modifier.fillMaxWidth().weight(1f, fill = false))` 中，窗口不足时正文先收缩，标题与操作区因此始终可见；窗口富余时正文仍按内容自然高度布局，既有弹窗外观不变。
+- 面板均使用 `TvDialogShape`。`TvDialog` 居中，使用 `GlassStrong`，内边距 `24dp`。`TvMenu` 位于右上角，顶部 `72dp`、右侧 `24dp`，用更深的 `GlassOverlay` 压低背后彩色内容的透出，内边距 `8dp`。
+- `TvDialog` 面板高度上限为“窗口可用高度 - `16dp`”（`TvSpacing.lg`）；正文槽包在 `Column(Modifier.fillMaxWidth().weight(1f, fill = false))` 中，窗口不足时正文先收缩，标题与操作区因此始终可见；窗口富余时正文按内容自然高度布局。
 - 进入动画：遮罩 `180ms` 线性；面板 `200ms` 展开曲线 + `scale 0.96 → 1` + fade；退出随窗口关闭。
 - `TvDialog` 标题行：可选 `Accent` 图标 `24dp` + `sectionTitle` 标题；可选 `titleTrailing` 弱提示槽位于标题行右端（默认 `null` 不渲染，不占正文高度）；标题与正文间距 `20dp`，正文与操作区间距 `20dp`，操作区右对齐、按钮间距 `8dp`。
 - `onPreviewKeyEvent`（默认 `null`）挂在弹窗根节点（`fillMaxSize` 的 `BoxWithConstraints`，覆盖面板与自绘遮罩），在焦点链之前接管按键；默认 `null` 时按键行为与既有弹窗完全一致。用于关闭按钮持焦时由上层接管方向键（见 `FileInfoDialog`）。
@@ -698,7 +703,7 @@ FileInfoDialog(
 ```
 
 - 统一基于 `TvDialog` 构建，宽度固定 `560dp`，标题为“文件信息”，图标为 `TvIcons.Info`。
-- 结构：卡片式分块展示“基本信息”与“媒体元信息”，单卡片使用 `Surface` 底色 + `1dp OutlineVariant` 描边 + `8dp` 圆角。
+- 结构：“基本信息”与“媒体元信息”用轻玻璃分块，分块使用 `TvControlShape`、`GlassItem`，省略静止镜面边。
 - 属性行：左侧标签宽 `112dp`（`TextSecondary`，单行），右侧属性值（`TextPrimary`），行内垂直居中对齐（避免中英文字形行高差造成的基线错位），正文容器上限 `heightIn(max = 380.dp)`，超出时纵向滚动；窗口更矮时由 `TvDialog` 面板上限与正文收缩进一步压缩，仍可滚动阅读。
 - 滚动：使用 `ScrollState`，仅 `KeyEventType.KeyDown` 且内容可滚动（`scrollState.maxValue > 0`）时处理——↑/↓ 每次约 `72dp`，`PageUp`/`PageDown` 翻一屏（取视口高度，未测量时回退 `300dp`），通过 `dispatchRawDelta` 立即滚动；其余按键（含 `KeyUp`、OK、Back）交回默认处理。
 - 关闭按钮始终持焦（打开时请求焦点），滚动由 `TvDialog` 的 `onPreviewKeyEvent` 在 preview 阶段接管，不移动焦点。
@@ -733,11 +738,11 @@ FileInfoDialog(
 | --- | --- |
 | `android.widget.Toast`、Material Snackbar | `TvHintHost` + `rememberTvHintState` |
 | `DropdownMenu` / `ExposedDropdownMenu` | `TvMenu` + `TvMenuItem` |
-| `AlertDialog`、系统默认弹窗外观 | `TvDialog`（自绘 Scrim + Panel） |
+| `AlertDialog`、系统默认弹窗外观 | `TvDialog`（自绘 `Scrim` 与加强玻璃面板） |
 | Material `Checkbox` / `Switch` | `TvToggle` |
 | Material `OutlinedTextField` / `TextField` | `TvTextField`（`BasicTextField` + 自绘容器） |
 | Material `Button` / `IconButton` / `FilledTonalButton` | `TvActionButton` / `TvRailAction` |
-| Material `Card` / `Surface` 作为容器 | `Modifier.clip` + `background(TvColors…)` + `border` |
+| Material `Card` / `Surface` 作为容器 | `tvGlass` 共享材质；媒体井等实色结构使用 `TvColors` |
 | `CircularProgressIndicator` / `LinearProgressIndicator` | `TvSpinner` / `TvProgressBar` |
 | Material Icons / 图标字体 / 新增 XML UI 图标 | `TvIcons` |
 | ripple / 水波纹 | `tvClickable`（`indication = null`）、`TvToggle`（`indication = null`） |
@@ -747,7 +752,7 @@ FileInfoDialog(
 窗口主题要求：
 
 - 三个 Activity 全部使用 `AppTheme`（`android:style/Theme.Material.NoActionBar` 基础上覆盖窗口色，不显示 ActionBar）。
-- `windowBackground`、`statusBarColor`、`navigationBarColor` = `#0B121A`；`colorAccent` = `#FFC857`；`windowFullscreen = true`（状态栏隐藏）；`windowContentTransitions = false`。
+- `windowBackground`、`statusBarColor`、`navigationBarColor` = `#0D0E12`；`colorAccent` = `#1D4ED8`；`windowFullscreen = true`（状态栏隐藏）；`windowContentTransitions = false`。
 - 图片/视频预览进入沉浸模式时隐藏全部系统栏，退出后恢复导航栏；不得让系统栏默认颜色与页面底色不一致。
 
 ## 12. 各页面规范
@@ -755,32 +760,33 @@ FileInfoDialog(
 ### 12.1 浏览页
 
 - 结构：左侧 `72dp` Dock + `16dp` 间距 + 主区域；主区域内顶栏 `56dp` + `16dp` 间距 + 内容区；主区域上/右/下外边距 `16dp`。
-- 顶栏单行：本机、网络、排序、路径、搜索。来源动作 `48dp`、标签常显；选中态 `Panel` 底 + `Accent` 内容 + 底部指示条。
-- 排序：图标动作，标签 `排序：<字段> <↑/↓>`；菜单 `TvMenu`；每项字段图标 + 字段名 + 方向箭头，共 6 项。
-- 路径：`48dp` 高、`Panel` 底、圆角 `8dp`、`1dp OutlineVariant`，聚焦/编辑 `2dp FocusRing`；文件夹图标 + 单行路径；聚焦时显示铅笔图标；确认进入编辑，`Back` 退出，`Enter`/`Go` 提交。
+- 顶栏单行：本机、网络、排序、路径、搜索。来源动作 `48dp`、标签常显；来源组使用轻玻璃，两端各加 `4dp` 内边距，路径可用宽度相应减少 `8dp`。选中项保留底部指示条。
+- 排序：图标动作，标签 `排序：<字段> <↑/↓>`；使用 `GlassOverlay` 的 `TvMenu`，每项字段图标 + 字段名 + 方向箭头，共 6 项。
+- 路径：`48dp` 高、`TvControlShape` 深底玻璃，聚焦/编辑使用 `2dp FocusRing`；文件夹图标 + 单行路径；聚焦时显示铅笔图标；确认进入编辑，`Back` 退出，`Enter`/`Go` 提交。搜索同样使用深底玻璃和浅蓝焦点边。
 - 搜索：折叠 `48dp`、展开 `280dp`；折叠态搜索图标在 `48dp` 内精确居中，展开后图标在左、输入框从图标右侧开始；占位“搜索当前目录”；`Back` 清空并回到路径。
 - 列表：两行行项；第一行文件名，第二行元信息；目录始终排在文件之前；字段排序值相同时按文件名、再按路径排序；行高最小 `60dp`，行间距 `8dp`；聚焦跑马灯。
 - 网格：列数按 `(可用宽度 / 168dp).toInt().coerceIn(3, 6)`；卡片间距 `8dp`；聚焦 `scale 1.03`。
-- 快速预览：仅列表模式显示；标题“快速预览” + 类型 Chip；缩略图/封面/帧图、文件名、大小、日期、类型；图片/音频/视频补充可用元数据；文本显示前 6 行摘录；元数据后台读取，焦点切换时取消过期任务；面板只读、不参与焦点；低高度时可触屏纵向滚动。
+- 快速预览：仅列表模式显示玻璃面板；标题“快速预览” + 类型 Chip；缩略图/封面/帧图、文件名、大小、日期、类型；图片/音频/视频补充可用元数据；文本显示前 6 行摘录；元数据后台读取，焦点切换时取消过期任务；面板只读、不参与焦点；低高度时可触屏纵向滚动。
+- 加载、空态、错误与搜索状态由共享玻璃面承载；网络中心的来源区、连接行与空态同样使用共享玻璃。
 - 加载：6 行骨架（`48dp` 缩略图块 + 两条文本块）+ “正在读取目录…”。
 - 空目录：`Folder` 图标 `40dp` + “目录为空” + 提示（可返回时为“选择返回上一级，或刷新当前目录。”，根目录为“刷新当前目录以重新检查文件。”）。
 - 搜索无结果：`Search` 图标 + “未找到匹配项目” + “尝试修改搜索词。”；搜索中：`TvSpinner` + “正在递归搜索” + “正在检索当前目录及其子目录。”。
 - 错误：`AlertTriangle` `40dp` + “连接或读取失败” + 具体原因 + “使用左侧刷新按钮重试”。
-- Dock：图标动作宽 `48dp`，上下间距 `8dp`；三个浏览动作从 Dock 顶部内边距开始上对齐；底部固定连接管理、设置。
+- Dock：`TvDockShape` 控制坞玻璃；图标动作 `48dp × 48dp`，固定间距 `8dp`；高度充足时，首个浏览动作对齐内容区顶部，浮签相对按钮中心上移 `16dp`。短窗缩减顶部留白和浮签偏移，底部固定连接管理、设置。详见 9.3。
 
 ### 12.2 图片预览
 
 - 全屏黑色底，原图 `ContentScale.Fit`，无额外页面内边距；加载中保留已有缩略图并叠加 `36dp` 加载弧线。
-- 控制层：顶部条 `56dp`、`Panel 92%` 底、左右内边距 `24dp`，含返回动作、单行文件名、`当前序号 / 总数` Chip；底部胶卷高 `120dp`、`Panel 92%` 底、左右 `24dp`、上下 `8dp`。
-- 胶卷单项宽 `128dp`、圆角 `8dp`、间距 `12dp`；静止 `Surface` + `1dp OutlineVariant`；当前项 `2dp Accent` 描边 + “当前”Chip；聚焦 `Focus` 底 + `2dp FocusRing`（焦点优先于选中）。
+- 控制层：顶部条高 `56dp`，使用 `TvPanelShape` 和 `GlassOverlay`，左右内边距 `24dp`，含返回动作、单行文件名、`当前序号 / 总数` Chip；底部胶卷高 `120dp`，使用 `TvDockShape` 和 `GlassOverlay`，左右 `24dp`、上下 `8dp`。
+- 胶卷单项宽 `128dp`、间距 `12dp`，使用 `TvControlShape`；静止 `GlassItem`，当前项 `2dp Accent` 描边 + “当前”Chip；聚焦 `Focus` 底 + `2dp FocusRing`（焦点优先于选中）。
 - 控制层显隐 `200ms` fade，不做位移；展开时自动滚到当前项并聚焦。
 - 触屏：单击切换控制层，左右滑动切图，点击胶卷项直接切图。
-- 加载失败：保留占位图，叠加半透明 `SurfaceSunken` 错误面板（`AlertTriangle` + 错误文案）。
+- 加载失败：保留占位图，叠加深色玻璃错误面板（`AlertTriangle` + 错误文案）。
 - 胶卷缩略图只为可见项请求，离屏或退出时释放。
 
 ### 12.3 文本预览
 
-- 结构：水平外边距 `24dp`；顶栏 `56dp`（返回动作 + 文件名 + “自动换行”静态标签：chip 外观 + `WrapText` 图标，不可聚焦）；正文顶部 `16dp`；底部翻页栏 `56dp`。
+- 结构：`tvBackdrop` 石墨底，水平外边距 `24dp`；玻璃顶栏 `56dp`（返回动作 + 文件名 + “自动换行”静态标签：chip 外观 + `WrapText` 图标，不可聚焦）；正文顶部 `16dp`，持焦时显示蓝色轮廓；玻璃翻页栏高 `56dp`。
 - 正文：行号列宽 `56dp`、`TextMuted`；正文 `20sp / 30sp`、`TextPrimary`；每页行数按 `可用高度 / 30sp 行高` 计算并限制 `6-30`，首帧默认 `14`；原始行号保留。
 - 翻页栏：页码 Chip + “上一页”/“下一页”紧凑动作（`40dp` 高），到达边界时禁用但保持可聚焦。
 - 超过 `1 MiB` 时在正文上方显示 `Accent` 文本“仅显示前 1MB”。
@@ -790,29 +796,30 @@ FileInfoDialog(
 ### 12.4 视频预览
 
 - 全屏黑色底；视频画面按画面比例模式绘制，字幕 `24sp / 32sp` 居中底部，带 `Black 70%` 圆角底；控制层展开时字幕底部预留 `208dp`，避免被控制面板遮挡。
-- 控制层顶部条 `56dp`（返回动作 + 文件名 + “未检测到字幕”Chip + “信息”动作）；底部面板 `Panel 92%` 底 + 圆角 `12dp` + 内边距水平 `20dp`、垂直 `16dp`。
+- 控制层顶部条 `56dp`（返回动作 + 文件名 + “未检测到字幕”Chip + “信息”动作），使用 `TvPanelShape`；底部控制坞使用 `TvDockShape`，内边距水平 `20dp`、垂直 `16dp`；两者均使用 `GlassOverlay`。
 - 控制行：高 `48dp`，按钮间距 `10dp`，顺序见 9.10；进度行：左侧当前时间、右侧总时长（`meta`），中间 `TvSeekBar` 显示缓冲。
 - 加载中：黑色底 + 居中 `36dp` 弧线；无可用视频：`Film` 图标 `48dp` + “没有可用的视频”。
-- 播放错误：面板内 `AlertTriangle` + 错误文案 + “重试/返回”，初始焦点“重试”；播放中断的错误用居中半透明 `Panel` 条提示。
+- 播放器启动前的预览读取失败：黑底中央显示 `VideoErrorPanel`，深色玻璃面板内有 `AlertTriangle`、错误文案和并列的“重试”“返回”动作，初始焦点落在“重试”。
+- 播放器内的错误和结束状态：画面中央共用一条深色玻璃提示。错误优先，显示 `AlertTriangle` 和错误文案；播放结束显示 `RotateCcw` 与“播放结束，按确认键重播”，重播由控制层按钮执行。
 - 播放/暂停/重播、上一个/下一个、快退/快进（步长设置可调）、倍速、画面比例均为 `TvActionButton`；倍速与画面比例标签直接显示当前值。
 - 控制层展开/收起、Back、左右切视频、点击画面切换控制层、播放结束重播的行为见 9.10。
 
 ### 12.5 音频预览
 
-- 结构：四周 `24dp`；顶栏 `56dp`：返回动作 + 标题（缺失时回退文件名）+ 艺术家 · 专辑副标题。
-- 主体分栏：封面 `36%`、歌词 `64%`，间距 `20dp`，顶部 `16dp`；封面圆角 `12dp`、`Panel` 底、静止 `1dp OutlineVariant`、聚焦 `2dp FocusRing`，聚焦时底部浮出“确认键查看全屏封面”Chip。
-- 歌词面板：`SurfaceSunken` 底、圆角 `12dp`、内边距 `20dp`；当前行 `28sp/40sp` SemiBold `TextPrimary`，其余 `22sp/32sp` `TextSecondary`，行间距 `6dp`；自动跟随当前行到视口约 `1/3`。
-- 进度行：`TvSeekBar` 占满剩余宽度，右侧 `当前时间 / 总时长` 文本；下方状态行与六按钮控制行，间距 `12dp`，按钮间距 `10dp`。
+- 结构：四周 `24dp`；玻璃顶栏 `56dp`：返回动作 + 标题（缺失时回退文件名）+ 艺术家 · 专辑副标题。音频主页、全屏封面和全屏歌词共享同一氛围图，由 Coil 在后台解码、模糊、缓存最长边约 `160px` 的缩小封面。氛围层以低透明度叠在深色底上，缺图时保留深色底。
+- 主体分栏：封面 `36%`、歌词 `64%`，间距 `20dp`，顶部 `16dp`；封面使用 `TvPanelShape` 镜面边，持焦 `2dp FocusRing`，并在底部浮出“确认键查看全屏封面”Chip。
+- 歌词面板：`TvPanelShape` 和 `GlassPanel`，内边距 `20dp`；当前行 `28sp/40sp` SemiBold `TextPrimary`，其余 `22sp/32sp` `TextSecondary`，行间距 `6dp`；自动跟随当前行到视口约 `1/3`。全屏歌词的顶栏使用加强玻璃。
+- 进度行：`TvSeekBar` 占满剩余宽度，右侧 `当前时间 / 总时长` 文本；下方状态行与六按钮控制行，间距 `12dp`，按钮间距 `10dp`，控制动作组使用 Dock 玻璃。
 - 控制按钮：上一首、播放/暂停、下一首、播放模式、定时退出、全屏歌词。播放模式图标：顺序播放 `List`、单曲循环 `RepeatOne`、列表循环 `Repeat`、随机播放 `Shuffle`。
 - 全屏封面、全屏歌词、定时弹窗见 9.11；歌词为空时显示 `Music` 图标 + “未找到歌词” + “支持同名 .lrc 或内嵌歌词”；加载中显示弧线 + “歌词加载中…”。
 - 加载中/无媒体/错误在主体区域居中显示图标 + 文案，不显示半成品控制条。
 
 ### 12.6 设置页
 
-- 独立 Activity；侧栏宽 `240dp`、`Panel` 底、内边距 `20dp × 32dp`；标题“设置” `pageTitle`；菜单项高 `64dp`、圆角 `8dp`、横向内边距 `12dp`，图标 `22dp` + `12dp` + 文字 `sectionTitle`；选中 `Surface` 底 + `Accent` 内容 + 左侧 `3dp × 20dp` 指示条；聚焦 `Focus` 底 + `2dp FocusRing`；底部“返回”。
-- 侧栏与内容区之间 `1dp OutlineVariant` 分隔线。
+- 独立 Activity，根部使用 `tvBackdrop`。侧栏宽 `240dp`、加强玻璃、内边距 `20dp × 32dp`；标题“设置” `pageTitle`；菜单项高 `64dp`、横向内边距 `12dp`，图标 `22dp` + `12dp` + 文字 `sectionTitle`；选中用图标和文字之间 `6dp` 圆点；聚焦使用深蓝玻璃与 `2dp FocusRing`，底部保留“返回”。
+- 侧栏与内容区之间保留 `1dp` 留白。
 - 内容区外边距水平 `36dp`、垂直 `32dp`；区块标题 `pageTitle` + `Accent`；标题与内容间距 `24dp`；内容可纵向滚动。
-- 分组：`Surface` 底 + `1dp OutlineVariant` + 圆角 `8dp` + 内边距 `4dp`；组内分隔线 `1dp`、左右 `20dp`。
+- 四个内容分组使用 `TvPanelShape` 玻璃，内边距 `4dp`；组内静态行平铺，分隔线 `1dp`、左右 `20dp`；操作行仅在持焦时显示深蓝玻璃和焦点边。
 - 设置行：最小高 `84dp`，内边距水平 `20dp`、垂直 `14dp`；图标 `22dp`；标题 `sectionTitle` + 尾部值 `label`；说明 `label` 常规字重（18sp），可换行。
 - 显示设置：界面缩放说明 + `[−] 100% [+] [恢复默认]`。百分比固定 `112dp` 宽、最小高 `48dp`、`28sp` 居中；减号在 80% 禁用、加号在 120% 禁用（仍可聚焦）；恢复默认回到 100%。
 - 播放设置：快进 / 快退步长说明 + `[ 5秒 ] [ 10秒 ] [ 15秒 ] [ 30秒 ]`。四档单选常显标签，选中项高亮并显示 `Check` 图标，更改实时持久化。
@@ -822,9 +829,9 @@ FileInfoDialog(
 
 ### 12.7 连接管理
 
-- 独立 Activity；外边距 `36dp`；顶栏行：返回动作 + “连接管理” `pageTitle` + 右侧“添加网络地址”主 CTA（`Primary`、标签常显）。
-- 连接列表：行最小高 `84dp`、`Surface` 底、圆角 `8dp`、`1dp OutlineVariant`、内边距水平 `20dp`、垂直 `14dp`；服务器图标 `28dp Accent`；名称 `rowTitle`；目标 `18sp TextSecondary`，始终包含端口；右侧编辑、删除动作（删除为 Destructive）。
-- 空态：居中“当前暂无网络连接”。
+- 独立 Activity，根部使用 `tvBackdrop`；外边距 `36dp`；玻璃顶栏行：返回动作 + “连接管理” `pageTitle` + 右侧“添加网络地址”主 CTA（`Primary`、标签常显）；返回动作距页面左侧 `36dp`，与标题间距 `12dp`。
+- 连接列表：行最小高 `84dp`，使用 `TvPanelShape` 玻璃，内边距水平 `20dp`、垂直 `14dp`；服务器图标 `28dp Accent`；名称 `rowTitle`；目标 `18sp TextSecondary`，始终包含端口；右侧编辑、删除动作（删除为 Destructive）。
+- 空态：玻璃面板中居中显示“当前暂无网络连接”。
 - 新增：先打开协议选择 `TvDialog`（`520dp`，标题“添加网络地址”，图标 `Link`，说明“选择网络协议。当前仅支持 SMB。”，SMB 动作 + 取消）；选择 SMB 后同一个 Dialog 切换为表单（`560dp`，`testTag("connection-dialog")`，标题“新增 SMB”/“编辑 SMB”）。
 - SMB 表单：`TvTextField` 内联标签模式；名称独占一行；主机与端口同行（端口固定 `128dp`）；共享目录独占一行；匿名访问开关独占一行；用户名与密码同行（等宽）；域独占一行。字段间距 `8dp`，内容最大高度 `360dp` 可滚动（6 行共 `352dp`，默认模式完整可见）。
 - 说明文案：新建为“主机必填；共享目录留空时展示服务器全部共享；用户名和密码均留空时匿名连接。”，编辑改为“修改连接信息；……”。
