@@ -11,8 +11,8 @@ plugins {
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties()
 // CI 发布流水线通过 -PappVersionName/-PappVersionCode 注入版本信息；缺省值保持本地构建行为不变
-val appVersionName = (project.findProperty("appVersionName") as String?) ?: "0.1.1"
-val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 2
+val appVersionName = (project.findProperty("appVersionName") as String?) ?: "0.2.0"
+val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 3
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
