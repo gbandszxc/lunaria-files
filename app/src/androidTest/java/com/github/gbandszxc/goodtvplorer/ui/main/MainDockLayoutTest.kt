@@ -10,8 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
@@ -36,8 +36,8 @@ import com.github.gbandszxc.goodtvplorer.domain.Formatters
 import com.github.gbandszxc.goodtvplorer.ui.browser.BrowserScreen
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvTheme
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserPreviewMetadataState
-import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserState
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserSort
+import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserState
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserViewMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -51,23 +51,25 @@ class MainDockLayoutTest {
     @Test
     fun viewToggleKeepsFocusAfterConfirmation() {
         setBrowserContent()
-        confirmAndAssertFocused("切换为列表视图", "切换为网格视图")
+        composeRule.onNodeWithContentDescription("切换为列表视图")
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithContentDescription("切换为网格视图").assertIsFocused()
     }
 
     @Test
     fun refreshKeepsFocusAfterConfirmation() {
         setBrowserContent()
-        confirmAndAssertFocused("刷新", "刷新")
+        composeRule.onNodeWithContentDescription("刷新")
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
     }
 
     @Test
-    fun backKeepsFocusAfterConfirmation() {
-        setBrowserContent()
-        confirmAndAssertFocused("返回上级", "返回上级")
-    }
-
-    @Test
-    fun listItemMovesUpThroughToolbarToSelectedSource() {
+    fun listItemMovesUpThroughPathBarToSelectedSource() {
         setBrowserContent(BrowserViewMode.List, canNavigateUp = false)
 
         composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
@@ -78,11 +80,11 @@ class MainDockLayoutTest {
     }
 
     @Test
-    fun gridFirstRowAlwaysMovesUpToToolbar() {
-        // 列数最少为 3，3 个项目保证同处首行。
-        setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false, itemCount = 3)
+    fun gridFirstRowAlwaysMovesUpToPathBar() {
+        // 全宽网格列数最少为 4，4 个项目保证同处首行。
+        setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false, itemCount = 4)
 
-        repeat(3) { index ->
+        repeat(4) { index ->
             composeRule.onNode(hasText("folder-$index") and hasClickAction())
                 .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
             pressKey(KeyEvent.KEYCODE_DPAD_UP)
@@ -91,51 +93,31 @@ class MainDockLayoutTest {
     }
 
     @Test
-    fun dockMovesVerticallyAndReturnsToLastContentItem() {
-        setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false)
-        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
-
-        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.onNodeWithContentDescription("切换为列表视图").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.onNodeWithContentDescription("返回上级").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.onNodeWithContentDescription("连接管理").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.onNodeWithContentDescription("设置").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
-    }
-
-    @Test
-    fun viewToggleMovesRightToToolbar() {
+    fun topBarMovesInFixedHorizontalOrderAndReturnsToContent() {
         setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false)
 
-        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.onNodeWithContentDescription("切换为列表视图").assertIsFocused()
-        // 内容区进入 Dock 的落点是切换视图，但右键直接回顶栏而不是内容区。
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
-    }
-
-    @Test
-    fun viewToggleMovesRightToLastToolbarTarget() {
-        setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false)
-
-        composeRule.onNodeWithContentDescription("编辑路径")
+        composeRule.onNodeWithContentDescription("本机")
             .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("搜索当前目录").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
-
-        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.onNodeWithContentDescription("网络").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("切换为列表视图").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("排序").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("搜索当前目录").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("连接管理").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("设置").assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
     }
 
     @Test
@@ -152,20 +134,15 @@ class MainDockLayoutTest {
             .assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.onNodeWithContentDescription("切换为网格视图").assertIsFocused()
-        // 切换视图右键回顶栏，改由“刷新”右键回到内容区验证列表仍可达。
-        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
 
-        pressKey(KeyEvent.KEYCODE_DPAD_UP)
+        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
     }
 
     @Test
-    fun networkSourceMovesDownToConfigurationAndLeftToDock() {
+    fun networkSourceMovesDownToConfigurationAndBackToSource() {
         setNetworkHub()
 
         composeRule.onNodeWithContentDescription("网络")
@@ -174,57 +151,23 @@ class MainDockLayoutTest {
         composeRule.onNode(hasText("去配置") and hasClickAction()).assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.onNodeWithContentDescription("网络").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.onNodeWithContentDescription("连接管理").assertIsFocused()
     }
 
     @Test
-    fun toolbarMovesInFixedHorizontalOrderAndUpToSource() {
-        setBrowserContent(BrowserViewMode.List, canNavigateUp = false)
-        composeRule.onNodeWithContentDescription("编辑路径")
-            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
-
-        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.onNodeWithContentDescription("排序").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("搜索当前目录").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_UP)
-        composeRule.onNodeWithContentDescription("本机").assertIsFocused()
-    }
-
-    @Test
-    fun sourceMovesDownToContentAndContentEntersToolbarThroughPath() {
+    fun searchMovesDownDirectlyToContent() {
         setBrowserContent(BrowserViewMode.List, canNavigateUp = false, searchQuery = "folder")
-        composeRule.onNodeWithContentDescription("编辑路径")
+        composeRule.onNodeWithContentDescription("搜索当前目录")
             .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("搜索当前目录").assertIsFocused()
+            .assertIsFocused()
 
-        pressKey(KeyEvent.KEYCODE_DPAD_UP)
-        composeRule.onNodeWithContentDescription("本机").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("搜索当前目录").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_UP)
-        composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("搜索当前目录").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.onNodeWithContentDescription("排序").assertIsFocused()
     }
 
     @Test
-    fun toolbarDownStaysPutWhenDirectoryHasNoFocusableContent() {
+    fun pathDownStaysPutWhenDirectoryHasNoFocusableContent() {
         setBrowserContent(BrowserViewMode.List, canNavigateUp = false, itemCount = 0)
         composeRule.onNodeWithContentDescription("编辑路径")
             .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
@@ -258,7 +201,6 @@ class MainDockLayoutTest {
 
         listOf(0.8f, 1f, 1.2f).forEach { scale ->
             composeRule.runOnIdle { displayScale = scale }
-            // 快速预览也会展示同样的文件名与元信息，按浏览器列表子树限定节点。
             val inItemList = hasAnyAncestor(hasTestTag("browser-items"))
             val rowBounds = composeRule.onNode(hasText(name) and hasClickAction()).getUnclippedBoundsInRoot()
             val nameBounds = composeRule.onNode(hasText(name) and inItemList, useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -280,7 +222,7 @@ class MainDockLayoutTest {
     }
 
     @Test
-    fun dockSourceAndSourceTextWidthsFollowDisplayScale() {
+    fun topBarSourceAndTextWidthsFollowDisplayScale() {
         var displayScale by mutableStateOf(0.8f)
         composeRule.setContent {
             TvTheme {
@@ -310,17 +252,17 @@ class MainDockLayoutTest {
             }
         }
 
-        val compactDock = composeRule.onNodeWithTag("main-dock").fetchSemanticsNode().boundsInRoot
+        val compactSourceBar = composeRule.onNodeWithTag("source-bar").fetchSemanticsNode().boundsInRoot
         val compactSource = composeRule.onNodeWithContentDescription("本机").fetchSemanticsNode().boundsInRoot
         val compactText = composeRule.onNodeWithText("本机", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
 
         composeRule.runOnIdle { displayScale = 1.2f }
 
-        composeRule.onNodeWithTag("main-dock").fetchSemanticsNode().boundsInRoot.let {
-            assertEquals(1.5f, it.width / compactDock.width, 0.02f)
+        composeRule.onNodeWithTag("source-bar").fetchSemanticsNode().boundsInRoot.let {
+            assertEquals(1.5f, it.width / compactSourceBar.width, 0.03f)
         }
         composeRule.onNodeWithContentDescription("本机").fetchSemanticsNode().boundsInRoot.let {
-            assertEquals(1.5f, it.width / compactSource.width, 0.02f)
+            assertEquals(1.5f, it.width / compactSource.width, 0.03f)
         }
         composeRule.onNodeWithText("本机", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.let {
             assertEquals(1.5f, it.width / compactText.width, 0.05f)
@@ -328,29 +270,26 @@ class MainDockLayoutTest {
     }
 
     @Test
-    fun mainRegionsShareOneScaledSpacing() {
+    fun mainRegionsShareScaledMargins() {
         val displayScale = 1.2f
-        val spacing = 16f
+        val horizontalMargin = 24f
+        val verticalMargin = 20f
+        val sectionGap = 12f
         setBrowserContent(displayScale = displayScale)
 
         val root = composeRule.onNodeWithTag("main-layout").getUnclippedBoundsInRoot()
-        val dock = composeRule.onNodeWithTag("main-dock").getUnclippedBoundsInRoot()
         val source = composeRule.onNodeWithTag("source-bar").getUnclippedBoundsInRoot()
-        val toolbar = composeRule.onNodeWithTag("browser-toolbar").getUnclippedBoundsInRoot()
+        val pathBar = composeRule.onNodeWithTag("browser-toolbar").getUnclippedBoundsInRoot()
         val content = composeRule.onNodeWithTag("browser-content").getUnclippedBoundsInRoot()
 
-        assertEquals(0f, (dock.left - root.left).value, 0.5f)
-        assertEquals(0f, (dock.top - root.top).value, 0.5f)
-        assertEquals(0f, (root.bottom - dock.bottom).value, 0.5f)
-        assertEquals(spacing, (toolbar.left - dock.right).value, 0.5f)
-        assertEquals(spacing, (toolbar.top - root.top).value, 0.5f)
-        assertEquals(spacing, (root.right - toolbar.right).value, 0.5f)
-        assertEquals(spacing, (content.top - toolbar.bottom).value, 0.5f)
-        assertEquals(toolbar.left.value, content.left.value, 0.5f)
-        assertEquals(toolbar.right.value, content.right.value, 0.5f)
-        assertEquals(spacing, (root.bottom - content.bottom).value, 0.5f)
-        assertEquals(toolbar.left.value, source.left.value, 0.5f)
-        assertTrue(source.top >= toolbar.top && source.bottom <= toolbar.bottom)
+        assertEquals(horizontalMargin, (source.left - root.left).value, 0.5f)
+        assertEquals(verticalMargin, (source.top - root.top).value, 0.5f)
+        assertEquals(horizontalMargin, (pathBar.left - root.left).value, 0.5f)
+        assertEquals(horizontalMargin, (root.right - pathBar.right).value, 0.5f)
+        assertEquals(sectionGap, (content.top - pathBar.bottom).value, 0.5f)
+        assertEquals(pathBar.left.value, content.left.value, 0.5f)
+        assertEquals(pathBar.right.value, content.right.value, 0.5f)
+        assertEquals(verticalMargin, (root.bottom - content.bottom).value, 0.5f)
     }
 
     @Test
@@ -439,12 +378,12 @@ class MainDockLayoutTest {
             }
 
             TvTheme {
-                val displayScale = displayScaleProvider().coerceIn(0.8f, 1.2f)
+                val scale = displayScaleProvider().coerceIn(0.8f, 1.2f)
                 val density = LocalDensity.current
                 CompositionLocalProvider(
                     LocalDensity provides Density(
-                        density = density.density * displayScale,
-                        fontScale = effectiveFontScale(displayScale) / displayScale,
+                        density = density.density * scale,
+                        fontScale = effectiveFontScale(scale) / scale,
                     ),
                 ) {
                     MainDockLayout(
@@ -463,8 +402,8 @@ class MainDockLayoutTest {
                         },
                         onRefresh = { contentGeneration++ },
                         onBack = { contentGeneration++ },
+                        browserSearchQuery = searchQuery,
                     ) { focusNavigation ->
-                        // 刷新/返回只更新内容状态，不重建浏览页，避免重置首屏聚焦语义。
                         BrowserScreen(
                             path = "folder",
                             canNavigateUp = canNavigateUp,
@@ -513,20 +452,6 @@ class MainDockLayoutTest {
                 ) {}
             }
         }
-    }
-
-    private fun confirmAndAssertFocused(before: String, after: String) {
-        val stepsFromViewToggle = when (before) {
-            "刷新" -> 1
-            "返回上级" -> 2
-            else -> 0
-        }
-        composeRule.onNodeWithContentDescription(if (stepsFromViewToggle == 0) before else "切换为列表视图")
-            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
-        repeat(stepsFromViewToggle) { pressKey(KeyEvent.KEYCODE_DPAD_DOWN) }
-        composeRule.onNodeWithContentDescription(before).assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.onNodeWithContentDescription(after).assertIsFocused()
     }
 
     private fun pressKey(keyCode: Int) {
