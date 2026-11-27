@@ -181,6 +181,15 @@ object TvIcons {
         tvIcon("TvIcon.ChevronDown", stroke("m6 9 6 6 6-6"))
     }
 
+    val ArrowUpToLine: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.ArrowUpToLine",
+            stroke("M5 3h14"),
+            stroke("m18 13-6-6-6 6"),
+            stroke("M12 7v14"),
+        )
+    }
+
     // ---- 搜索与排序 ----
 
     val Search: ImageVector by lazy {

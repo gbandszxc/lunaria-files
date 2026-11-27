@@ -354,8 +354,86 @@ class MainDockLayoutTest {
         composeRule.runOnIdle { assertEquals(1, opened) }
     }
 
+    @Test
+    fun listBackToTopButtonAppearsWhenScrolledAndReturnsFocusToFirstItem() {
+        setBrowserContent(BrowserViewMode.List, canNavigateUp = false, itemCount = 40)
+
+        composeRule.onNodeWithTag("back-to-top").assertDoesNotExist()
+        composeRule.onNodeWithTag("browser-items")
+            .performScrollToNode(hasText("folder-24"))
+        composeRule.onNode(hasText("folder-24") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("back-to-top").assertExists()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("回到顶部").assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.onNode(hasText("folder-24") and hasClickAction()).assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("回到顶部").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+
+        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
+        composeRule.onNodeWithTag("back-to-top").assertDoesNotExist()
+    }
+
+    @Test
+    fun gridRightmostColumnReachesBackToTopAndCanJumpToTopBar() {
+        setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false, itemCount = 40)
+
+        // 默认按文件名字典序排序，folder-9 处于全网格最末位（最右缘）
+        composeRule.onNodeWithTag("browser-items")
+            .performScrollToNode(hasText("folder-9"))
+        composeRule.onNode(hasText("folder-9") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+        composeRule.waitForIdle()
+
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("回到顶部").assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.onNodeWithContentDescription("本机").assertIsFocused()
+
+        composeRule.onNodeWithTag("back-to-top")
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
+    }
+
+    @Test
+    fun rootBackPressScrollsToTopBeforeTriggeringSystemBack() {
+        var systemBackCount = 0
+        setBrowserContent(
+            initialViewMode = BrowserViewMode.List,
+            path = "",
+            canNavigateUp = false,
+            itemCount = 40,
+            onSystemBack = { systemBackCount++ },
+        )
+
+        composeRule.onNodeWithTag("browser-items")
+            .performScrollToNode(hasText("folder-24"))
+        composeRule.onNode(hasText("folder-24") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_BACK)
+        composeRule.runOnIdle { assertEquals(0, systemBackCount) }
+        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_BACK)
+        composeRule.runOnIdle { assertEquals(1, systemBackCount) }
+    }
+
     private fun setBrowserContent(
         initialViewMode: BrowserViewMode = BrowserViewMode.Grid,
+        path: String = "folder",
         canNavigateUp: Boolean = true,
         itemCount: Int = 1,
         searchQuery: String = "",
@@ -363,6 +441,7 @@ class MainDockLayoutTest {
         itemsOverride: List<FileItem>? = null,
         displayScaleProvider: () -> Float = { displayScale },
         onOpen: (FileItem) -> Unit = {},
+        onSystemBack: (Boolean) -> Unit = {},
     ) {
         composeRule.setContent {
             var viewMode by remember { mutableStateOf(initialViewMode) }
@@ -403,9 +482,10 @@ class MainDockLayoutTest {
                         onRefresh = { contentGeneration++ },
                         onBack = { contentGeneration++ },
                         browserSearchQuery = searchQuery,
+                        onSystemBack = onSystemBack,
                     ) { focusNavigation ->
                         BrowserScreen(
-                            path = "folder",
+                            path = path,
                             canNavigateUp = canNavigateUp,
                             navigation = focusNavigation,
                             state = BrowserState(items = items),

@@ -1,7 +1,15 @@
 package com.github.gbandszxc.goodtvplorer.ui.browser
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.focusGroup
@@ -43,7 +51,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -147,6 +158,12 @@ internal fun BrowserScreen(
     var contextMenuItem by remember { mutableStateOf<FileItem?>(null) }
     var fileInfoItem by remember { mutableStateOf<FileItem?>(null) }
     var initialFocusConsumed by remember(path, focusAnchorPath) { mutableStateOf(false) }
+    var isScrolledDown by remember(path, viewMode) { mutableStateOf(false) }
+    var showBackToTop by remember(path, viewMode) { mutableStateOf(false) }
+    var scrollToTopToken by remember { mutableIntStateOf(0) }
+    val backToTopFocus = remember { FocusRequester() }
+    val lastFocusedItemRequester = remember { FocusRequester() }
+    val motionEnabled = LocalTvMotionEnabled.current
     val searchableItems = searchItems ?: state.items
     val visibleItems = remember(searchableItems, searchQuery, sort) {
         filterAndSortBrowserItems(searchableItems, searchQuery, sort)
@@ -158,6 +175,12 @@ internal fun BrowserScreen(
     var focusedItem by remember(visibleItems, defaultFocusedPath) {
         mutableStateOf(visibleItems.firstOrNull { it.handle.path == defaultFocusedPath })
     }
+    val focusedItemIndex = remember(visibleItems, focusedItem) {
+        val target = focusedItem ?: return@remember null
+        visibleItems.indexOfFirst {
+            it.handle.sourceKey == target.handle.sourceKey && it.handle.path == target.handle.path
+        }.takeIf { it >= 0 }
+    }
     val preview = focusedItem ?: visibleItems.firstOrNull()
     val defaultContentKey = defaultFocusedPath ?: NavigateUpFocusKey.takeIf { canNavigateUp }
     val contentAvailable = !state.loading && state.error == null && defaultContentKey != null
@@ -165,9 +188,22 @@ internal fun BrowserScreen(
     val emptyDirectoryHint = if (canNavigateUp) "返回上一级，或点击右上角刷新目录。" else "点击右上角刷新以重新检查文件。"
     val errorMessage = state.error
 
+    fun triggerScrollToTop() {
+        scrollToTopToken++
+    }
+
     SideEffect {
         navigation.contentAvailable = contentAvailable
         navigation.canNavigateUp = canNavigateUp
+    }
+    BackHandler(
+        enabled = path.isBlank() &&
+            isScrolledDown &&
+            navigation.contentFocused &&
+            contextMenuItem == null &&
+            fileInfoItem == null,
+    ) {
+        triggerScrollToTop()
     }
     LaunchedEffect(preview?.handle?.sourceKey, preview?.handle?.path) {
         preview?.let(onPreviewMetadataRequest)
@@ -184,6 +220,8 @@ internal fun BrowserScreen(
             path = path,
             canNavigateUp = canNavigateUp,
             itemCount = if (state.loading || state.error != null) null else visibleItems.size,
+            focusedItemIndex = focusedItemIndex,
+            showPosition = isScrolledDown,
             searchLoading = searchLoading,
             navigation = navigation,
             onNavigateUp = onNavigateUp,
@@ -210,6 +248,14 @@ internal fun BrowserScreen(
                         shouldAutoFocusContent = shouldAutoFocusContent,
                         defaultContentKey = defaultContentKey,
                         emptyDirectoryHint = emptyDirectoryHint,
+                        scrollToTopToken = scrollToTopToken,
+                        lastFocusedItemRequester = lastFocusedItemRequester,
+                        backToTopFocus = backToTopFocus,
+                        onScrollStateChanged = { scrolled, canShowBackToTop ->
+                            isScrolledDown = scrolled
+                            showBackToTop = canShowBackToTop
+                        },
+                        onRequestScrollToTop = ::triggerScrollToTop,
                         onInitialFocus = { initialFocusConsumed = true },
                         onItemFocused = { focusedItem = it },
                         onOpen = onOpen,
@@ -228,6 +274,14 @@ internal fun BrowserScreen(
                         shouldAutoFocusContent = shouldAutoFocusContent,
                         defaultContentKey = defaultContentKey,
                         emptyDirectoryHint = emptyDirectoryHint,
+                        scrollToTopToken = scrollToTopToken,
+                        lastFocusedItemRequester = lastFocusedItemRequester,
+                        backToTopFocus = backToTopFocus,
+                        onScrollStateChanged = { scrolled, canShowBackToTop ->
+                            isScrolledDown = scrolled
+                            showBackToTop = canShowBackToTop
+                        },
+                        onRequestScrollToTop = ::triggerScrollToTop,
                         onInitialFocus = { initialFocusConsumed = true },
                         onItemFocused = { focusedItem = it },
                         onOpen = onOpen,
@@ -235,6 +289,62 @@ internal fun BrowserScreen(
                         onThumbnailVisible = onThumbnailVisible,
                         onThumbnailHidden = onThumbnailHidden,
                         onItemLongClick = { contextMenuItem = it },
+                    )
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showBackToTop && !state.loading && errorMessage == null,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 20.dp, bottom = 18.dp),
+                    enter = if (motionEnabled) {
+                        fadeIn(TvMotion.panelSpring(true)) +
+                            scaleIn(TvMotion.panelSpring(true), initialScale = 0.88f) +
+                            slideInVertically(TvMotion.panelSpring<IntOffset>(true)) { it / 3 }
+                    } else {
+                        EnterTransition.None
+                    },
+                    exit = if (motionEnabled) {
+                        fadeOut(TvMotion.collapse()) +
+                            scaleOut(TvMotion.collapse(), targetScale = 0.88f) +
+                            slideOutVertically(TvMotion.collapse()) { it / 3 }
+                    } else {
+                        ExitTransition.None
+                    },
+                ) {
+                    TvActionButton(
+                        icon = TvIcons.ArrowUpToLine,
+                        label = "回到顶部",
+                        onClick = ::triggerScrollToTop,
+                        labelMode = TvLabelMode.OnFocus,
+                        elevated = true,
+                        modifier = Modifier
+                            .testTag("back-to-top")
+                            .focusRequester(backToTopFocus)
+                            .focusProperties {
+                                left = lastFocusedItemRequester
+                                right = FocusRequester.Cancel
+                                up = navigation.topBarTarget
+                                down = FocusRequester.Cancel
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionLeft -> {
+                                        val restored = runCatching { lastFocusedItemRequester.requestFocus() }.getOrDefault(false)
+                                        if (!restored) {
+                                            runCatching { navigation.content.requestFocus() }
+                                        }
+                                        true
+                                    }
+                                    Key.DirectionUp -> {
+                                        runCatching { navigation.topBarTarget.requestFocus() }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .onFocusChanged { if (it.isFocused) navigation.focusContent() },
                     )
                 }
             }
@@ -275,6 +385,16 @@ internal fun BrowserScreen(
                             fileInfoItem = selected
                         },
                     )
+                    if (isScrolledDown) {
+                        TvMenuItem(
+                            icon = TvIcons.ArrowUpToLine,
+                            label = "回到顶部",
+                            onClick = {
+                                contextMenuItem = null
+                                triggerScrollToTop()
+                            },
+                        )
+                    }
                 }
             },
             actions = {
@@ -311,6 +431,8 @@ private fun BrowserPathBar(
     path: String,
     canNavigateUp: Boolean,
     itemCount: Int?,
+    focusedItemIndex: Int?,
+    showPosition: Boolean,
     searchLoading: Boolean,
     navigation: MainFocusNavigation,
     onNavigateUp: () -> Unit,
@@ -352,6 +474,8 @@ private fun BrowserPathBar(
         )
         val countText = when {
             searchLoading -> "搜索中…"
+            itemCount != null && showPosition && focusedItemIndex != null && focusedItemIndex in 0 until itemCount ->
+                "${focusedItemIndex + 1} / $itemCount 项"
             itemCount != null -> "$itemCount 项"
             else -> null
         }
@@ -552,6 +676,11 @@ private fun BrowserList(
     shouldAutoFocusContent: Boolean,
     defaultContentKey: String?,
     emptyDirectoryHint: String,
+    scrollToTopToken: Int,
+    lastFocusedItemRequester: FocusRequester,
+    backToTopFocus: FocusRequester,
+    onScrollStateChanged: (isScrolledDown: Boolean, showBackToTop: Boolean) -> Unit,
+    onRequestScrollToTop: () -> Unit,
     onInitialFocus: () -> Unit,
     onItemFocused: (FileItem) -> Unit,
     onOpen: (FileItem) -> Unit,
@@ -572,6 +701,35 @@ private fun BrowserList(
         }
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = anchorIndex.coerceAtLeast(0))
+    val motionEnabled = LocalTvMotionEnabled.current
+    val jumpFocusRequester = remember { FocusRequester() }
+    var focusedPosition by remember { mutableIntStateOf(0) }
+    var pendingJumpIndex by remember { mutableStateOf<Int?>(null) }
+    var jumpToken by remember { mutableIntStateOf(0) }
+
+    val scrollStatusState = remember {
+        derivedStateOf {
+            val scrolledDown = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+            val canShowBackToTop = listState.firstVisibleItemIndex >= 4
+            scrolledDown to canShowBackToTop
+        }
+    }
+    LaunchedEffect(scrollStatusState.value) {
+        onScrollStateChanged(scrollStatusState.value.first, scrollStatusState.value.second)
+    }
+    BrowserJumpEffects(
+        totalItems = totalItems,
+        scrollToTopToken = scrollToTopToken,
+        jumpToken = jumpToken,
+        pendingJumpIndex = pendingJumpIndex,
+        motionEnabled = motionEnabled,
+        jumpFocusRequester = jumpFocusRequester,
+        firstVisibleIndex = { listState.firstVisibleItemIndex },
+        scrollToItem = { listState.scrollToItem(it) },
+        animateScrollToItem = { listState.animateScrollToItem(it) },
+        onSetPendingJump = { pendingJumpIndex = it },
+    )
+
     LaunchedEffect(defaultContentKey, shouldAutoFocusContent) {
         if (!shouldAutoFocusContent || defaultContentKey == null) return@LaunchedEffect
         val targetIndex = if (defaultContentKey == NavigateUpFocusKey) {
@@ -590,7 +748,17 @@ private fun BrowserList(
             .testTag("browser-items")
             .focusRequester(navigation.content)
             .focusRestorer()
-            .focusGroup(),
+            .focusGroup()
+            .browserPageKeyShortcuts(
+                totalItems = totalItems,
+                focusedPosition = focusedPosition,
+                pageStep = { listState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1) },
+                onRequestScrollToTop = onRequestScrollToTop,
+                onRequestJump = { target ->
+                    pendingJumpIndex = target
+                    jumpToken++
+                },
+            ),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -601,8 +769,14 @@ private fun BrowserList(
                         up = navigation.path,
                         down = if (totalItems == 1) FocusRequester.Cancel else FocusRequester.Default,
                         left = FocusRequester.Cancel,
-                        right = FocusRequester.Cancel,
-                        onFocused = navigation::focusContent,
+                        right = { if (scrollStatusState.value.second) backToTopFocus else FocusRequester.Cancel },
+                        backToTopFocus = backToTopFocus,
+                        jumpRequester = jumpFocusRequester.takeIf { pendingJumpIndex == 0 },
+                        restoreRequester = lastFocusedItemRequester.takeIf { focusedPosition == 0 },
+                        onFocused = {
+                            focusedPosition = 0
+                            navigation.focusContent()
+                        },
                     ),
                     initiallyFocused = shouldAutoFocusContent && defaultContentKey == NavigateUpFocusKey,
                     onInitialFocus = onInitialFocus,
@@ -641,8 +815,14 @@ private fun BrowserList(
                         up = if (position == 0) navigation.path else FocusRequester.Default,
                         down = if (position == totalItems - 1) FocusRequester.Cancel else FocusRequester.Default,
                         left = FocusRequester.Cancel,
-                        right = FocusRequester.Cancel,
-                        onFocused = navigation::focusContent,
+                        right = { if (scrollStatusState.value.second) backToTopFocus else FocusRequester.Cancel },
+                        backToTopFocus = backToTopFocus,
+                        jumpRequester = jumpFocusRequester.takeIf { pendingJumpIndex == position },
+                        restoreRequester = lastFocusedItemRequester.takeIf { focusedPosition == position },
+                        onFocused = {
+                            focusedPosition = position
+                            navigation.focusContent()
+                        },
                     ),
                     initiallyFocused = shouldAutoFocusContent && defaultContentKey == item.handle.path,
                     onInitialFocus = onInitialFocus,
@@ -666,6 +846,11 @@ private fun BrowserGrid(
     shouldAutoFocusContent: Boolean,
     defaultContentKey: String?,
     emptyDirectoryHint: String,
+    scrollToTopToken: Int,
+    lastFocusedItemRequester: FocusRequester,
+    backToTopFocus: FocusRequester,
+    onScrollStateChanged: (isScrolledDown: Boolean, showBackToTop: Boolean) -> Unit,
+    onRequestScrollToTop: () -> Unit,
     onInitialFocus: () -> Unit,
     onItemFocused: (FileItem) -> Unit,
     onOpen: (FileItem) -> Unit,
@@ -689,6 +874,35 @@ private fun BrowserGrid(
             }
         }
         val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = anchorIndex.coerceAtLeast(0))
+        val motionEnabled = LocalTvMotionEnabled.current
+        val jumpFocusRequester = remember { FocusRequester() }
+        var focusedPosition by remember { mutableIntStateOf(0) }
+        var pendingJumpIndex by remember { mutableStateOf<Int?>(null) }
+        var jumpToken by remember { mutableIntStateOf(0) }
+
+        val scrollStatusState = remember(columns) {
+            derivedStateOf {
+                val scrolledDown = gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
+                val canShowBackToTop = gridState.firstVisibleItemIndex >= columns * 2
+                scrolledDown to canShowBackToTop
+            }
+        }
+        LaunchedEffect(scrollStatusState.value) {
+            onScrollStateChanged(scrollStatusState.value.first, scrollStatusState.value.second)
+        }
+        BrowserJumpEffects(
+            totalItems = totalItems,
+            scrollToTopToken = scrollToTopToken,
+            jumpToken = jumpToken,
+            pendingJumpIndex = pendingJumpIndex,
+            motionEnabled = motionEnabled,
+            jumpFocusRequester = jumpFocusRequester,
+            firstVisibleIndex = { gridState.firstVisibleItemIndex },
+            scrollToItem = { gridState.scrollToItem(it) },
+            animateScrollToItem = { gridState.animateScrollToItem(it) },
+            onSetPendingJump = { pendingJumpIndex = it },
+        )
+
         LaunchedEffect(defaultContentKey, shouldAutoFocusContent) {
             if (!shouldAutoFocusContent || defaultContentKey == null) return@LaunchedEffect
             val targetIndex = if (defaultContentKey == NavigateUpFocusKey) {
@@ -708,20 +922,46 @@ private fun BrowserGrid(
                 .testTag("browser-items")
                 .focusRequester(navigation.content)
                 .focusRestorer()
-                .focusGroup(),
+                .focusGroup()
+                .browserPageKeyShortcuts(
+                    totalItems = totalItems,
+                    focusedPosition = focusedPosition,
+                    pageStep = {
+                        val visibleRows = (gridState.layoutInfo.visibleItemsInfo.size / columns).coerceAtLeast(1)
+                        visibleRows * columns
+                    },
+                    onRequestScrollToTop = onRequestScrollToTop,
+                    onRequestJump = { target ->
+                        pendingJumpIndex = target
+                        jumpToken++
+                    },
+                ),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             if (canNavigateUp) {
                 item(key = "navigate-up") {
+                    val isRightEdge = totalItems == 1 || columns == 1
                     NavigateUpTile(
                         focusModifier = contentFocusModifier(
                             up = navigation.path,
                             down = if (lastRowStart == 0) FocusRequester.Cancel else FocusRequester.Default,
                             left = FocusRequester.Cancel,
-                            right = if (totalItems == 1) FocusRequester.Cancel else FocusRequester.Default,
-                            onFocused = navigation::focusContent,
+                            right = {
+                                when {
+                                    isRightEdge && scrollStatusState.value.second -> backToTopFocus
+                                    totalItems == 1 -> FocusRequester.Cancel
+                                    else -> FocusRequester.Default
+                                }
+                            },
+                            backToTopFocus = backToTopFocus,
+                            jumpRequester = jumpFocusRequester.takeIf { pendingJumpIndex == 0 },
+                            restoreRequester = lastFocusedItemRequester.takeIf { focusedPosition == 0 },
+                            onFocused = {
+                                focusedPosition = 0
+                                navigation.focusContent()
+                            },
                         ),
                         initiallyFocused = shouldAutoFocusContent && defaultContentKey == NavigateUpFocusKey,
                         onInitialFocus = onInitialFocus,
@@ -751,6 +991,7 @@ private fun BrowserGrid(
                 }
                 else -> itemsIndexed(visibleItems, key = { _, item -> item.handle.sourceKey + item.handle.path }) { index, item ->
                     val position = index + if (canNavigateUp) 1 else 0
+                    val isRightEdge = position % columns == columns - 1 || position == totalItems - 1
                     FileTile(
                         item = item,
                         thumbnail = thumbnails[MainViewModel.thumbKey(item)],
@@ -760,8 +1001,20 @@ private fun BrowserGrid(
                             up = if (position < columns) navigation.path else FocusRequester.Default,
                             down = if (position >= lastRowStart) FocusRequester.Cancel else FocusRequester.Default,
                             left = if (position % columns == 0) FocusRequester.Cancel else FocusRequester.Default,
-                            right = if (position % columns == columns - 1 || position == totalItems - 1) FocusRequester.Cancel else FocusRequester.Default,
-                            onFocused = navigation::focusContent,
+                            right = {
+                                when {
+                                    isRightEdge && scrollStatusState.value.second -> backToTopFocus
+                                    isRightEdge -> FocusRequester.Cancel
+                                    else -> FocusRequester.Default
+                                }
+                            },
+                            backToTopFocus = backToTopFocus,
+                            jumpRequester = jumpFocusRequester.takeIf { pendingJumpIndex == position },
+                            restoreRequester = lastFocusedItemRequester.takeIf { focusedPosition == position },
+                            onFocused = {
+                                focusedPosition = position
+                                navigation.focusContent()
+                            },
                         ),
                         initiallyFocused = shouldAutoFocusContent && defaultContentKey == item.handle.path,
                         onInitialFocus = onInitialFocus,
@@ -775,18 +1028,112 @@ private fun BrowserGrid(
     }
 }
 
+@Composable
+private fun BrowserJumpEffects(
+    totalItems: Int,
+    scrollToTopToken: Int,
+    jumpToken: Int,
+    pendingJumpIndex: Int?,
+    motionEnabled: Boolean,
+    jumpFocusRequester: FocusRequester,
+    firstVisibleIndex: () -> Int,
+    scrollToItem: suspend (Int) -> Unit,
+    animateScrollToItem: suspend (Int) -> Unit,
+    onSetPendingJump: (Int?) -> Unit,
+) {
+    LaunchedEffect(scrollToTopToken) {
+        if (scrollToTopToken <= 0 || totalItems <= 0) return@LaunchedEffect
+        onSetPendingJump(0)
+        if (motionEnabled) {
+            if (firstVisibleIndex() > 12) {
+                scrollToItem(12)
+            }
+            animateScrollToItem(0)
+        } else {
+            scrollToItem(0)
+        }
+        repeat(2) { withFrameNanos { } }
+        repeat(30) {
+            withFrameNanos { }
+            if (runCatching { jumpFocusRequester.requestFocus() }.getOrDefault(false)) {
+                onSetPendingJump(null)
+                return@LaunchedEffect
+            }
+        }
+        onSetPendingJump(null)
+    }
+
+    LaunchedEffect(jumpToken) {
+        if (jumpToken <= 0 || totalItems <= 0) return@LaunchedEffect
+        val target = pendingJumpIndex?.coerceIn(0, totalItems - 1) ?: return@LaunchedEffect
+        scrollToItem(target)
+        repeat(2) { withFrameNanos { } }
+        repeat(30) {
+            withFrameNanos { }
+            if (runCatching { jumpFocusRequester.requestFocus() }.getOrDefault(false)) {
+                onSetPendingJump(null)
+                return@LaunchedEffect
+            }
+        }
+        onSetPendingJump(null)
+    }
+}
+
+private fun Modifier.browserPageKeyShortcuts(
+    totalItems: Int,
+    focusedPosition: Int,
+    pageStep: () -> Int,
+    onRequestScrollToTop: () -> Unit,
+    onRequestJump: (Int) -> Unit,
+): Modifier = onPreviewKeyEvent { event ->
+    if (event.type != KeyEventType.KeyDown || totalItems <= 0) return@onPreviewKeyEvent false
+    when (event.key) {
+        Key.MoveHome -> {
+            onRequestScrollToTop()
+            true
+        }
+        Key.PageUp, Key.ChannelUp -> {
+            val step = pageStep().coerceAtLeast(1)
+            onRequestJump((focusedPosition - step).coerceAtLeast(0))
+            true
+        }
+        Key.PageDown, Key.ChannelDown -> {
+            val step = pageStep().coerceAtLeast(1)
+            onRequestJump((focusedPosition + step).coerceAtMost(totalItems - 1))
+            true
+        }
+        else -> false
+    }
+}
+
 private fun contentFocusModifier(
     up: FocusRequester,
     down: FocusRequester,
     left: FocusRequester,
-    right: FocusRequester,
+    right: () -> FocusRequester,
+    backToTopFocus: FocusRequester? = null,
+    jumpRequester: FocusRequester? = null,
+    restoreRequester: FocusRequester? = null,
     onFocused: () -> Unit,
 ): Modifier = Modifier
+    .then(if (jumpRequester != null) Modifier.focusRequester(jumpRequester) else Modifier)
+    .then(if (restoreRequester != null) Modifier.focusRequester(restoreRequester) else Modifier)
+    .onPreviewKeyEvent { event ->
+        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight && backToTopFocus != null) {
+            if (right() === backToTopFocus) {
+                runCatching { backToTopFocus.requestFocus() }.getOrDefault(false)
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    }
     .focusProperties {
         this.up = up
         this.down = down
         this.left = left
-        this.right = right
+        this.right = right()
     }
     .onFocusChanged { if (it.isFocused) onFocused() }
 

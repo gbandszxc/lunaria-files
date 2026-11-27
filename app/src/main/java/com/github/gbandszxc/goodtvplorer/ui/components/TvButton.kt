@@ -273,6 +273,7 @@ fun TvActionButton(
     labelMode: TvLabelMode = TvLabelMode.OnFocus,
     compact: Boolean = false,
     selected: Boolean = false,
+    elevated: Boolean = false,
     shape: Shape = TvPillShape,
     contentDescription: String? = null,
 ) {
@@ -286,6 +287,7 @@ fun TvActionButton(
         labelMode = labelMode,
         compact = compact,
         selected = selected,
+        elevated = elevated,
         shape = shape,
         contentDescription = contentDescription,
         contentAlignment = Alignment.Center,
@@ -304,6 +306,7 @@ private fun TvActionButtonImpl(
     labelMode: TvLabelMode,
     compact: Boolean,
     selected: Boolean,
+    elevated: Boolean,
     shape: Shape,
     contentDescription: String?,
     contentAlignment: Alignment,
@@ -324,6 +327,7 @@ private fun TvActionButtonImpl(
         tone == TvActionTone.Primary -> TvColors.AccentSoft
         tone == TvActionTone.Destructive -> TvColors.GlassRed
         tone == TvActionTone.Ghost -> Color.Transparent
+        elevated -> TvColors.GlassOverlay
         else -> TvColors.GlassPill
     }
     val idleContent = when {
@@ -401,6 +405,7 @@ private fun TvActionButtonImpl(
                 idleRimColor = idleRimColor,
                 idleRimWidth = idleRimWidth,
                 scaleOnFocus = 1.03f,
+                elevationShadow = elevated,
             )
             .clip(shape)
             .onFocusChanged { focused = it.isFocused }
