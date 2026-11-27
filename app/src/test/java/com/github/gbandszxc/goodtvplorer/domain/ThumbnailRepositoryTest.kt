@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -56,16 +57,29 @@ class ThumbnailRepositoryTest {
         val result = repository().thumbnailFile(source, imageItem.copy(size = 13L * 1024 * 1024))
 
         assertNotNull(result)
-        assertEquals("thumbnail", result.readText())
-        assertEquals(1, source.readCount)
+        assertContentEquals(thumbnail, result.readBytes())
+        assertEquals(listOf(0L to 64 * 1024), source.requestedRanges)
         assertEquals(0, source.copyCount)
     }
 
-    private fun repository() = ThumbnailRepository(cacheDir) { cachedImage, thumbnail ->
-        assertTrue(cachedImage.exists())
-        thumbnail.parentFile?.mkdirs()
-        thumbnail.writeText("thumbnail")
-        thumbnail
+    @Test
+    fun `Exif after a long JPEG metadata segment expands the probe once`() = runBlocking {
+        val thumbnail = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xd9.toByte())
+        val jpeg = exifJpeg(littleEndian = true, thumbnail)
+        val app2 = byteArrayOf(0xff.toByte(), 0xe2.toByte(), 0xff.toByte(), 0xff.toByte()) + ByteArray(65533)
+        val source = RecordingFileSource(jpeg.size + app2.size, jpeg.copyOfRange(0, 2) + app2 + jpeg.copyOfRange(2, jpeg.size))
+
+        val result = assertNotNull(repository().thumbnailFile(source, imageItem))
+
+        assertContentEquals(thumbnail, result.readBytes())
+        assertEquals(listOf(0L to 64 * 1024, 64L * 1024 to 192 * 1024), source.requestedRanges)
+        assertEquals(0, source.copyCount)
+    }
+
+    private fun repository() = ThumbnailRepository(cacheDir) { bytes, target ->
+        target.parentFile?.mkdirs()
+        target.writeBytes(bytes)
+        target
     }
 
     private val imageItem = FileItem(
@@ -85,19 +99,18 @@ class ThumbnailRepositoryTest {
         override val kind = SourceKind.Smb
         override val title = "test"
         private val bytesRead = AtomicLong()
-        private val reads = AtomicInteger()
+        val requestedRanges = mutableListOf<Pair<Long, Int>>()
         private val copies = AtomicInteger()
         private val activeCopies = AtomicInteger()
         private val peakCopies = AtomicInteger()
         val totalBytesRead get() = bytesRead.get()
-        val readCount get() = reads.get()
         val copyCount get() = copies.get()
         val maxConcurrentCopies get() = peakCopies.get()
 
         override suspend fun list(path: String) = emptyList<FileItem>()
 
         override suspend fun readRange(path: String, offset: Long, maxBytes: Int): ByteArray {
-            reads.incrementAndGet()
+            requestedRanges += offset to maxBytes
             if (prefix.isNotEmpty()) return prefix.copyOfRange(
                 offset.toInt().coerceAtMost(prefix.size),
                 (offset + maxBytes).coerceAtMost(prefix.size.toLong()).toInt(),
