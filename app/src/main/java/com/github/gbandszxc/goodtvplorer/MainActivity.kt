@@ -119,6 +119,10 @@ class MainActivity : ComponentActivity() {
                                 onToggleView = viewModel::toggleBrowserViewMode,
                                 onRefresh = viewModel::refresh,
                                 onBack = viewModel::goBack,
+                                browserSort = state.browserSort,
+                                onSortChange = viewModel::setBrowserSort,
+                                browserSearchQuery = state.browserSearchQuery,
+                                onSearchQueryChange = viewModel::setBrowserSearchQuery,
                                 onSystemBack = { contentFocused ->
                                     if (screen is Screen.Browser && shouldNavigateUp(screen.path, contentFocused)) {
                                         viewModel.goBack()

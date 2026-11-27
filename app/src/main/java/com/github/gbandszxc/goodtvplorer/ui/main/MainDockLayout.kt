@@ -2,15 +2,16 @@ package com.github.gbandszxc.goodtvplorer.ui.main
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -20,17 +21,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,123 +44,113 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import com.github.gbandszxc.goodtvplorer.data.SmbConnectionInfo
 import com.github.gbandszxc.goodtvplorer.data.displayTarget
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionTone
 import com.github.gbandszxc.goodtvplorer.ui.components.TvLabelMode
-import com.github.gbandszxc.goodtvplorer.ui.components.TvRailAction
+import com.github.gbandszxc.goodtvplorer.ui.components.TvMenu
+import com.github.gbandszxc.goodtvplorer.ui.components.TvMenuItem
+import com.github.gbandszxc.goodtvplorer.ui.components.TvSegmentedOption
+import com.github.gbandszxc.goodtvplorer.ui.components.TvSegmentedPill
 import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvDockShape
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvFocusStyle
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPillShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
 import com.github.gbandszxc.goodtvplorer.ui.theme.tvBackdrop
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLuminousFocus
+import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserSort
+import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserSortField
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserViewMode
+import com.github.gbandszxc.goodtvplorer.viewmodel.SortDirection
 
-/** 网络中心连接行高度（规格要求 64dp）。 */
-private val ConnectionRowHeight = 64.dp
+private val ConnectionRowHeight = 68.dp
+private val SearchExpandedWidth = 260.dp
 
-private enum class MainFocusRegion { Source, Toolbar, Content }
+private enum class MainFocusRegion { TopBar, PathBar, Content }
 
 @Stable
 internal class MainFocusNavigation {
     val localSource = FocusRequester()
     val networkSource = FocusRequester()
-    val sort = FocusRequester()
-    val path = FocusRequester()
-    val search = FocusRequester()
-    val content = FocusRequester()
     val view = FocusRequester()
     val refresh = FocusRequester()
-    val back = FocusRequester()
-    val networkHub = FocusRequester()
+    val sort = FocusRequester()
+    val search = FocusRequester()
     val connections = FocusRequester()
     val settings = FocusRequester()
+    val back = FocusRequester()
+    val path = FocusRequester()
+    val content = FocusRequester()
 
     var networkSelected by mutableStateOf(false)
+    var canNavigateUp by mutableStateOf(false)
     var contentAvailable by mutableStateOf(false)
-    var contentInitialFocusAllowed by mutableStateOf(true)
-        private set
+    var searchHasFocus by mutableStateOf(false)
     var contentFocused by mutableStateOf(false)
         private set
-    private var lastMainRegion by mutableStateOf(MainFocusRegion.Content)
-    private var lastToolbar by mutableStateOf(path)
-    private var lastDock by mutableStateOf(view)
-
-    /**
-     * 浏览页顶栏来源动作的入口。来源按钮位于 [BrowserScreen][com.github.gbandszxc.goodtvplorer.ui.browser.BrowserScreen]
-     * 的顶栏内，但浏览页公开签名保持不变，由 [MainDockLayout] 在这里注入真实回调。
-     */
-    var onSelectLocalSource: () -> Unit = {}
-    var onSelectNetworkSource: () -> Unit = {}
+    private var lastRegion by mutableStateOf(MainFocusRegion.Content)
+    private var lastTopBar by mutableStateOf(localSource)
 
     val selectedSource: FocusRequester
         get() = if (networkSelected) networkSource else localSource
 
-    val toolbarTarget: FocusRequester
-        get() = lastToolbar
+    val topBarTarget: FocusRequester
+        get() = lastTopBar
 
     val contentTarget: FocusRequester
         get() = if (contentAvailable) content else FocusRequester.Cancel
 
-    fun dockTarget(browserActionsVisible: Boolean): FocusRequester =
-        if (!browserActionsVisible && lastDock !== networkHub && lastDock !== connections && lastDock !== settings) connections else lastDock
+    val contentOrPathTarget: FocusRequester
+        get() = if (contentAvailable) content else path
 
-    fun mainTarget(showNetworkHub: Boolean): FocusRequester = when (lastMainRegion) {
-        MainFocusRegion.Source -> selectedSource
-        MainFocusRegion.Toolbar -> if (showNetworkHub) selectedSource else toolbarTarget
-        MainFocusRegion.Content -> when {
-            contentAvailable -> content
-            showNetworkHub -> selectedSource
-            else -> toolbarTarget
-        }
+    fun focusTopBar(target: FocusRequester) {
+        contentFocused = false
+        lastRegion = MainFocusRegion.TopBar
+        lastTopBar = target
     }
 
-    fun focusSource() {
-        contentInitialFocusAllowed = false
+    fun focusPathBar() {
         contentFocused = false
-        lastMainRegion = MainFocusRegion.Source
-    }
-
-    fun focusToolbar(target: FocusRequester) {
-        contentInitialFocusAllowed = false
-        contentFocused = false
-        lastMainRegion = MainFocusRegion.Toolbar
-        lastToolbar = target
+        lastRegion = MainFocusRegion.PathBar
     }
 
     fun focusContent() {
-        contentInitialFocusAllowed = true
         contentFocused = true
-        lastMainRegion = MainFocusRegion.Content
-    }
-
-    fun focusDock(target: FocusRequester, focused: Boolean) {
-        if (focused) {
-            contentInitialFocusAllowed = false
-            contentFocused = false
-            lastDock = target
-        }
+        lastRegion = MainFocusRegion.Content
     }
 }
 
+/**
+ * 主页面顶部悬浮液态玻璃岛架构：
+ * - 取消左侧竖条 Dock，100% 释放横向内容宽度；
+ * - 顶层单行排布：左侧分段液态玻璃胶囊 `[本机 | 网络]`，右侧紧凑工具与全局入口；
+ * - 主舞台承载浏览页（含无框面包屑路径条与全宽内容区）或网络中心。
+ */
 @Composable
 internal fun MainDockLayout(
     networkSelected: Boolean,
@@ -172,6 +166,10 @@ internal fun MainDockLayout(
     onToggleView: () -> Unit,
     onRefresh: () -> Unit,
     onBack: () -> Unit,
+    browserSort: BrowserSort = BrowserSort(),
+    onSortChange: (BrowserSort) -> Unit = {},
+    browserSearchQuery: String = "",
+    onSearchQueryChange: (String) -> Unit = {},
     onSystemBack: (contentFocused: Boolean) -> Unit = {},
     content: @Composable (MainFocusNavigation) -> Unit,
 ) {
@@ -179,220 +177,387 @@ internal fun MainDockLayout(
     BackHandler { onSystemBack(navigation.contentFocused) }
     SideEffect {
         navigation.networkSelected = networkSelected
-        navigation.onSelectLocalSource = onLocal
-        navigation.onSelectNetworkSource = onNetwork
-        if (showNetworkHub) navigation.contentAvailable = true
+        if (showNetworkHub) {
+            navigation.contentAvailable = true
+            navigation.canNavigateUp = false
+            navigation.searchHasFocus = false
+        }
     }
-    Row(
-        Modifier.fillMaxSize().testTag("main-layout").tvBackdrop(),
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("main-layout")
+            .tvBackdrop()
+            .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.xl),
+        verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
     ) {
-        SideDock(
-            onNetworkHub,
-            onConnections,
-            onSettings,
-            browserViewMode,
-            onToggleView,
-            onRefresh,
-            onBack,
-            navigation,
-            showNetworkHub,
+        TopNavigationIsland(
+            networkSelected = networkSelected,
+            showNetworkHub = showNetworkHub,
+            browserViewMode = browserViewMode,
+            browserSort = browserSort,
+            browserSearchQuery = browserSearchQuery,
+            navigation = navigation,
+            onLocal = onLocal,
+            onNetwork = onNetwork,
+            onToggleView = onToggleView,
+            onRefresh = onRefresh,
+            onSortChange = onSortChange,
+            onSearchQueryChange = onSearchQueryChange,
+            onConnections = onConnections,
+            onSettings = onSettings,
         )
-        Spacer(Modifier.width(TvSpacing.lg))
-        Column(
-            Modifier.weight(1f).fillMaxHeight().padding(top = TvSpacing.lg, end = TvSpacing.lg, bottom = TvSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.lg),
-        ) {
-            // 浏览模式下来源与工具栏合并在浏览器自己的 56dp 顶栏里；
-            // 网络中心没有浏览页，仍由这里提供来源切换条。
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             if (showNetworkHub) {
-                TopDock(networkSelected, navigation, onLocal, onNetwork)
-            }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (showNetworkHub) {
-                    NetworkHub(connections, navigation, onOpenSmb, onConnections)
-                } else {
-                    content(navigation)
-                }
+                NetworkHub(connections, navigation, onOpenSmb, onConnections)
+            } else {
+                content(navigation)
             }
         }
     }
 }
 
 @Composable
-private fun TopDock(
+private fun TopNavigationIsland(
     networkSelected: Boolean,
+    showNetworkHub: Boolean,
+    browserViewMode: BrowserViewMode?,
+    browserSort: BrowserSort,
+    browserSearchQuery: String,
     navigation: MainFocusNavigation,
     onLocal: () -> Unit,
     onNetwork: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().height(TvSizes.toolbar)
-            .testTag("source-bar")
-            .wrapContentWidth(Alignment.Start)
-            .tvGlass(TvPanelShape)
-            .padding(horizontal = TvSpacing.xs)
-            .focusRestorer(fallback = navigation.selectedSource)
-            .focusGroup(),
-        horizontalArrangement = Arrangement.Start,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TvActionButton(
-            icon = TvIcons.HardDrive,
-            label = "本机",
-            onClick = onLocal,
-            labelMode = TvLabelMode.Always,
-            selected = !networkSelected,
-            modifier = Modifier
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = navigation.contentTarget
-                    left = FocusRequester.Cancel
-                    right = navigation.networkSource
-                }
-                .focusRequester(navigation.localSource)
-                .onFocusChanged { if (it.isFocused) navigation.focusSource() },
-        )
-        Spacer(Modifier.width(TvSpacing.sm))
-        TvActionButton(
-            icon = TvIcons.Server,
-            label = "网络",
-            onClick = onNetwork,
-            labelMode = TvLabelMode.Always,
-            selected = networkSelected,
-            modifier = Modifier
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = navigation.contentTarget
-                    left = navigation.localSource
-                    right = FocusRequester.Cancel
-                }
-                .focusRequester(navigation.networkSource)
-                .onFocusChanged { if (it.isFocused) navigation.focusSource() },
-        )
-    }
-}
-
-@Composable
-private fun SideDock(
-    onNetworkHub: () -> Unit,
-    onConnections: () -> Unit,
-    onSettings: () -> Unit,
-    browserViewMode: BrowserViewMode?,
     onToggleView: () -> Unit,
     onRefresh: () -> Unit,
-    onBack: () -> Unit,
-    navigation: MainFocusNavigation,
-    showNetworkHub: Boolean,
-) = BoxWithConstraints(Modifier.zIndex(2f)) {
-    val browserActionsVisible = browserViewMode != null
-    val dockRight = navigation.mainTarget(showNetworkHub)
-    val availableHeightPx = constraints.maxHeight
-    Column(
-        Modifier.width(TvSizes.dock).fillMaxHeight().testTag("main-dock")
-            // 层级由外层控制，聚焦标签可绘制到右侧内容区。
-            .padding(horizontal = TvSpacing.xs, vertical = TvSpacing.sm)
-            .tvGlass(TvDockShape, tint = TvColors.GlassDock)
-            .padding(vertical = TvSpacing.sm)
+    onSortChange: (BrowserSort) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onConnections: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    val browserMode = !showNetworkHub && browserViewMode != null
+    val downToPathOrContent = if (browserMode) navigation.path else navigation.contentTarget
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(TvSizes.toolbar + 4.dp)
             .focusGroup(),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
     ) {
-        if (browserActionsVisible) {
-            val density = LocalDensity.current
-            val nominalInset = with(density) {
-                (TvSizes.toolbar.roundToPx() + 2 * TvSpacing.lg.roundToPx() - 2 * TvSpacing.sm.roundToPx()).toDp()
-            }
-            val topInset = with(density) {
-                val spacing = TvSpacing.sm.roundToPx()
-                val dockPadding = 4 * spacing
-                val actionsHeight = 5 * TvSizes.action.roundToPx() + 3 * spacing
-                // 短屏优先保留五个操作和现有间距，剩余高度才用于顶部留白。
-                val available = (availableHeightPx - dockPadding - actionsHeight).coerceAtLeast(0)
-                available.toDp()
-            }.coerceAtMost(nominalInset)
-            Spacer(Modifier.height(topInset))
+        TvSegmentedPill(
+            modifier = Modifier.testTag("source-bar"),
+            options = listOf(
+                TvSegmentedOption(
+                    label = "本机",
+                    icon = TvIcons.HardDrive,
+                    selected = !networkSelected,
+                    onClick = onLocal,
+                    modifier = Modifier
+                        .focusRequester(navigation.localSource)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            down = downToPathOrContent
+                            left = FocusRequester.Cancel
+                            right = navigation.networkSource
+                        }
+                        .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.localSource) },
+                ),
+                TvSegmentedOption(
+                    label = "网络",
+                    icon = TvIcons.Server,
+                    selected = networkSelected,
+                    onClick = onNetwork,
+                    modifier = Modifier
+                        .focusRequester(navigation.networkSource)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            down = downToPathOrContent
+                            left = navigation.localSource
+                            right = if (browserMode) navigation.view else navigation.connections
+                        }
+                        .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.networkSource) },
+                ),
+            ),
+        )
+
+        Spacer(Modifier.weight(1f))
+
+        if (browserMode) {
             val viewLabel = if (browserViewMode == BrowserViewMode.Grid) "切换为列表视图" else "切换为网格视图"
             val viewIcon = if (browserViewMode == BrowserViewMode.Grid) TvIcons.List else TvIcons.Grid
-            // 浮签向上避开首行文件名，短屏缩减留白时同步减少偏移。
-            val labelLift = 16.dp
-            // 切换视图是内容区左键进入 Dock 的落点，右键直接回顶栏上次焦点（默认编辑路径），
-            // 不先落回内容区；其余 Dock 动作右键仍回主区域最后焦点。
-            DockAction(
-                viewIcon,
-                viewLabel,
-                navigation.view,
-                FocusRequester.Cancel,
-                navigation.refresh,
-                navigation.toolbarTarget,
-                navigation,
-                onToggleView,
-                labelOffsetY = -(topInset - nominalInset + labelLift).coerceIn(0.dp, labelLift),
+            TvActionButton(
+                icon = viewIcon,
+                label = viewLabel,
+                onClick = {
+                    onToggleView()
+                    navigation.view.requestFocus()
+                },
+                modifier = Modifier
+                    .focusRequester(navigation.view)
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        down = navigation.path
+                        left = navigation.networkSource
+                        right = navigation.refresh
+                    }
+                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.view) },
             )
-            Spacer(Modifier.height(TvSpacing.sm))
-            DockAction(TvIcons.RefreshCw, "刷新", navigation.refresh, navigation.view, navigation.back, dockRight, navigation, onRefresh)
-            Spacer(Modifier.height(TvSpacing.sm))
-            DockAction(TvIcons.ArrowLeft, "返回上级", navigation.back, navigation.refresh, navigation.connections, dockRight, navigation, onBack)
-        }
-        Spacer(Modifier.weight(1f))
-        // 浏览页的来源入口在顶栏，Dock 不再重复“网络位置”；网络中心仍需要它。
-        if (!browserActionsVisible) {
-            DockAction(
-                TvIcons.Link,
-                "网络位置",
-                navigation.networkHub,
-                FocusRequester.Cancel,
-                navigation.connections,
-                dockRight,
-                navigation,
-                onNetworkHub,
+            TvActionButton(
+                icon = TvIcons.RefreshCw,
+                label = "刷新",
+                onClick = {
+                    onRefresh()
+                    navigation.refresh.requestFocus()
+                },
+                modifier = Modifier
+                    .focusRequester(navigation.refresh)
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        down = navigation.path
+                        left = navigation.view
+                        right = navigation.sort
+                    }
+                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.refresh) },
             )
-            Spacer(Modifier.height(TvSpacing.sm))
+            TopSortMenuButton(
+                sort = browserSort,
+                navigation = navigation,
+                onSortChange = onSortChange,
+            )
+            TopSearchField(
+                query = browserSearchQuery,
+                navigation = navigation,
+                onQueryChange = onSearchQueryChange,
+            )
+            Box(
+                Modifier
+                    .width(1.dp)
+                    .height(22.dp)
+                    .background(TvColors.Divider),
+            )
         }
-        DockAction(
-            TvIcons.Server,
-            "连接管理",
-            navigation.connections,
-            if (browserActionsVisible) navigation.back else navigation.networkHub,
-            navigation.settings,
-            dockRight,
-            navigation,
-            onConnections,
+
+        TvActionButton(
+            icon = TvIcons.Server,
+            label = "连接管理",
+            onClick = onConnections,
+            modifier = Modifier
+                .focusRequester(navigation.connections)
+                .focusProperties {
+                    up = FocusRequester.Cancel
+                    down = downToPathOrContent
+                    left = if (browserMode) navigation.search else navigation.networkSource
+                    right = navigation.settings
+                }
+                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.connections) },
         )
-        Spacer(Modifier.height(TvSpacing.sm))
-        DockAction(TvIcons.Settings, "设置", navigation.settings, navigation.connections, FocusRequester.Cancel, dockRight, navigation, onSettings)
+        TvActionButton(
+            icon = TvIcons.Settings,
+            label = "设置",
+            onClick = onSettings,
+            modifier = Modifier
+                .focusRequester(navigation.settings)
+                .focusProperties {
+                    up = FocusRequester.Cancel
+                    down = downToPathOrContent
+                    left = navigation.connections
+                    right = FocusRequester.Cancel
+                }
+                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.settings) },
+        )
     }
 }
 
 @Composable
-private fun DockAction(
-    icon: ImageVector,
-    label: String,
-    requester: FocusRequester,
-    up: FocusRequester,
-    down: FocusRequester,
-    right: FocusRequester,
+private fun TopSortMenuButton(
+    sort: BrowserSort,
     navigation: MainFocusNavigation,
-    onClick: () -> Unit,
-    labelOffsetY: Dp = 0.dp,
+    onSortChange: (BrowserSort) -> Unit,
 ) {
-    TvRailAction(
-        icon = icon,
-        label = label,
-        onClick = {
-            onClick()
-            // 切换视图/刷新会重建内容区，动作后把焦点留在原 Dock 按钮上。
-            requester.requestFocus()
-        },
+    var expanded by remember { mutableStateOf(false) }
+    var restoreFocus by remember { mutableStateOf(false) }
+    val selectedOptionFocus = remember { FocusRequester() }
+    LaunchedEffect(expanded, restoreFocus) {
+        if (!expanded && restoreFocus) {
+            navigation.sort.requestFocus()
+            restoreFocus = false
+        }
+    }
+    LaunchedEffect(expanded) {
+        if (!expanded) return@LaunchedEffect
+        repeat(5) {
+            withFrameNanos {}
+            if (selectedOptionFocus.requestFocus()) return@LaunchedEffect
+        }
+    }
+    TvActionButton(
+        icon = TvIcons.ArrowUpDown,
+        label = "排序：${sort.fieldLabel()} ${sort.directionArrow()}",
+        onClick = { expanded = true },
+        labelMode = TvLabelMode.OnFocus,
+        contentDescription = "排序",
         modifier = Modifier
+            .focusRequester(navigation.sort)
             .focusProperties {
-                this.up = up
-                this.down = down
-                left = FocusRequester.Cancel
-                this.right = right
+                up = FocusRequester.Cancel
+                down = navigation.path
+                left = navigation.refresh
+                right = navigation.search
             }
-            .focusRequester(requester)
-            .onFocusChanged { navigation.focusDock(requester, it.isFocused) },
-        labelOffsetY = labelOffsetY,
+            .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.sort) },
     )
+    TvMenu(
+        expanded = expanded,
+        onDismissRequest = {
+            expanded = false
+            restoreFocus = true
+        },
+    ) {
+        sortOptions.forEach { option ->
+            TvMenuItem(
+                icon = option.fieldIcon(),
+                label = option.fieldLabel(),
+                selected = option == sort,
+                trailing = option.directionArrow(),
+                onClick = {
+                    onSortChange(option)
+                    expanded = false
+                    restoreFocus = true
+                },
+                focusRequester = selectedOptionFocus.takeIf { option == sort },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopSearchField(
+    query: String,
+    navigation: MainFocusNavigation,
+    onQueryChange: (String) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val motionEnabled = LocalTvMotionEnabled.current
+    var queryValue by remember { mutableStateOf(TextFieldValue(query)) }
+    LaunchedEffect(query) { if (query != queryValue.text) queryValue = TextFieldValue(query) }
+    val expanded = focused || query.isNotEmpty()
+    val width by animateDpAsState(
+        targetValue = if (expanded) SearchExpandedWidth else TvSizes.action,
+        animationSpec = when {
+            !motionEnabled -> tween(durationMillis = 0)
+            expanded -> TvMotion.expand()
+            else -> TvMotion.collapse()
+        },
+        label = "top-search-width",
+    )
+
+    BackHandler(enabled = query.isNotEmpty()) {
+        queryValue = TextFieldValue("")
+        onQueryChange("")
+        navigation.path.requestFocus()
+    }
+
+    val iconStart by animateDpAsState(
+        targetValue = if (expanded) 4.dp else 5.dp,
+        animationSpec = TvMotion.colorSpec(motionEnabled),
+        label = "top-search-icon-start",
+    )
+
+    Box(
+        Modifier
+            .width(width)
+            .height(TvSizes.action)
+            .tvLuminousFocus(
+                shape = TvPillShape,
+                focused = focused,
+                style = TvFocusStyle.OpticalFrame,
+                idleTint = TvColors.GlassPill,
+                idleRimColor = TvColors.OutlineVariant,
+                idleRimWidth = 0.75.dp,
+                scaleOnFocus = 1.02f,
+                focusFrameWidth = 1.75.dp,
+            )
+            .clip(TvPillShape)
+            .pointerInput(navigation) {
+                detectTapGestures { navigation.search.requestFocus() }
+            }
+            .padding(horizontal = TvSpacing.sm),
+    ) {
+        BasicTextField(
+            value = queryValue,
+            onValueChange = {
+                queryValue = it
+                onQueryChange(it.text)
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = if (expanded) 30.dp else 0.dp)
+                .focusRequester(navigation.search)
+                .focusProperties {
+                    up = FocusRequester.Cancel
+                    down = navigation.contentOrPathTarget
+                    left = navigation.sort
+                    right = navigation.connections
+                }
+                .onFocusChanged {
+                    focused = it.isFocused
+                    navigation.searchHasFocus = it.isFocused
+                    if (it.isFocused) navigation.focusTopBar(navigation.search)
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.DirectionLeft ->
+                            if (queryValue.selection.min <= 0) {
+                                navigation.sort.requestFocus()
+                                true
+                            } else {
+                                false
+                            }
+                        Key.DirectionRight ->
+                            if (queryValue.selection.max >= queryValue.text.length) {
+                                navigation.connections.requestFocus()
+                                true
+                            } else {
+                                false
+                            }
+                        Key.DirectionUp -> true
+                        Key.DirectionDown -> {
+                            navigation.contentOrPathTarget.requestFocus()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .semantics { contentDescription = "搜索当前目录" },
+            singleLine = true,
+            textStyle = TvType.label.copy(color = TvColors.TextPrimary),
+            cursorBrush = SolidColor(TvColors.Accent),
+            decorationBox = { innerTextField ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (query.isBlank() && expanded) {
+                        Text(
+                            text = "搜索当前目录",
+                            color = TvColors.TextMuted,
+                            style = TvType.label,
+                            maxLines = 1,
+                        )
+                    }
+                    innerTextField()
+                }
+            },
+        )
+        Icon(
+            imageVector = TvIcons.Search,
+            contentDescription = null,
+            tint = if (focused) TvColors.FocusRing else TvColors.TextSecondary,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = iconStart)
+                .size(TvSizes.icon),
+        )
+    }
 }
 
 @Composable
@@ -408,7 +573,9 @@ private fun NetworkHub(
     if (connections.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.tvGlass(TvPanelShape).padding(TvSpacing.xl),
+                Modifier
+                    .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel, elevationShadow = true)
+                    .padding(horizontal = TvSpacing.xxxl, vertical = TvSpacing.xxl),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(TvSpacing.lg),
             ) {
@@ -421,52 +588,62 @@ private fun NetworkHub(
                     labelMode = TvLabelMode.Always,
                     tone = TvActionTone.Primary,
                     modifier = Modifier
+                        .focusRequester(navigation.content)
                         .focusProperties {
                             up = navigation.selectedSource
                             down = FocusRequester.Cancel
-                            left = navigation.dockTarget(browserActionsVisible = false)
+                            left = FocusRequester.Cancel
                             right = FocusRequester.Cancel
                         }
-                        .focusRequester(navigation.content)
                         .onFocusChanged { if (it.isFocused) navigation.focusContent() },
                 )
             }
         }
     } else {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .focusRestorer(fallback = navigation.content)
-                .focusGroup(),
+            modifier = Modifier.fillMaxSize().padding(top = TvSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
         ) {
-            Text("网络位置", color = TvColors.Accent, style = TvType.sectionTitle)
-            connections.forEachIndexed { index, connection ->
-                val entryModifier = if (connection.id == entryConnectionId) Modifier.focusRequester(navigation.content) else Modifier
-                ConnectionRow(
-                    connection = connection,
-                    focusModifier = Modifier.fillMaxWidth()
-                        .focusProperties {
-                            if (index == 0) up = navigation.selectedSource
-                            if (index == connections.lastIndex) down = FocusRequester.Cancel
-                            left = navigation.dockTarget(browserActionsVisible = false)
-                            right = FocusRequester.Cancel
-                        }
-                        .then(entryModifier),
-                    onFocused = {
-                        focusedConnectionId = connection.id
-                        navigation.focusContent()
-                    },
-                    onClick = { onOpenSmb(connection.id) },
-                )
+            Text(
+                text = "网络位置",
+                color = TvColors.TextSecondary,
+                style = TvType.sectionTitle,
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .focusRestorer(fallback = navigation.content)
+                    .focusGroup(),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+            ) {
+                itemsIndexed(connections, key = { _, conn -> conn.id }) { index, connection ->
+                    val entryModifier = if (connection.id == entryConnectionId) Modifier.focusRequester(navigation.content) else Modifier
+                    ConnectionRow(
+                        connection = connection,
+                        focusModifier = Modifier
+                            .fillMaxWidth()
+                            .focusProperties {
+                                if (index == 0) up = navigation.selectedSource
+                                if (index == connections.lastIndex) down = FocusRequester.Cancel
+                                left = FocusRequester.Cancel
+                                right = FocusRequester.Cancel
+                            }
+                            .then(entryModifier),
+                        onFocused = {
+                            focusedConnectionId = connection.id
+                            navigation.focusContent()
+                        },
+                        onClick = { onOpenSmb(connection.id) },
+                    )
+                }
             }
         }
     }
 }
 
-/**
- * 网络中心连接行：Server 图标 + 名称/目标，整行作为单一焦点目标。
- * 聚焦时使用蓝色填充和 2dp 焦点描边，与浏览页列表行保持一致。
- */
 @Composable
 private fun ConnectionRow(
     connection: SmbConnectionInfo,
@@ -478,22 +655,22 @@ private fun ConnectionRow(
     val motionEnabled = LocalTvMotionEnabled.current
     val name = connection.name
     val target = connection.displayTarget()
-    val background by animateColorAsState(
-        targetValue = if (focused) TvColors.Focus else TvColors.GlassItem,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "connection-row-background",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else Color.Transparent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "connection-row-border-color",
+    val iconColor by animateColorAsState(
+        targetValue = if (focused) TvColors.OnFocus else TvColors.Accent,
+        animationSpec = TvMotion.colorSpec(motionEnabled),
+        label = "hub-conn-icon",
     )
     Row(
         modifier = focusModifier
             .height(ConnectionRowHeight)
+            .tvLuminousFocus(
+                shape = TvControlShape,
+                focused = focused,
+                style = TvFocusStyle.LuminousPill,
+                idleTint = TvColors.GlassItem,
+                scaleOnFocus = 1.01f,
+            )
             .clip(TvControlShape)
-            .tvGlass(TvControlShape, tint = background)
-            .border(2.dp, borderColor, TvControlShape)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -501,19 +678,19 @@ private fun ConnectionRow(
             .focusable()
             .tvClickable(onClick = onClick)
             .semantics { contentDescription = "$name $target" }
-            .padding(horizontal = TvSpacing.md),
+            .padding(horizontal = TvSpacing.lg),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
     ) {
         Icon(
             imageVector = TvIcons.Server,
             contentDescription = null,
-            tint = if (focused) TvColors.OnFocus else TvColors.Accent,
+            tint = iconColor,
             modifier = Modifier.size(TvSizes.iconLarge),
         )
         Column(
             Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = name,
@@ -531,4 +708,22 @@ private fun ConnectionRow(
             )
         }
     }
+}
+
+private val sortOptions = BrowserSortField.entries.flatMap { field ->
+    SortDirection.entries.map { direction -> BrowserSort(field, direction) }
+}
+
+private fun BrowserSort.fieldLabel(): String = when (field) {
+    BrowserSortField.Name -> "文件名"
+    BrowserSortField.Size -> "文件大小"
+    BrowserSortField.ModifiedTime -> "最后修改时间"
+}
+
+private fun BrowserSort.directionArrow(): String = if (direction == SortDirection.Ascending) "↑" else "↓"
+
+private fun BrowserSort.fieldIcon(): ImageVector = when (field) {
+    BrowserSortField.Name -> TvIcons.FileText
+    BrowserSortField.Size -> TvIcons.Database
+    BrowserSortField.ModifiedTime -> TvIcons.Timer
 }

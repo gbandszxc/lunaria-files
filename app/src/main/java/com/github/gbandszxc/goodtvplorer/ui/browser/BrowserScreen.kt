@@ -2,19 +2,17 @@ package com.github.gbandszxc.goodtvplorer.ui.browser
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -58,25 +56,26 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.gbandszxc.goodtvplorer.data.FileItem
 import com.github.gbandszxc.goodtvplorer.data.FileKind
@@ -87,7 +86,6 @@ import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
 import com.github.gbandszxc.goodtvplorer.ui.components.TvChip
 import com.github.gbandszxc.goodtvplorer.ui.components.TvDialog
 import com.github.gbandszxc.goodtvplorer.ui.components.TvLabelMode
-import com.github.gbandszxc.goodtvplorer.ui.components.TvMenu
 import com.github.gbandszxc.goodtvplorer.ui.components.TvMenuItem
 import com.github.gbandszxc.goodtvplorer.ui.components.TvMetaRow
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSkeleton
@@ -95,43 +93,33 @@ import com.github.gbandszxc.goodtvplorer.ui.components.TvSpinner
 import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
 import com.github.gbandszxc.goodtvplorer.ui.main.MainFocusNavigation
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvChipShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvFocusStyle
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvInputShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPillShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvThumbShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLuminousFocus
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserPreviewMetadataState
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserSort
-import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserSortField
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserState
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserViewMode
 import com.github.gbandszxc.goodtvplorer.viewmodel.MainViewModel
-import com.github.gbandszxc.goodtvplorer.viewmodel.SortDirection
 import com.github.gbandszxc.goodtvplorer.viewmodel.filterAndSortBrowserItems
 import java.io.File
+import java.util.Locale
 
 private const val NavigateUpFocusKey = "\u0000navigate-up"
-
-/** 搜索框展开宽度：顶栏右侧最大可用宽度。 */
-private val SearchExpandedWidth = 280.dp
-
-/** 网格卡片最小宽度，列数按可用宽度计算。 */
-private val GridCellMinWidth = 168.dp
-
-/** 网格卡片聚焦缩放与时长。 */
-private const val GridFocusScale = 1.03f
-private const val GridFocusScaleMs = 180
-
-/** 状态图标尺寸（规格要求 40dp，非通用 token）。 */
+private val GridCellMinWidth = 176.dp
 private val StateIconSize = 40.dp
-
-/** 缩略图占位图标尺寸。 */
-private val ThumbIconSize = 32.dp
+private val ThumbIconSize = 34.dp
 
 @Composable
 internal fun BrowserScreen(
@@ -156,10 +144,8 @@ internal fun BrowserScreen(
     onThumbnailVisible: (FileItem) -> Unit,
     onThumbnailHidden: (FileItem) -> Unit,
 ) {
-    var searchHasFocus by remember { mutableStateOf(false) }
     var contextMenuItem by remember { mutableStateOf<FileItem?>(null) }
     var fileInfoItem by remember { mutableStateOf<FileItem?>(null) }
-    // 首屏由内容抢回焦点：默认焦点可能先落在 Dock 上，不能因此抑制内容自动聚焦。
     var initialFocusConsumed by remember(path, focusAnchorPath) { mutableStateOf(false) }
     val searchableItems = searchItems ?: state.items
     val visibleItems = remember(searchableItems, searchQuery, sort) {
@@ -175,10 +161,14 @@ internal fun BrowserScreen(
     val preview = focusedItem ?: visibleItems.firstOrNull()
     val defaultContentKey = defaultFocusedPath ?: NavigateUpFocusKey.takeIf { canNavigateUp }
     val contentAvailable = !state.loading && state.error == null && defaultContentKey != null
-    val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && !searchHasFocus
-    val emptyDirectoryHint = if (canNavigateUp) "选择返回上一级，或刷新当前目录。" else "刷新当前目录以重新检查文件。"
+    val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && !navigation.searchHasFocus
+    val emptyDirectoryHint = if (canNavigateUp) "返回上一级，或点击右上角刷新目录。" else "点击右上角刷新以重新检查文件。"
     val errorMessage = state.error
-    SideEffect { navigation.contentAvailable = contentAvailable }
+
+    SideEffect {
+        navigation.contentAvailable = contentAvailable
+        navigation.canNavigateUp = canNavigateUp
+    }
     LaunchedEffect(preview?.handle?.sourceKey, preview?.handle?.path) {
         preview?.let(onPreviewMetadataRequest)
     }
@@ -188,20 +178,22 @@ internal fun BrowserScreen(
 
     Column(
         Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(TvSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
     ) {
-        BrowserToolbar(
-            path,
-            sort,
-            searchQuery,
-            navigation,
-            onOpenPath,
-            onSortChange,
-            onSearchQueryChange,
-            onSearchFocusChange = { searchHasFocus = it },
+        BrowserPathBar(
+            path = path,
+            canNavigateUp = canNavigateUp,
+            itemCount = if (state.loading || state.error != null) null else visibleItems.size,
+            searchLoading = searchLoading,
+            navigation = navigation,
+            onNavigateUp = onNavigateUp,
+            onOpenPath = onOpenPath,
         )
         Row(
-            Modifier.weight(1f).fillMaxWidth().testTag("browser-content"),
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("browser-content"),
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.lg),
         ) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -248,11 +240,11 @@ internal fun BrowserScreen(
             }
             if (viewMode == BrowserViewMode.List) {
                 PreviewPanel(
-                    preview,
-                    preview?.let { thumbnails[MainViewModel.thumbKey(it)] },
-                    previewMetadata,
-                    onThumbnailVisible,
-                    onThumbnailHidden,
+                    item = preview,
+                    thumbnail = preview?.let { thumbnails[MainViewModel.thumbKey(it)] },
+                    metadata = previewMetadata,
+                    onThumbnailVisible = onThumbnailVisible,
+                    onThumbnailHidden = onThumbnailHidden,
                 )
             }
         }
@@ -311,98 +303,89 @@ internal fun BrowserScreen(
     }
 }
 
+/**
+ * 紧凑无框面包屑路径条：静止态仅展示清晰面包屑与数量，聚焦/编辑态才浮现液态玻璃胶囊。
+ */
 @Composable
-private fun BrowserToolbar(
+private fun BrowserPathBar(
     path: String,
-    sort: BrowserSort,
-    searchQuery: String,
+    canNavigateUp: Boolean,
+    itemCount: Int?,
+    searchLoading: Boolean,
     navigation: MainFocusNavigation,
+    onNavigateUp: () -> Unit,
     onOpenPath: (String) -> Unit,
-    onSortChange: (BrowserSort) -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onSearchFocusChange: (Boolean) -> Unit,
 ) {
     Row(
-        Modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .height(TvSizes.toolbar)
+            .height(TvSizes.pathBar)
             .testTag("browser-toolbar")
             .focusGroup(),
-        horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
-        SourceActions(navigation)
-        SortMenuButton(sort, navigation, onSortChange)
-        PathField(
+        if (canNavigateUp) {
+            TvActionButton(
+                icon = TvIcons.ArrowLeft,
+                label = "返回上级",
+                onClick = onNavigateUp,
+                compact = true,
+                labelMode = TvLabelMode.OnFocus,
+                modifier = Modifier
+                    .focusRequester(navigation.back)
+                    .focusProperties {
+                        up = navigation.topBarTarget
+                        down = navigation.contentTarget
+                        left = FocusRequester.Cancel
+                        right = navigation.path
+                    }
+                    .onFocusChanged { if (it.isFocused) navigation.focusPathBar() },
+            )
+        }
+        BreadcrumbPathField(
             path = path,
+            canNavigateUp = canNavigateUp,
             navigation = navigation,
             onOpenPath = onOpenPath,
             modifier = Modifier.weight(1f),
         )
-        SearchField(searchQuery, navigation, onSearchQueryChange, onSearchFocusChange)
+        val countText = when {
+            searchLoading -> "搜索中…"
+            itemCount != null -> "$itemCount 项"
+            else -> null
+        }
+        if (countText != null) {
+            Text(
+                text = countText,
+                color = TvColors.TextMuted,
+                style = TvType.meta,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = TvSpacing.sm),
+            )
+        }
     }
 }
 
 @Composable
-private fun SourceActions(navigation: MainFocusNavigation) {
-    // 无内容时来源控件的下行回落到路径，避免焦点停在顶栏。
-    val contentDown = if (navigation.contentAvailable) navigation.content else navigation.path
-    Row(
-        Modifier.height(TvSizes.toolbar).testTag("source-bar")
-            .tvGlass(TvPanelShape)
-            .padding(horizontal = TvSpacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TvActionButton(
-            icon = TvIcons.HardDrive,
-            label = "本机",
-            onClick = { navigation.onSelectLocalSource() },
-            labelMode = TvLabelMode.Always,
-            selected = !navigation.networkSelected,
-            modifier = Modifier
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = contentDown
-                    left = FocusRequester.Cancel
-                    right = navigation.networkSource
-                }
-                .focusRequester(navigation.localSource)
-                .onFocusChanged { if (it.isFocused) navigation.focusSource() },
-        )
-        TvActionButton(
-            icon = TvIcons.Server,
-            label = "网络",
-            onClick = { navigation.onSelectNetworkSource() },
-            labelMode = TvLabelMode.Always,
-            selected = navigation.networkSelected,
-            modifier = Modifier
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = contentDown
-                    left = navigation.localSource
-                    right = navigation.sort
-                }
-                .focusRequester(navigation.networkSource)
-                .onFocusChanged { if (it.isFocused) navigation.focusSource() },
-        )
-    }
-}
-
-@Composable
-private fun PathField(
+private fun BreadcrumbPathField(
     path: String,
+    canNavigateUp: Boolean,
     navigation: MainFocusNavigation,
     onOpenPath: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val displayPath = if (path.isBlank()) "/" else path
+    val segments = remember(path, navigation.networkSelected) {
+        val rootLabel = if (navigation.networkSelected) "网络" else "本机"
+        val parts = path.trim('/').split('/').filter { it.isNotEmpty() }
+        listOf(rootLabel) + parts
+    }
     var editing by remember(path) { mutableStateOf(false) }
     var enteredPath by remember(path) { mutableStateOf(TextFieldValue(displayPath)) }
     var restorePathFocus by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val inputFocusRequester = remember { FocusRequester() }
-    val motionEnabled = LocalTvMotionEnabled.current
 
     fun submitPath() {
         editing = false
@@ -416,7 +399,10 @@ private fun PathField(
     }
     LaunchedEffect(editing, restorePathFocus) {
         when {
-            editing -> inputFocusRequester.requestFocus()
+            editing -> {
+                withFrameNanos { }
+                runCatching { inputFocusRequester.requestFocus() }
+            }
             restorePathFocus -> {
                 navigation.path.requestFocus()
                 restorePathFocus = false
@@ -424,33 +410,32 @@ private fun PathField(
         }
     }
 
-    val borderWidth by animateDpAsState(
-        targetValue = if (focused || editing) 2.dp else 1.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "path-border-width",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (focused || editing) TvColors.FocusRing else Color.Transparent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "path-border-color",
-    )
+    val leftTarget = if (canNavigateUp) navigation.back else FocusRequester.Cancel
 
     Box(
         modifier = modifier
-            .height(TvSizes.action)
-            .clip(TvControlShape)
-            .tvGlass(TvControlShape, tint = TvColors.SurfaceSunken)
-            .border(borderWidth, borderColor, TvControlShape)
-            .focusProperties {
-                up = navigation.selectedSource
-                down = navigation.contentTarget
-                left = navigation.sort
-                right = navigation.search
-            }
+            .height(TvSizes.pathBar)
+            .tvLuminousFocus(
+                shape = TvPillShape,
+                focused = focused || editing,
+                style = TvFocusStyle.OpticalFrame,
+                idleTint = Color.Transparent,
+                idleRimWidth = 0.dp,
+                scaleOnFocus = 1f,
+                focusFrameWidth = 1.5.dp,
+            )
+            .clip(TvPillShape)
+            .background(if (focused || editing) TvColors.GlassPill else Color.Transparent)
             .focusRequester(navigation.path)
+            .focusProperties {
+                up = navigation.topBarTarget
+                down = navigation.contentTarget
+                left = leftTarget
+                right = FocusRequester.Cancel
+            }
             .onFocusChanged {
                 focused = it.isFocused
-                if (it.isFocused) navigation.focusToolbar(navigation.path)
+                if (it.isFocused) navigation.focusPathBar()
             }
             .focusable()
             .tvClickable(
@@ -476,7 +461,7 @@ private fun PathField(
                 imageVector = TvIcons.Folder,
                 contentDescription = null,
                 tint = if (focused || editing) TvColors.FocusRing else TvColors.Accent,
-                modifier = Modifier.size(TvSizes.icon),
+                modifier = Modifier.size(18.dp),
             )
             if (editing) {
                 BasicTextField(
@@ -485,7 +470,7 @@ private fun PathField(
                     modifier = Modifier
                         .weight(1f)
                         .focusProperties {
-                            up = navigation.selectedSource
+                            up = navigation.topBarTarget
                             down = navigation.contentTarget
                         }
                         .focusRequester(inputFocusRequester)
@@ -493,19 +478,14 @@ private fun PathField(
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
                                 Key.DirectionLeft ->
-                                    if (enteredPath.selection.min <= 0) {
-                                        navigation.sort.requestFocus()
+                                    if (enteredPath.selection.min <= 0 && canNavigateUp) {
+                                        navigation.back.requestFocus()
                                         true
                                     } else {
                                         false
                                     }
                                 Key.DirectionRight ->
-                                    if (enteredPath.selection.max >= enteredPath.text.length) {
-                                        navigation.search.requestFocus()
-                                        true
-                                    } else {
-                                        false
-                                    }
+                                    if (enteredPath.selection.max >= enteredPath.text.length) true else false
                                 else -> false
                             }
                         }
@@ -524,213 +504,39 @@ private fun PathField(
                     keyboardActions = KeyboardActions(onGo = { submitPath() }),
                 )
             } else {
-                Text(
-                    text = displayPath,
+                Row(
                     modifier = Modifier.weight(1f),
-                    color = TvColors.TextPrimary,
-                    style = TvType.label,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    segments.forEachIndexed { idx, segment ->
+                        val isLast = idx == segments.lastIndex
+                        if (idx > 0) {
+                            Text(
+                                text = "›",
+                                color = TvColors.TextMuted,
+                                style = TvType.meta,
+                            )
+                        }
+                        Text(
+                            text = segment,
+                            color = if (isLast) TvColors.TextPrimary else TvColors.TextMuted,
+                            style = if (isLast) TvType.label else TvType.meta,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (isLast) Modifier.weight(1f, fill = false) else Modifier,
+                        )
+                    }
+                }
                 if (focused) {
                     Icon(
                         imageVector = TvIcons.Pencil,
                         contentDescription = null,
                         tint = TvColors.FocusRing,
-                        modifier = Modifier.size(TvSizes.icon),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SearchField(
-    query: String,
-    navigation: MainFocusNavigation,
-    onQueryChange: (String) -> Unit,
-    onFocusChange: (Boolean) -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val motionEnabled = LocalTvMotionEnabled.current
-    var queryValue by remember { mutableStateOf(TextFieldValue(query)) }
-    LaunchedEffect(query) { if (query != queryValue.text) queryValue = TextFieldValue(query) }
-    val expanded = focused || query.isNotEmpty()
-    val width by animateDpAsState(
-        targetValue = if (expanded) SearchExpandedWidth else TvSizes.action,
-        animationSpec = when {
-            !motionEnabled -> tween(durationMillis = 0)
-            expanded -> TvMotion.expand<Dp>()
-            else -> TvMotion.collapse<Dp>()
-        },
-        label = "search-width",
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else 1.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "search-border-width",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else Color.Transparent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "search-border-color",
-    )
-
-    BackHandler(enabled = query.isNotEmpty()) {
-        queryValue = TextFieldValue("")
-        onQueryChange("")
-        navigation.path.requestFocus()
-    }
-
-    // 折叠态容器内容宽 32dp，22dp 图标以 5dp 起始内边距精确居中；
-    // 展开后图标回到左侧，输入框让出 26dp（图标 + 4dp 间距）。
-    val iconStart by animateDpAsState(
-        targetValue = if (expanded) 0.dp else 5.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "search-icon-start",
-    )
-
-    Box(
-        Modifier
-            .width(width)
-            .height(TvSizes.action)
-            .clip(TvControlShape)
-            .tvGlass(TvControlShape, tint = TvColors.SurfaceSunken)
-            .border(borderWidth, borderColor, TvControlShape)
-            // 触屏点击容器时把焦点交给内部输入框；折叠态下输入框仍有非零宽度。
-            .pointerInput(navigation) {
-                detectTapGestures { navigation.search.requestFocus() }
-            }
-            .padding(horizontal = TvSpacing.sm),
-    ) {
-        BasicTextField(
-            value = queryValue,
-            onValueChange = {
-                queryValue = it
-                onQueryChange(it.text)
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = if (expanded) 26.dp else 0.dp)
-                .focusProperties {
-                    up = navigation.selectedSource
-                    down = navigation.contentTarget
-                    left = navigation.path
-                    right = FocusRequester.Cancel
-                }
-                .focusRequester(navigation.search)
-                .onFocusChanged {
-                    focused = it.isFocused
-                    onFocusChange(it.isFocused)
-                    if (it.isFocused) navigation.focusToolbar(navigation.search)
-                }
-                // 单行输入框会消费方向键，上下行与左边界必须显式转交焦点。
-                .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (event.key) {
-                        Key.DirectionLeft ->
-                            if (queryValue.selection.min <= 0) {
-                                navigation.path.requestFocus()
-                                true
-                            } else {
-                                false
-                            }
-                        Key.DirectionUp -> {
-                            navigation.selectedSource.requestFocus()
-                            true
-                        }
-                        Key.DirectionDown -> {
-                            if (navigation.contentAvailable) navigation.content.requestFocus()
-                            true
-                        }
-                        else -> false
-                    }
-                }
-                .semantics { contentDescription = "搜索当前目录" },
-            singleLine = true,
-            textStyle = TvType.label.copy(color = TvColors.TextPrimary),
-            cursorBrush = SolidColor(TvColors.Accent),
-            decorationBox = { innerTextField ->
-                Box(contentAlignment = Alignment.CenterStart) {
-                    if (query.isBlank() && expanded) {
-                        Text(
-                            text = "搜索当前目录",
-                            color = TvColors.TextMuted,
-                            style = TvType.label,
-                            maxLines = 1,
-                        )
-                    }
-                    innerTextField()
-                }
-            },
-        )
-        Icon(
-            imageVector = TvIcons.Search,
-            contentDescription = null,
-            tint = if (focused) TvColors.FocusRing else TvColors.TextSecondary,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = iconStart)
-                .size(TvSizes.icon),
-        )
-    }
-}
-
-@Composable
-private fun SortMenuButton(sort: BrowserSort, navigation: MainFocusNavigation, onSortChange: (BrowserSort) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    var restoreFocus by remember { mutableStateOf(false) }
-    val selectedOptionFocus = remember { FocusRequester() }
-    LaunchedEffect(expanded, restoreFocus) {
-        if (!expanded && restoreFocus) {
-            navigation.sort.requestFocus()
-            restoreFocus = false
-        }
-    }
-    LaunchedEffect(expanded) {
-        if (!expanded) return@LaunchedEffect
-        repeat(5) { // 弹窗内容在独立窗口组合，按帧等待挂载；未挂载时 requestFocus 返回 false
-            withFrameNanos {}
-            if (selectedOptionFocus.requestFocus()) return@LaunchedEffect
-        }
-    }
-    TvActionButton(
-        icon = TvIcons.ArrowUpDown,
-        label = "排序：${sort.fieldLabel()} ${sort.directionArrow()}",
-        onClick = { expanded = true },
-        labelMode = TvLabelMode.OnFocus,
-        contentDescription = "排序",
-        modifier = Modifier
-            .focusProperties {
-                up = navigation.selectedSource
-                down = navigation.contentTarget
-                left = navigation.selectedSource
-                right = navigation.path
-            }
-            .focusRequester(navigation.sort)
-            .onFocusChanged { if (it.isFocused) navigation.focusToolbar(navigation.sort) },
-    )
-    TvMenu(
-        expanded = expanded,
-        onDismissRequest = {
-            expanded = false
-            restoreFocus = true
-        },
-    ) {
-        sortOptions.forEach { option ->
-            TvMenuItem(
-                icon = option.fieldIcon(),
-                label = option.fieldLabel(),
-                selected = option == sort,
-                trailing = option.directionArrow(),
-                onClick = {
-                    onSortChange(option)
-                    expanded = false
-                    restoreFocus = true
-                },
-                focusRequester = selectedOptionFocus.takeIf { option == sort },
-            )
         }
     }
 }
@@ -755,8 +561,6 @@ private fun BrowserList(
     onItemLongClick: (FileItem) -> Unit,
 ) {
     val totalItems = visibleItems.size + if (canNavigateUp) 1 else 0
-    // 组合期算出锚点初始滚动位：列表首次组合（退出预览、进入目录后数据到达）首帧即定位到锚点，
-    // 避免先渲染列表顶部再由 LaunchedEffect 跳滚产生视觉跳变。
     val anchorIndex = remember(visibleItems, defaultContentKey, canNavigateUp) {
         if (defaultContentKey == null) {
             -1
@@ -768,7 +572,6 @@ private fun BrowserList(
         }
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = anchorIndex.coerceAtLeast(0))
-    // 兜底：锚点晚于列表可用（如搜索失焦后恢复焦点）时滚入视口；已定位时滚动为幂等空操作。
     LaunchedEffect(defaultContentKey, shouldAutoFocusContent) {
         if (!shouldAutoFocusContent || defaultContentKey == null) return@LaunchedEffect
         val targetIndex = if (defaultContentKey == NavigateUpFocusKey) {
@@ -788,7 +591,8 @@ private fun BrowserList(
             .focusRequester(navigation.content)
             .focusRestorer()
             .focusGroup(),
-        verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (canNavigateUp) {
             item(key = "navigate-up") {
@@ -796,7 +600,7 @@ private fun BrowserList(
                     focusModifier = contentFocusModifier(
                         up = navigation.path,
                         down = if (totalItems == 1) FocusRequester.Cancel else FocusRequester.Default,
-                        left = navigation.dockTarget(browserActionsVisible = true),
+                        left = FocusRequester.Cancel,
                         right = FocusRequester.Cancel,
                         onFocused = navigation::focusContent,
                     ),
@@ -829,14 +633,14 @@ private fun BrowserList(
             else -> itemsIndexed(visibleItems, key = { _, item -> item.handle.sourceKey + item.handle.path }) { index, item ->
                 val position = index + if (canNavigateUp) 1 else 0
                 FileRow(
-                    item,
-                    thumbnails[MainViewModel.thumbKey(item)],
-                    onThumbnailVisible,
-                    onThumbnailHidden,
+                    item = item,
+                    thumbnail = thumbnails[MainViewModel.thumbKey(item)],
+                    onThumbnailVisible = onThumbnailVisible,
+                    onThumbnailHidden = onThumbnailHidden,
                     focusModifier = contentFocusModifier(
                         up = if (position == 0) navigation.path else FocusRequester.Default,
                         down = if (position == totalItems - 1) FocusRequester.Cancel else FocusRequester.Default,
-                        left = navigation.dockTarget(browserActionsVisible = true),
+                        left = FocusRequester.Cancel,
                         right = FocusRequester.Cancel,
                         onFocused = navigation::focusContent,
                     ),
@@ -871,10 +675,9 @@ private fun BrowserGrid(
     onItemLongClick: (FileItem) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val columns = (maxWidth / GridCellMinWidth).toInt().coerceIn(3, 6)
+        val columns = (maxWidth / GridCellMinWidth).toInt().coerceIn(4, 6)
         val totalItems = visibleItems.size + if (canNavigateUp) 1 else 0
         val lastRowStart = if (totalItems == 0) 0 else ((totalItems - 1) / columns) * columns
-        // 与 BrowserList 一致：组合期算出锚点初始滚动位，首帧直接定位，避免顶部跳变。
         val anchorIndex = remember(visibleItems, defaultContentKey, canNavigateUp) {
             if (defaultContentKey == null) {
                 -1
@@ -886,7 +689,6 @@ private fun BrowserGrid(
             }
         }
         val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = anchorIndex.coerceAtLeast(0))
-        // 兜底：锚点晚于网格可用时滚入视口；已定位时滚动为幂等空操作。
         LaunchedEffect(defaultContentKey, shouldAutoFocusContent) {
             if (!shouldAutoFocusContent || defaultContentKey == null) return@LaunchedEffect
             val targetIndex = if (defaultContentKey == NavigateUpFocusKey) {
@@ -907,8 +709,9 @@ private fun BrowserGrid(
                 .focusRequester(navigation.content)
                 .focusRestorer()
                 .focusGroup(),
-            horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             if (canNavigateUp) {
                 item(key = "navigate-up") {
@@ -916,7 +719,7 @@ private fun BrowserGrid(
                         focusModifier = contentFocusModifier(
                             up = navigation.path,
                             down = if (lastRowStart == 0) FocusRequester.Cancel else FocusRequester.Default,
-                            left = navigation.dockTarget(browserActionsVisible = true),
+                            left = FocusRequester.Cancel,
                             right = if (totalItems == 1) FocusRequester.Cancel else FocusRequester.Default,
                             onFocused = navigation::focusContent,
                         ),
@@ -949,14 +752,14 @@ private fun BrowserGrid(
                 else -> itemsIndexed(visibleItems, key = { _, item -> item.handle.sourceKey + item.handle.path }) { index, item ->
                     val position = index + if (canNavigateUp) 1 else 0
                     FileTile(
-                        item,
-                        thumbnails[MainViewModel.thumbKey(item)],
-                        onThumbnailVisible,
-                        onThumbnailHidden,
+                        item = item,
+                        thumbnail = thumbnails[MainViewModel.thumbKey(item)],
+                        onThumbnailVisible = onThumbnailVisible,
+                        onThumbnailHidden = onThumbnailHidden,
                         focusModifier = contentFocusModifier(
                             up = if (position < columns) navigation.path else FocusRequester.Default,
                             down = if (position >= lastRowStart) FocusRequester.Cancel else FocusRequester.Default,
-                            left = if (position % columns == 0) navigation.dockTarget(browserActionsVisible = true) else FocusRequester.Default,
+                            left = if (position % columns == 0) FocusRequester.Cancel else FocusRequester.Default,
                             right = if (position % columns == columns - 1 || position == totalItems - 1) FocusRequester.Cancel else FocusRequester.Default,
                             onFocused = navigation::focusContent,
                         ),
@@ -987,6 +790,9 @@ private fun contentFocusModifier(
     }
     .onFocusChanged { if (it.isFocused) onFocused() }
 
+/**
+ * 列表行：静止态完全无框无条，聚焦态平滑切换为冰白光学胶囊 + 深墨高对比文字。
+ */
 @Composable
 private fun FileRow(
     item: FileItem,
@@ -1000,26 +806,35 @@ private fun FileRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    FocusSurface(
-        Modifier.fillMaxWidth().then(focusModifier),
-        initiallyFocused,
-        onInitialFocus,
-        onFocus,
-        onClick,
+    FocusPillRow(
+        modifier = Modifier.fillMaxWidth().then(focusModifier),
+        initiallyFocused = initiallyFocused,
+        onInitialFocus = onInitialFocus,
+        onFocus = onFocus,
+        onClick = onClick,
         onLongClick = onLongClick,
         touchFocusFirst = true,
     ) { focused ->
         Row(
             Modifier
                 .heightIn(min = TvSizes.rowMin)
-                .padding(TvSpacing.sm),
+                .padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
         ) {
-            MediaThumb(item, thumbnail, Modifier.size(TvSizes.action), onThumbnailVisible, onThumbnailHidden)
+            MediaThumb(
+                item = item,
+                thumbnail = thumbnail,
+                modifier = Modifier.size(TvSizes.action),
+                shape = TvThumbShape,
+                onThumbnailVisible = onThumbnailVisible,
+                onThumbnailHidden = onThumbnailHidden,
+                focused = focused,
+                compact = true,
+            )
             Column(
                 Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = item.name,
@@ -1050,16 +865,35 @@ private fun FileRow(
 }
 
 @Composable
-private fun NavigateUpRow(focusModifier: Modifier, initiallyFocused: Boolean, onInitialFocus: () -> Unit, onClick: () -> Unit) {
-    FocusSurface(Modifier.fillMaxWidth().then(focusModifier), initiallyFocused, onInitialFocus, onFocus = {}, onClick = onClick) { focused ->
+private fun NavigateUpRow(
+    focusModifier: Modifier,
+    initiallyFocused: Boolean,
+    onInitialFocus: () -> Unit,
+    onClick: () -> Unit,
+) {
+    FocusPillRow(
+        modifier = Modifier.fillMaxWidth().then(focusModifier),
+        initiallyFocused = initiallyFocused,
+        onInitialFocus = onInitialFocus,
+        onFocus = {},
+        onClick = onClick,
+    ) { focused ->
         Row(
             Modifier
                 .heightIn(min = TvSizes.rowMin)
-                .padding(TvSpacing.sm),
+                .padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
         ) {
-            Box(Modifier.size(TvSizes.action), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(TvSizes.action)
+                    .background(
+                        if (focused) TvColors.OnFocus.copy(alpha = 0.08f) else TvColors.GlassItem,
+                        TvThumbShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(
                     imageVector = TvIcons.FolderUp,
                     contentDescription = null,
@@ -1077,53 +911,72 @@ private fun NavigateUpRow(focusModifier: Modifier, initiallyFocused: Boolean, on
     }
 }
 
+/**
+ * 网格卡片：去外框海报流布局。
+ * 16:10 缩略图使用 OpticalFrame（弹簧放大 1.06x + 冰白高光棱环 + 柔和投影），
+ * 下方直接无框排布文件名与元信息。
+ */
 @Composable
-private fun NavigateUpTile(focusModifier: Modifier, initiallyFocused: Boolean, onInitialFocus: () -> Unit, onClick: () -> Unit) {
-    FocusSurface(
-        Modifier.fillMaxWidth().then(focusModifier),
-        initiallyFocused,
-        onInitialFocus,
+private fun NavigateUpTile(
+    focusModifier: Modifier,
+    initiallyFocused: Boolean,
+    onInitialFocus: () -> Unit,
+    onClick: () -> Unit,
+) {
+    FocusPosterTile(
+        modifier = Modifier.fillMaxWidth().then(focusModifier),
+        initiallyFocused = initiallyFocused,
+        onInitialFocus = onInitialFocus,
         onFocus = {},
         onClick = onClick,
-        scaleOnFocus = true,
-    ) { focused ->
-        Column(
-            Modifier.padding(TvSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
-        ) {
+        thumbContent = { focused, pressed ->
             Box(
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 10f)
-                    .background(TvColors.SurfaceSunken, TvChipShape),
+                    .tvLuminousFocus(
+                        shape = TvControlShape,
+                        focused = focused,
+                        pressed = pressed,
+                        style = TvFocusStyle.OpticalFrame,
+                        idleTint = TvColors.Surface,
+                        idleRimColor = TvColors.OutlineVariant,
+                        idleRimWidth = 0.75.dp,
+                        scaleOnFocus = 1.06f,
+                        focusFrameWidth = 2.dp,
+                        elevationShadow = true,
+                    )
+                    .clip(TvControlShape)
+                    .background(kindBackgroundBrush(FileKind.Directory)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = TvIcons.FolderUp,
                     contentDescription = null,
-                    tint = if (focused) TvColors.OnFocus else TvColors.Accent,
+                    tint = if (focused) Color.White else TvColors.Accent,
                     modifier = Modifier.size(ThumbIconSize),
                 )
             }
+        },
+        textContent = { focused ->
             Text(
                 text = "返回上一级",
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier),
-                color = if (focused) TvColors.OnFocus else TvColors.TextPrimary,
+                color = if (focused) Color.White else TvColors.TextPrimary,
                 style = TvType.gridTitle,
                 maxLines = 1,
                 overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
-            // 与 FileTile 的元信息行等高占位，保证与普通网格卡片同高。
             Text(
                 text = " ",
-                color = if (focused) TvColors.OnFocusMuted else TvColors.TextSecondary,
+                color = TvColors.TextMuted,
                 style = TvType.meta,
                 maxLines = 1,
             )
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -1139,50 +992,62 @@ private fun FileTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    FocusSurface(
-        Modifier.fillMaxWidth().then(focusModifier),
-        initiallyFocused,
-        onInitialFocus,
-        onFocus,
-        onClick,
+    FocusPosterTile(
+        modifier = Modifier.fillMaxWidth().then(focusModifier),
+        initiallyFocused = initiallyFocused,
+        onInitialFocus = onInitialFocus,
+        onFocus = onFocus,
+        onClick = onClick,
         onLongClick = onLongClick,
         touchFocusFirst = true,
-        scaleOnFocus = true,
-    ) { focused ->
-        Column(
-            Modifier.padding(TvSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
-        ) {
+        thumbContent = { focused, pressed ->
             MediaThumb(
-                item,
-                thumbnail,
-                Modifier.fillMaxWidth().aspectRatio(16f / 10f),
-                onThumbnailVisible,
-                onThumbnailHidden,
+                item = item,
+                thumbnail = thumbnail,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f)
+                    .tvLuminousFocus(
+                        shape = TvControlShape,
+                        focused = focused,
+                        pressed = pressed,
+                        style = TvFocusStyle.OpticalFrame,
+                        idleTint = Color.Transparent,
+                        idleRimColor = TvColors.OutlineVariant,
+                        idleRimWidth = 0.75.dp,
+                        scaleOnFocus = 1.06f,
+                        focusFrameWidth = 2.dp,
+                        elevationShadow = true,
+                    ),
+                shape = TvControlShape,
+                onThumbnailVisible = onThumbnailVisible,
+                onThumbnailHidden = onThumbnailHidden,
                 focused = focused,
             )
+        },
+        textContent = { focused ->
             Text(
                 text = item.name,
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier),
-                color = if (focused) TvColors.OnFocus else TvColors.TextPrimary,
+                color = if (focused) Color.White else TvColors.TextPrimary,
                 style = TvType.gridTitle,
                 maxLines = 1,
                 overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
             Text(
                 text = gridMeta(item),
-                color = if (focused) TvColors.OnFocusMuted else TvColors.TextSecondary,
+                color = if (focused) TvColors.TextSecondary else TvColors.TextMuted,
                 style = TvType.meta,
                 maxLines = 1,
             )
-        }
-    }
+        },
+    )
 }
 
 @Composable
-private fun FocusSurface(
+private fun FocusPillRow(
     modifier: Modifier,
     initiallyFocused: Boolean,
     onInitialFocus: () -> Unit,
@@ -1190,39 +1055,16 @@ private fun FocusSurface(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     touchFocusFirst: Boolean = false,
-    scaleOnFocus: Boolean = false,
     content: @Composable (Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
-    val motionEnabled = LocalTvMotionEnabled.current
-    val background by animateColorAsState(
-        targetValue = if (focused) TvColors.Focus else TvColors.GlassItem,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "focus-surface-background",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            focused -> TvColors.FocusRing
-            scaleOnFocus -> TvColors.OutlineVariant
-            else -> Color.Transparent
-        },
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "focus-surface-border-color",
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else 1.dp,
-        animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(durationMillis = 0),
-        label = "focus-surface-border-width",
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (focused && scaleOnFocus) GridFocusScale else 1f,
-        animationSpec = if (motionEnabled) TvMotion.expand<Float>(GridFocusScaleMs) else tween(durationMillis = 0),
-        label = "focus-surface-scale",
-    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val touchPressed by interactionSource.collectIsPressedAsState()
+    var keyPressed by remember { mutableStateOf(false) }
+
     LaunchedEffect(initiallyFocused) {
         if (!initiallyFocused) return@LaunchedEffect
-        // 列表项在首帧可能尚未完成布局，逐帧重试直到焦点真正落地。
         repeat(30) {
             withFrameNanos { }
             if (runCatching { focusRequester.requestFocus() }.getOrDefault(false)) {
@@ -1231,14 +1073,18 @@ private fun FocusSurface(
             }
         }
     }
+
     Box(
         modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
+            .tvLuminousFocus(
+                shape = TvControlShape,
+                focused = focused,
+                pressed = touchPressed || keyPressed,
+                style = TvFocusStyle.LuminousPill,
+                idleTint = Color.Transparent,
+                scaleOnFocus = 1.01f,
+            )
             .clip(TvControlShape)
-            .tvGlass(TvControlShape, tint = background, edge = borderColor, edgeWidth = borderWidth)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocus()
@@ -1251,6 +1097,8 @@ private fun FocusSurface(
                     if (touchFocusFirst && !focused) focusRequester.requestFocus() else onClick()
                 },
                 onLongClick = onLongClick,
+                interactionSource = interactionSource,
+                onKeyPressChange = { keyPressed = it },
             ),
     ) {
         content(focused)
@@ -1258,84 +1106,160 @@ private fun FocusSurface(
 }
 
 @Composable
-private fun PreviewPanel(item: FileItem?, thumbnail: File?, metadata: BrowserPreviewMetadataState, onThumbnailVisible: (FileItem) -> Unit, onThumbnailHidden: (FileItem) -> Unit) {
+private fun FocusPosterTile(
+    modifier: Modifier,
+    initiallyFocused: Boolean,
+    onInitialFocus: () -> Unit,
+    onFocus: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    touchFocusFirst: Boolean = false,
+    thumbContent: @Composable (focused: Boolean, pressed: Boolean) -> Unit,
+    textContent: @Composable (focused: Boolean) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    val interactionSource = remember { MutableInteractionSource() }
+    val touchPressed by interactionSource.collectIsPressedAsState()
+    var keyPressed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initiallyFocused) {
+        if (!initiallyFocused) return@LaunchedEffect
+        repeat(30) {
+            withFrameNanos { }
+            if (runCatching { focusRequester.requestFocus() }.getOrDefault(false)) {
+                onInitialFocus()
+                return@LaunchedEffect
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocus()
+            }
+            .focusRequester(focusRequester)
+            .focusable()
+            .tvClickable(
+                onClick = onClick,
+                onTouchClick = {
+                    if (touchFocusFirst && !focused) focusRequester.requestFocus() else onClick()
+                },
+                onLongClick = onLongClick,
+                interactionSource = interactionSource,
+                onKeyPressChange = { keyPressed = it },
+            ),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        thumbContent(focused, touchPressed || keyPressed)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            textContent(focused)
+        }
+    }
+}
+
+@Composable
+private fun PreviewPanel(
+    item: FileItem?,
+    thumbnail: File?,
+    metadata: BrowserPreviewMetadataState,
+    onThumbnailVisible: (FileItem) -> Unit,
+    onThumbnailHidden: (FileItem) -> Unit,
+) {
     Column(
         Modifier
             .width(TvSizes.previewPanel)
             .fillMaxHeight()
             .testTag("preview-panel")
-            .tvGlass(TvPanelShape)
+            .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel, elevationShadow = true)
+            .clip(TvPanelShape)
             .padding(TvSpacing.lg),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text("快速预览", color = TvColors.Accent, style = TvType.label)
-            item?.let { TvChip(kindLabel(it.kind), accent = true) }
-        }
-        Spacer(Modifier.height(TvSpacing.md))
         Column(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .testTag("preview-content"),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
         ) {
             if (item == null) {
-                Text("选择文件后显示预览。", color = TvColors.TextSecondary, style = TvType.body)
+                Box(Modifier.fillMaxWidth().padding(top = TvSpacing.xl), contentAlignment = Alignment.Center) {
+                    Text("选择文件后显示详情", color = TvColors.TextSecondary, style = TvType.body)
+                }
                 return@Column
             }
-            MediaThumb(item, thumbnail, Modifier.fillMaxWidth().aspectRatio(16f / 10f), onThumbnailVisible, onThumbnailHidden)
-            Text(item.name, color = TvColors.TextPrimary, style = TvType.rowTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val size = Formatters.size(item.size)
-            if (size.isNotBlank()) TvMetaRow(TvIcons.Database, size)
-            val time = Formatters.time(item.modifiedAtMillis)
-            if (time.isNotBlank()) TvMetaRow(TvIcons.Timer, time)
-            TvMetaRow(TvIcons.FileText, kindLabel(item.kind))
-            val metadataMatchesItem = metadata.itemKey == MainViewModel.thumbKey(item)
-            val textSnippet = metadata.textSnippet
-            when {
-                metadataMatchesItem && metadata.loading -> Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
-                ) {
-                    TvSpinner(size = TvSizes.icon)
-                    Text("正在读取媒体信息…", color = TvColors.TextMuted, style = TvType.caption)
-                }
-                metadataMatchesItem && textSnippet != null -> Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(TvColors.SurfaceSunken, TvControlShape)
-                        .padding(TvSpacing.md),
-                ) {
-                    Text(
-                        text = textSnippet,
-                        color = TvColors.TextSecondary,
-                        style = TvType.meta,
-                        maxLines = 6,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                metadataMatchesItem && metadata.metadata.entries.isNotEmpty() -> metadata.metadata.entries.forEach { entry ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
+            MediaThumb(
+                item = item,
+                thumbnail = thumbnail,
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f),
+                shape = TvInputShape,
+                onThumbnailVisible = onThumbnailVisible,
+                onThumbnailHidden = onThumbnailHidden,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
+                Text(
+                    text = item.name,
+                    color = TvColors.TextPrimary,
+                    style = TvType.rowTitle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TvChip(kindLabel(item.kind), accent = true)
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(TvColors.Divider))
+            Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
+                val size = Formatters.size(item.size)
+                if (size.isNotBlank()) TvMetaRow(TvIcons.Database, size)
+                val time = Formatters.time(item.modifiedAtMillis)
+                if (time.isNotBlank()) TvMetaRow(TvIcons.Timer, time)
+                val metadataMatchesItem = metadata.itemKey == MainViewModel.thumbKey(item)
+                val textSnippet = metadata.textSnippet
+                when {
+                    metadataMatchesItem && metadata.loading -> Row(
+                        Modifier.fillMaxWidth().padding(top = TvSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                    ) {
+                        TvSpinner(size = TvSizes.icon)
+                        Text("正在读取媒体信息…", color = TvColors.TextMuted, style = TvType.caption)
+                    }
+                    metadataMatchesItem && textSnippet != null -> Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(TvColors.GlassSunken, TvInputShape)
+                            .padding(TvSpacing.md),
+                    ) {
                         Text(
-                            text = entry.label,
-                            modifier = Modifier.width(52.dp),
-                            color = TvColors.Accent,
-                            style = TvType.meta,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = entry.value,
-                            modifier = Modifier.weight(1f),
+                            text = textSnippet,
                             color = TvColors.TextSecondary,
                             style = TvType.meta,
-                            maxLines = 2,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                    metadataMatchesItem && metadata.metadata.entries.isNotEmpty() -> metadata.metadata.entries.forEach { entry ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
+                            Text(
+                                text = entry.label,
+                                modifier = Modifier.width(56.dp),
+                                color = TvColors.Accent,
+                                style = TvType.meta,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = entry.value,
+                                modifier = Modifier.weight(1f),
+                                color = TvColors.TextSecondary,
+                                style = TvType.meta,
+                                maxLines = 2,
+                            )
+                        }
                     }
                 }
             }
@@ -1348,9 +1272,11 @@ private fun MediaThumb(
     item: FileItem,
     thumbnail: File?,
     modifier: Modifier,
+    shape: androidx.compose.ui.graphics.Shape,
     onThumbnailVisible: (FileItem) -> Unit,
     onThumbnailHidden: (FileItem) -> Unit,
     focused: Boolean = false,
+    compact: Boolean = false,
 ) {
     DisposableEffect(item, thumbnail) {
         val requested = item.kind in setOf(FileKind.Image, FileKind.Audio, FileKind.Video) && thumbnail == null
@@ -1358,29 +1284,94 @@ private fun MediaThumb(
         onDispose { if (requested) onThumbnailHidden(item) }
     }
     val model: Any? = thumbnail
+    val motionEnabled = LocalTvMotionEnabled.current
+    val placeholderIconColor by animateColorAsState(
+        targetValue = when {
+            compact && focused -> TvColors.OnFocus
+            focused -> Color.White
+            else -> kindAccentTint(item.kind)
+        },
+        animationSpec = TvMotion.colorSpec(motionEnabled),
+        label = "thumb-icon-tint",
+    )
+
     Box(
         modifier
-            .clip(TvChipShape)
-            .background(TvColors.SurfaceSunken),
+            .clip(shape)
+            .background(
+                if (compact && focused) {
+                    Brush.verticalGradient(listOf(TvColors.OnFocus.copy(alpha = 0.08f), TvColors.OnFocus.copy(alpha = 0.12f)))
+                } else {
+                    kindBackgroundBrush(item.kind)
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (model != null) {
-            AsyncImage(model = model, contentDescription = item.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            AsyncImage(
+                model = model,
+                contentDescription = item.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
         } else {
             Icon(
                 imageVector = fileKindIcon(item.kind),
                 contentDescription = kindLabel(item.kind),
-                tint = if (focused) TvColors.OnFocus else TvColors.TextSecondary,
-                modifier = Modifier.size(ThumbIconSize),
+                tint = placeholderIconColor,
+                modifier = Modifier.size(if (compact) 24.dp else ThumbIconSize),
             )
+            if (!compact && item.kind != FileKind.Directory) {
+                val ext = item.name.substringAfterLast('.', "")
+                    .takeIf { it.isNotEmpty() && it.length <= 5 && it != item.name }
+                    ?.uppercase(Locale.ROOT)
+                if (ext != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .background(Color.Black.copy(alpha = 0.42f), TvPillShape)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = ext,
+                            color = TvColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
     }
+}
+
+private fun kindBackgroundBrush(kind: FileKind): Brush {
+    val (top, bottom) = when (kind) {
+        FileKind.Directory -> Color(0xFF1A2538) to Color(0xFF101622)
+        FileKind.Audio -> Color(0xFF211C36) to Color(0xFF131120)
+        FileKind.Video -> Color(0xFF2B1F26) to Color(0xFF171117)
+        FileKind.Text -> Color(0xFF17272C) to Color(0xFF0E171B)
+        FileKind.Image -> Color(0xFF192434) to Color(0xFF101620)
+        FileKind.Other -> Color(0xFF1D212B) to Color(0xFF12151C)
+    }
+    return Brush.linearGradient(listOf(top, bottom))
+}
+
+private fun kindAccentTint(kind: FileKind): Color = when (kind) {
+    FileKind.Directory -> Color(0xFF7CB8FF)
+    FileKind.Audio -> Color(0xFFA799FF)
+    FileKind.Video -> Color(0xFFF39EA8)
+    FileKind.Text -> Color(0xFF7AD3C8)
+    FileKind.Image -> Color(0xFF8CC5FF)
+    FileKind.Other -> TvColors.TextSecondary
 }
 
 @Composable
 private fun LoadingPanel() {
     Column(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().padding(horizontal = 6.dp),
         verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
         repeat(6) {
@@ -1388,8 +1379,7 @@ private fun LoadingPanel() {
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = TvSizes.rowMin)
-                    .tvGlass(TvControlShape, tint = TvColors.GlassItem, edge = Color.Transparent)
-                    .padding(TvSpacing.sm),
+                    .padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
             ) {
@@ -1398,8 +1388,8 @@ private fun LoadingPanel() {
                     Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
                 ) {
-                    TvSkeleton(Modifier.fillMaxWidth(0.6f).height(18.dp))
-                    TvSkeleton(Modifier.fillMaxWidth(0.35f).height(14.dp))
+                    TvSkeleton(Modifier.fillMaxWidth(0.55f).height(18.dp))
+                    TvSkeleton(Modifier.fillMaxWidth(0.32f).height(14.dp))
                 }
             }
         }
@@ -1416,7 +1406,12 @@ private fun LoadingPanel() {
 
 @Composable
 private fun ErrorPanel(cause: String) {
-    Box(Modifier.fillMaxSize().tvGlass(TvPanelShape), contentAlignment = Alignment.Center) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             Modifier.padding(TvSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1430,14 +1425,17 @@ private fun ErrorPanel(cause: String) {
             )
             Text("连接或读取失败", color = TvColors.Error, style = TvType.sectionTitle)
             Text(cause, color = TvColors.TextPrimary, style = TvType.body)
-            Text("使用左侧刷新按钮重试", color = TvColors.TextMuted, style = TvType.caption)
+            Text("点击右上角刷新按钮重试", color = TvColors.TextMuted, style = TvType.caption)
         }
     }
 }
 
 @Composable
 private fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier) {
-    Box(modifier.tvGlass(TvPanelShape), contentAlignment = Alignment.Center) {
+    Box(
+        modifier.tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
@@ -1456,7 +1454,10 @@ private fun EmptyState(icon: ImageVector, title: String, body: String, modifier:
 
 @Composable
 private fun SearchingState(modifier: Modifier) {
-    Box(modifier.tvGlass(TvPanelShape), contentAlignment = Alignment.Center) {
+    Box(
+        modifier.tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
@@ -1466,24 +1467,6 @@ private fun SearchingState(modifier: Modifier) {
             Text("正在检索当前目录及其子目录。", color = TvColors.TextSecondary, style = TvType.body)
         }
     }
-}
-
-private val sortOptions = BrowserSortField.entries.flatMap { field ->
-    SortDirection.entries.map { direction -> BrowserSort(field, direction) }
-}
-
-private fun BrowserSort.fieldLabel(): String = when (field) {
-    BrowserSortField.Name -> "文件名"
-    BrowserSortField.Size -> "文件大小"
-    BrowserSortField.ModifiedTime -> "最后修改时间"
-}
-
-private fun BrowserSort.directionArrow(): String = if (direction == SortDirection.Ascending) "↑" else "↓"
-
-private fun BrowserSort.fieldIcon(): ImageVector = when (field) {
-    BrowserSortField.Name -> TvIcons.FileText
-    BrowserSortField.Size -> TvIcons.Database
-    BrowserSortField.ModifiedTime -> TvIcons.Timer
 }
 
 private fun metaEntries(item: FileItem): List<String> = buildList {
