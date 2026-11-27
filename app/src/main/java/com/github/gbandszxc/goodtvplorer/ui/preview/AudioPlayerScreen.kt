@@ -1,11 +1,12 @@
 package com.github.gbandszxc.goodtvplorer.ui.preview
 
+import android.graphics.Bitmap
+import android.graphics.Color as BitmapColor
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,26 +24,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -51,6 +50,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -58,7 +58,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.maxBitmapSize
+import coil3.request.transformations
+import coil3.size.Scale
+import coil3.size.Size
+import coil3.transform.Transformation
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
+import com.github.gbandszxc.goodtvplorer.ui.components.TvActionTone
 import com.github.gbandszxc.goodtvplorer.ui.components.TvChip
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSeekBar
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSpinner
@@ -67,18 +76,25 @@ import com.github.gbandszxc.goodtvplorer.domain.FileProperty
 import com.github.gbandszxc.goodtvplorer.ui.components.FileInfoDialog
 import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvChipShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvDockShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvBackdrop
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 import com.github.gbandszxc.goodtvplorer.viewmodel.PreviewState
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 private enum class AudioOverlay { None, Cover, Lyrics }
+
+private const val AudioAmbientEdgePx = 160
+private const val AudioAmbientRadiusPx = 10
 
 @Composable
 fun AudioPreview(
@@ -91,6 +107,22 @@ fun AudioPreview(
     val subtitle = listOf(audio.artist, audio.album)
         .filter { it.isNotBlank() }
         .joinToString(" · ")
+    val context = LocalContext.current
+    val ambientRequest = remember(context, state.cover) {
+        state.cover?.let { cover ->
+            ImageRequest.Builder(context)
+                .data(cover)
+                .size(AudioAmbientEdgePx, AudioAmbientEdgePx)
+                .maxBitmapSize(Size(AudioAmbientEdgePx, AudioAmbientEdgePx))
+                .scale(Scale.FIT)
+                .allowHardware(false)
+                .transformations(AudioAmbientBlur)
+                .build()
+        }
+    }
+    val ambientArtwork = ambientRequest?.let { request ->
+        key(request) { rememberAsyncImagePainter(model = request) }
+    }
 
     var overlay by remember { mutableStateOf(AudioOverlay.None) }
     var showSleepTimer by remember { mutableStateOf(false) }
@@ -129,7 +161,8 @@ fun AudioPreview(
     BackHandler(enabled = showInfoDialog) { showInfoDialog = false }
     BackHandler(enabled = overlay == AudioOverlay.Cover) { closeOverlay(coverFocus) }
     BackHandler(enabled = overlay == AudioOverlay.Lyrics) { closeOverlay(lyricsButtonFocus) }
-    Box(Modifier.fillMaxSize().background(TvColors.Background)) {
+    Box(Modifier.fillMaxSize().tvBackdrop()) {
+        if (overlay == AudioOverlay.None) AudioAmbient(ambientArtwork)
         Column(Modifier.fillMaxSize().padding(TvSpacing.xxl)) {
             AudioTopBar(title = title, subtitle = subtitle, onBack = actions.onBack, onInfo = { showInfoDialog = true })
             when {
@@ -170,6 +203,7 @@ fun AudioPreview(
         if (overlay == AudioOverlay.Cover) {
             CoverOverlay(
                 cover = state.cover,
+                ambientArtwork = ambientArtwork,
                 title = title,
                 subtitle = subtitle,
                 onClose = { closeOverlay(coverFocus) },
@@ -179,6 +213,7 @@ fun AudioPreview(
             LyricsOverlay(
                 title = title,
                 state = state,
+                ambientArtwork = ambientArtwork,
                 audio = audio,
                 actions = actions,
                 onClose = { closeOverlay(lyricsButtonFocus) },
@@ -238,7 +273,9 @@ private fun AudioTopBar(
     val backFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
     Row(
-        modifier = Modifier.fillMaxWidth().height(TvSizes.toolbar),
+        modifier = Modifier.fillMaxWidth().height(TvSizes.toolbar)
+            .tvGlass(TvPanelShape, TvColors.GlassStrong)
+            .padding(horizontal = TvSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TvActionButton(
@@ -294,6 +331,8 @@ private fun AudioMessage(
 ) {
     Box(modifier, contentAlignment = Alignment.Center) {
         Column(
+            modifier = Modifier.tvGlass(TvPanelShape, TvColors.GlassStrong)
+                .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
         ) {
@@ -358,10 +397,16 @@ private fun AudioBody(
                 text = it,
                 color = TvColors.Error,
                 style = TvType.meta,
-                modifier = Modifier.padding(top = TvSpacing.sm),
+                modifier = Modifier.padding(top = TvSpacing.sm)
+                    .tvGlass(TvChipShape, TvColors.GlassStrong)
+                    .padding(horizontal = TvSpacing.md, vertical = TvSpacing.xs),
             )
         }
-        Column(Modifier.fillMaxWidth().padding(top = TvSpacing.md)) {
+        Column(
+            Modifier.fillMaxWidth().padding(top = TvSpacing.md)
+                .tvGlass(TvDockShape, TvColors.GlassDock)
+                .padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TvSeekBar(
                     positionMs = audio.positionMs,
@@ -419,6 +464,7 @@ private fun AudioBody(
                     icon = if (audio.playing) TvIcons.Pause else TvIcons.Play,
                     label = if (audio.playing) "暂停" else "播放",
                     onClick = actions.onTogglePlayPause,
+                    tone = TvActionTone.Primary,
                     modifier = Modifier.focusRequester(playFocus).focusProperties { up = seekFocus },
                 )
                 TvActionButton(
@@ -478,23 +524,16 @@ private fun CoverPane(
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(TvRadius.lg)
     val borderWidth by animateDpAsState(
         targetValue = if (focused) 2.dp else 1.dp,
         animationSpec = if (motionEnabled) TvMotion.color<Dp>() else tween(0),
         label = "cover-border-width",
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (focused) TvColors.FocusRing else TvColors.OutlineVariant,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(0),
-        label = "cover-border-color",
-    )
     Box(
         modifier
             .fillMaxSize()
-            .clip(shape)
-            .background(TvColors.Panel)
-            .border(borderWidth, borderColor, shape)
+            .clip(TvPanelShape)
+            .background(TvColors.GlassStrong)
             .onFocusChanged { focused = it.isFocused }
             .focusRequester(focusRequester)
             .focusProperties { down = playFocusRequester }
@@ -518,6 +557,14 @@ private fun CoverPane(
                 modifier = Modifier.size(72.dp),
             )
         }
+        Box(
+            Modifier.matchParentSize().tvGlass(
+                TvPanelShape,
+                tint = Color.Transparent,
+                edge = if (focused) TvColors.FocusRing else null,
+                edgeWidth = borderWidth,
+            ),
+        )
         if (focused) {
             TvChip(
                 text = "确认键查看全屏封面",
@@ -568,6 +615,7 @@ private fun FullscreenLayer(
 @Composable
 private fun CoverOverlay(
     cover: File?,
+    ambientArtwork: Painter?,
     title: String,
     subtitle: String,
     onClose: () -> Unit,
@@ -579,15 +627,7 @@ private fun CoverOverlay(
             .pointerInput(Unit) { detectTapGestures { onClose() } }
             .semantics { contentDescription = "全屏封面，按返回键关闭" },
     ) {
-        cover?.let {
-            AsyncImage(
-                model = it,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize().alpha(0.22f).blur(24.dp),
-                contentScale = ContentScale.Crop,
-            )
-        }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+        AudioAmbient(ambientArtwork, alpha = 0.18f)
         if (cover != null) {
             AsyncImage(
                 model = cover,
@@ -610,22 +650,13 @@ private fun CoverOverlay(
                 Text("暂无封面", color = TvColors.TextSecondary, style = TvType.body)
             }
         }
-        // 浅色封面会让底部文字失去对比度，用渐变把标题区压暗。
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(280.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)),
-                    ),
-                ),
-        )
+        // 底部信息面板遮住标题正后的亮色封面，画面的其余部分保持原色。
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = 48.dp, vertical = TvSpacing.xxxl),
+                .padding(horizontal = TvSpacing.xxxl, vertical = TvSpacing.xl)
+                .tvGlass(TvPanelShape, TvColors.GlassOverlay)
+                .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.md),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
         ) {
@@ -659,12 +690,14 @@ private fun CoverOverlay(
 private fun LyricsOverlay(
     title: String,
     state: PreviewState,
+    ambientArtwork: Painter?,
     audio: AudioPlaybackState,
     actions: AudioPlayerActions,
     onClose: () -> Unit,
 ) {
     val lyricsBackFocus = remember { FocusRequester() }
-    FullscreenLayer(onClose = onClose, contentFocus = lyricsBackFocus) {
+    FullscreenLayer(onClose = onClose, modifier = Modifier.tvBackdrop(), contentFocus = lyricsBackFocus) {
+        AudioAmbient(ambientArtwork)
         AudioLyricsFullscreen(
             title = title,
             cues = state.timedText,
@@ -675,6 +708,76 @@ private fun LyricsOverlay(
             backButtonFocus = lyricsBackFocus,
             modifier = Modifier.fillMaxSize(),
         )
+    }
+}
+
+@Composable
+private fun BoxScope.AudioAmbient(artwork: Painter?, alpha: Float = 0.24f) {
+    if (artwork == null) return
+    // 即使封面纯白也保持背景偏暗，给正文和玻璃上的次级文字留出对比度。
+    Image(
+        painter = artwork,
+        contentDescription = null,
+        modifier = Modifier.matchParentSize(),
+        contentScale = ContentScale.Crop,
+        alpha = alpha,
+    )
+}
+
+/** Coil 在后台为每张低分辨率封面准备一次模糊位图，并缓存变换结果。 */
+private object AudioAmbientBlur : Transformation() {
+    override val cacheKey = "AudioAmbientBlur:$AudioAmbientRadiusPx"
+
+    override suspend fun transform(input: Bitmap, size: Size): Bitmap {
+        val width = input.width
+        val height = input.height
+        val pixels = IntArray(width * height)
+        val scratch = IntArray(pixels.size)
+        input.getPixels(pixels, 0, width, 0, 0, width, height)
+        // 两个方向的滑动均值重复三轮，近似参考播放器的高斯模糊。
+        repeat(3) {
+            blurAxis(pixels, scratch, lineLength = width, lineCount = height, stride = 1, lineStep = width)
+            blurAxis(scratch, pixels, lineLength = height, lineCount = width, stride = width, lineStep = 1)
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun blurAxis(
+        source: IntArray,
+        output: IntArray,
+        lineLength: Int,
+        lineCount: Int,
+        stride: Int,
+        lineStep: Int,
+    ) {
+        val radius = AudioAmbientRadiusPx
+        val windowSize = radius * 2 + 1
+        val last = lineLength - 1
+        for (line in 0 until lineCount) {
+            val start = line * lineStep
+            var alpha = 0
+            var red = 0
+            var green = 0
+            var blue = 0
+            for (offset in -radius..radius) {
+                val sample = source[start + offset.coerceIn(0, last) * stride]
+                alpha += BitmapColor.alpha(sample)
+                red += BitmapColor.red(sample)
+                green += BitmapColor.green(sample)
+                blue += BitmapColor.blue(sample)
+            }
+            for (position in 0 until lineLength) {
+                output[start + position * stride] = BitmapColor.argb(
+                    alpha / windowSize, red / windowSize, green / windowSize, blue / windowSize,
+                )
+                val entering = source[start + (position + radius + 1).coerceAtMost(last) * stride]
+                val leaving = source[start + (position - radius).coerceAtLeast(0) * stride]
+                alpha += BitmapColor.alpha(entering) - BitmapColor.alpha(leaving)
+                red += BitmapColor.red(entering) - BitmapColor.red(leaving)
+                green += BitmapColor.green(entering) - BitmapColor.green(leaving)
+                blue += BitmapColor.blue(entering) - BitmapColor.blue(leaving)
+            }
+        }
     }
 }
 

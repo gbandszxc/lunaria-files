@@ -7,7 +7,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -98,6 +96,7 @@ import com.github.gbandszxc.goodtvplorer.domain.TimedTextCue
 import com.github.gbandszxc.goodtvplorer.ui.components.FileInfoDialog
 import java.util.Locale
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
+import com.github.gbandszxc.goodtvplorer.ui.components.TvActionTone
 import com.github.gbandszxc.goodtvplorer.ui.components.TvChip
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSeekBar
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSpinner
@@ -105,13 +104,17 @@ import com.github.gbandszxc.goodtvplorer.ui.components.tvClickable
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvChipShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvDockShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPillShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvBackdrop
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 import com.github.gbandszxc.goodtvplorer.viewmodel.MainViewModel
 import com.github.gbandszxc.goodtvplorer.viewmodel.PreviewState
 import kotlinx.coroutines.delay
@@ -185,14 +188,12 @@ private fun PreviewControlsVisibility(
     }
 }
 
-/** 预览页统一错误块：AlertTriangle + 说明，承载在半透明凹陷面板内。 */
+/** 预览页统一错误块：在占位图和正文背景上提供足够对比度。 */
 @Composable
 private fun PreviewErrorPanel(message: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .clip(TvPanelShape)
-            .background(TvColors.SurfaceSunken.copy(alpha = 0.9f))
-            .border(1.dp, TvColors.OutlineVariant, TvPanelShape)
+            .tvGlass(TvPanelShape, TvColors.GlassOverlay)
             .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
@@ -209,6 +210,13 @@ private fun PreviewErrorPanel(message: String, modifier: Modifier = Modifier) {
             style = TvType.body.copy(fontSize = PreviewErrorFontSize),
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+@Composable
+private fun ImageLoadingIndicator(modifier: Modifier = Modifier) {
+    Box(modifier.tvGlass(TvPillShape, TvColors.GlassOverlay).padding(TvSpacing.md)) {
+        TvSpinner(size = PreviewSpinnerSize)
     }
 }
 
@@ -315,7 +323,7 @@ fun ImageViewer(
                 state.placeholder?.let {
                     AsyncImage(model = it, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
-                TvSpinner(modifier = Modifier.align(Alignment.Center), size = PreviewSpinnerSize)
+                ImageLoadingIndicator(Modifier.align(Alignment.Center))
             }
             state.error != null -> {
                 state.placeholder?.let {
@@ -328,7 +336,7 @@ fun ImageViewer(
                     AsyncImage(model = state.placeholder, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
                 if (!loaded && state.placeholder == null && loadError == null) {
-                    TvSpinner(modifier = Modifier.align(Alignment.Center), size = PreviewSpinnerSize)
+                    ImageLoadingIndicator(Modifier.align(Alignment.Center))
                 }
                 AsyncImage(
                     model = imageRequest,
@@ -362,8 +370,9 @@ fun ImageViewer(
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().height(TvSizes.toolbar)
-                        .background(TvColors.Panel.copy(alpha = 0.92f))
-                        .padding(horizontal = TvSpacing.xxl),
+                        .padding(horizontal = TvSpacing.md)
+                        .tvGlass(TvPanelShape, TvColors.GlassOverlay)
+                        .padding(horizontal = TvSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // 显式 Cancel 固定原位，不依赖几何搜索结果；进出胶卷仅经上/下键
@@ -404,8 +413,9 @@ fun ImageViewer(
                 Spacer(Modifier.weight(1f))
                 LazyRow(
                     modifier = Modifier.fillMaxWidth().height(FilmstripHeight)
-                        .background(TvColors.Panel.copy(alpha = 0.92f))
-                        .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.sm),
+                        .padding(horizontal = TvSpacing.md)
+                        .tvGlass(TvDockShape, TvColors.GlassOverlay)
+                        .padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
                     state = filmstripState,
                     horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
                 ) {
@@ -444,18 +454,21 @@ private fun ImageFilmstripItem(
 ) {
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(focusRequester) { focusRequester?.requestFocus() }
-    val shape = RoundedCornerShape(TvRadius.md)
-    // 聚焦优先于选中：琥珀填充 + FocusRing 描边；未聚焦的选中项用 Accent 描边表达状态。
+    // 聚焦优先于选中，未聚焦的当前项仍有 Accent 描边。
     val borderWidth = if (focused || selected) 2.dp else 1.dp
-    val borderColor = when {
+    val edge = when {
         focused -> TvColors.FocusRing
         selected -> TvColors.Accent
-        else -> TvColors.OutlineVariant
+        else -> null
     }
     Box(
-        Modifier.width(FilmstripItemWidth).fillMaxHeight().clip(shape)
-            .background(if (focused) TvColors.Focus else TvColors.Surface)
-            .border(borderWidth, borderColor, shape)
+        Modifier.width(FilmstripItemWidth).fillMaxHeight().clip(TvControlShape)
+            .tvGlass(
+                TvControlShape,
+                tint = if (focused) TvColors.Focus else TvColors.GlassItem,
+                edge = edge,
+                edgeWidth = borderWidth,
+            )
             .onFocusChanged { focused = it.isFocused }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusable()
@@ -513,9 +526,11 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
         // 错误态正文不组合，显式聚焦返回按钮，避免平台根级救援的弱可发现性
         if (state.error != null) textBackFocus.requestFocus() else pageFocus.requestFocus()
     }
-    Column(Modifier.fillMaxSize().background(TvColors.Background).padding(horizontal = TvSpacing.xxl)) {
+    Column(Modifier.fillMaxSize().tvBackdrop().padding(horizontal = TvSpacing.xxl)) {
         Row(
-            Modifier.fillMaxWidth().height(TvSizes.toolbar),
+            Modifier.fillMaxWidth().height(TvSizes.toolbar)
+                .tvGlass(TvPanelShape, TvColors.GlassStrong)
+                .padding(horizontal = TvSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TvActionButton(
@@ -585,7 +600,16 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(TvSpacing.sm))
                 }
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                BoxWithConstraints(
+                    Modifier.weight(1f).fillMaxWidth()
+                        .tvGlass(
+                            TvPanelShape,
+                            tint = TvColors.GlassPanel,
+                            edge = if (bodyFocused) TvColors.FocusRing else null,
+                            edgeWidth = if (bodyFocused) 2.dp else 1.dp,
+                        )
+                        .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.sm),
+                ) {
                     val lineHeightDp = with(LocalDensity.current) { 30.sp.toDp() }
                     val computedLinesPerPage = (maxHeight / lineHeightDp).toInt().coerceIn(6, 30)
                     // 约束只在布局阶段可得，用 SideEffect 回写分页行数，避免在组合中直接改状态。
@@ -611,8 +635,11 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
                         }
                     }
                 }
+                Spacer(Modifier.height(TvSpacing.sm))
                 Row(
-                    Modifier.fillMaxWidth().height(TvSizes.toolbar),
+                    Modifier.fillMaxWidth().height(TvSizes.toolbar)
+                        .tvGlass(TvDockShape, TvColors.GlassDock)
+                        .padding(horizontal = TvSpacing.md),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -681,9 +708,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
 private fun AutoWrapHint() {
     Row(
         modifier = Modifier
-            .clip(TvChipShape)
-            .background(TvColors.SurfaceSunken)
-            .border(1.dp, TvColors.OutlineVariant, TvChipShape)
+            .tvGlass(TvChipShape, TvColors.GlassItem)
             .padding(horizontal = TvSpacing.sm, vertical = TvSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.xs),
@@ -726,6 +751,7 @@ fun VideoPreview(
     state.media != null -> VideoPlayer(name, state.media, state.timedText, onPrevious, onNext, onBack, seekStepSeconds)
     else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(
+            modifier = Modifier.tvGlass(TvPanelShape, TvColors.GlassStrong).padding(TvSpacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TvSpacing.lg),
         ) {
@@ -753,9 +779,7 @@ private fun VideoErrorPanel(message: String, onBack: () -> Unit, onRetry: () -> 
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier
-                .clip(TvPanelShape)
-                .background(TvColors.Panel)
-                .border(1.dp, TvColors.OutlineVariant, TvPanelShape)
+                .tvGlass(TvPanelShape, TvColors.GlassOverlay)
                 .padding(horizontal = TvSpacing.huge, vertical = TvSpacing.xxxl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(TvSpacing.xl),
@@ -976,50 +1000,36 @@ private fun VideoPlayer(
                 lineHeight = 32.sp,
             )
         }
-        error?.let {
+        val notice = error ?: if (isEnded) "播放结束，按确认键重播" else null
+        if (notice != null) {
+            val failed = error != null
             Row(
                 modifier = Modifier.align(Alignment.Center)
-                    .clip(TvPanelShape)
-                    .background(TvColors.Panel.copy(alpha = 0.92f))
-                    .border(1.dp, TvColors.OutlineVariant, TvPanelShape)
+                    .tvGlass(TvPanelShape, TvColors.GlassOverlay)
                     .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.lg),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(if (failed) TvSpacing.sm else TvSpacing.md),
             ) {
                 Icon(
-                    imageVector = TvIcons.AlertTriangle,
+                    imageVector = if (failed) TvIcons.AlertTriangle else TvIcons.RotateCcw,
                     contentDescription = null,
-                    tint = TvColors.Error,
-                    modifier = Modifier.size(TvSizes.icon),
+                    tint = if (failed) TvColors.Error else TvColors.Accent,
+                    modifier = Modifier.size(if (failed) TvSizes.icon else 28.dp),
                 )
-                Text(it, color = TvColors.Error, style = TvType.body)
-            }
-        }
-        if (isEnded) {
-            Row(
-                modifier = Modifier.align(Alignment.Center)
-                    .clip(TvPanelShape)
-                    .background(TvColors.Panel.copy(alpha = 0.92f))
-                    .border(1.dp, TvColors.Focus, TvPanelShape)
-                    .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.lg),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
-            ) {
-                Icon(
-                    imageVector = TvIcons.RotateCcw,
-                    contentDescription = null,
-                    tint = TvColors.Focus,
-                    modifier = Modifier.size(28.dp),
+                Text(
+                    text = notice,
+                    color = if (failed) TvColors.Error else TvColors.TextPrimary,
+                    style = if (failed) TvType.body else TvType.sectionTitle,
                 )
-                Text("播放结束，按确认键重播", color = TvColors.TextPrimary, style = TvType.sectionTitle)
             }
         }
         PreviewControlsVisibility(visible = controlsVisible) {
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().height(TvSizes.toolbar)
-                        .background(TvColors.Panel.copy(alpha = 0.92f))
-                        .padding(horizontal = TvSpacing.xxl),
+                        .padding(horizontal = TvSpacing.md)
+                        .tvGlass(TvPanelShape, TvColors.GlassOverlay)
+                        .padding(horizontal = TvSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TvActionButton(
@@ -1187,9 +1197,9 @@ private fun MediaControls(
     val forward = { player.seekTo((position + stepMs).coerceAtMost(duration)) }
     Column(
         modifier = modifier
-            .clip(TvPanelShape)
-            .background(TvColors.Panel.copy(alpha = 0.92f))
-            .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.lg),
+            .padding(start = TvSpacing.md, end = TvSpacing.md, bottom = TvSpacing.sm)
+            .tvGlass(TvDockShape, TvColors.GlassOverlay)
+            .padding(start = TvSpacing.sm, end = TvSpacing.sm, top = TvSpacing.lg, bottom = TvSpacing.sm),
     ) {
         // 控制行在进度行上方：back ↓ play、按钮 ↓ 进度条、进度条 ↑ 记忆按钮的确定性焦点图
         // 依赖该垂直顺序，与原控制层一致。
@@ -1223,6 +1233,7 @@ private fun MediaControls(
             TvActionButton(
                 icon = if (isEnded) TvIcons.RotateCcw else if (playing) TvIcons.Pause else TvIcons.Play,
                 label = if (isEnded) "重播" else if (playing) "暂停" else "播放",
+                tone = TvActionTone.Primary,
                 onClick = {
                     if (isEnded) {
                         player.seekTo(0)

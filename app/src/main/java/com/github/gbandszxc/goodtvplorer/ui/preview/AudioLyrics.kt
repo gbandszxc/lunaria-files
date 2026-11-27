@@ -1,6 +1,5 @@
 package com.github.gbandszxc.goodtvplorer.ui.preview
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,7 +28,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,10 +44,11 @@ import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
 import com.github.gbandszxc.goodtvplorer.ui.components.TvSpinner
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvPanelShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -93,8 +91,7 @@ fun AudioLyricsPanel(
     Box(
         modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(TvRadius.lg))
-            .background(TvColors.SurfaceSunken)
+            .tvGlass(TvPanelShape, TvColors.GlassPanel)
             .padding(TvSpacing.xl),
     ) {
         if (cues.isEmpty()) {
@@ -140,13 +137,15 @@ fun AudioLyricsFullscreen(
     val currentIndex = currentCueIndex(cues, positionMs)
     val following = rememberFollowEnabled(listState)
     FollowCurrentCue(listState, currentIndex, following)
-    Box(modifier.fillMaxSize().background(TvColors.Background)) {
+    Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(TvSizes.toolbar)
-                    .padding(horizontal = TvSpacing.xxl),
+                    .padding(horizontal = TvSpacing.md)
+                    .tvGlass(TvPanelShape, TvColors.GlassStrong)
+                    .padding(horizontal = TvSpacing.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TvActionButton(
