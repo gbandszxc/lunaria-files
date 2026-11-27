@@ -1,5 +1,8 @@
 package com.github.gbandszxc.goodtvplorer.data
 
+import com.hierynomus.mserref.NtStatus
+import com.hierynomus.mssmb2.SMB2MessageCommandCode.SMB2_READ
+import com.hierynomus.mssmb2.SMBApiException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayInputStream
@@ -14,7 +17,7 @@ import kotlin.test.assertTrue
 
 class SmbRetryTest {
     @Test
-    fun `negotiated SMB reads are capped at one MiB for pipelining`() {
+    fun `negotiated SMB range reads are capped at one MiB`() {
         assertEquals(1024 * 1024, smbReadBufferSize(8 * 1024 * 1024))
     }
 
@@ -71,6 +74,40 @@ class SmbRetryTest {
         }
 
         assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `two failed sessions are discarded before the next operation`() {
+        var created = 0
+        val closed = mutableListOf<Int>()
+        val resources = ReusableResource({ ++created }, { true }, closed::add)
+
+        assertFailsWith<SMBApiException> {
+            useResourceWithRetryOnce(resources, ::isRetryableSmbFailure) {
+                throw SMBApiException(NtStatus.STATUS_USER_SESSION_DELETED.value, SMB2_READ, null)
+            }
+        }
+
+        assertEquals(listOf(1, 2), closed)
+        assertEquals(3, resources.acquire().value)
+    }
+
+    @Test
+    fun `missing file or access denial keeps the shared session valid`() {
+        var created = 0
+        val resources = ReusableResource({ ++created }, { true }, {})
+        val existing = resources.acquire()
+
+        for (status in listOf(NtStatus.STATUS_OBJECT_NAME_NOT_FOUND, NtStatus.STATUS_ACCESS_DENIED)) {
+            assertFailsWith<SMBApiException> {
+                useResourceWithRetryOnce(resources, ::isRetryableSmbFailure) {
+                    throw SMBApiException(status.value, SMB2_READ, null)
+                }
+            }
+        }
+
+        assertEquals(existing, resources.acquire())
+        assertEquals(1, created)
     }
 
     @Test

@@ -12,6 +12,7 @@ interface FileSource {
     suspend fun readRange(path: String, offset: Long, maxBytes: Int): ByteArray
     suspend fun readPrefix(path: String, maxBytes: Int): ByteArray = readRange(path, 0, maxBytes)
     suspend fun openStream(path: String): InputStream
+    suspend fun openStream(path: String, sizeHint: Long?): InputStream = openStream(path)
     suspend fun copyTo(path: String, target: File)
 }
 

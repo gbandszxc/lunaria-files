@@ -15,7 +15,7 @@ data class ImageModel(
 
     suspend fun open(): OpenedImage {
         return OpenedImage(
-            source.openStream(item.handle.path),
+            source.openStream(item.handle.path, item.size),
             if (item.handle.sourceKind == SourceKind.Smb) DataSource.NETWORK else DataSource.DISK,
         )
     }
