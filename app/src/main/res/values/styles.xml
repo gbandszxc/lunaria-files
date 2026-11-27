@@ -8,7 +8,7 @@
         <item name="android:navigationBarColor">@color/tv_background</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:colorAccent">@color/tv_focus</item>
+        <item name="android:colorAccent">@color/tv_accent</item>
         <item name="android:windowContentTransitions">false</item>
     </style>
 </resources>

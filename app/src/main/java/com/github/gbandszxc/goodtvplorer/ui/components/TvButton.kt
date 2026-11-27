@@ -4,45 +4,45 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -50,6 +50,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -58,21 +60,22 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvFocusStyle
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvPillShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvFocusGlass
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLuminousFocus
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** 动作按钮的视觉语气。 */
 enum class TvActionTone { Neutral, Primary, Destructive, Ghost }
@@ -80,16 +83,184 @@ enum class TvActionTone { Neutral, Primary, Destructive, Ghost }
 /** 标签显示策略：仅聚焦时展开，或始终显示。 */
 enum class TvLabelMode { OnFocus, Always }
 
-/** 选中态底部短指示条宽度。 */
-private val ActionSelectedIndicatorWidth = 24.dp
-private val RailSelectedIndicatorWidth = 20.dp
+/** 分段液态胶囊选项描述。 */
+@Immutable
+data class TvSegmentedOption(
+    val label: String,
+    val icon: ImageVector? = null,
+    val selected: Boolean,
+    val onClick: () -> Unit,
+    val modifier: Modifier = Modifier,
+    val contentDescription: String? = null,
+)
 
 /**
- * TV 图标动作按钮。
+ * 分段液态玻璃胶囊（用于顶部来源切换 `[本机 | 网络]` 等互斥选项）。
  *
- * 未聚焦时只显示图标（`icon = null` 时显示标签，必须配合 `labelMode = Always`
- * 使用，否则未聚焦时无可见内容）；聚焦时标签以 `TvMotion.expand`
- * 从 0 展开到内在宽度。禁用时仍可聚焦并完整显示焦点样式，但确认键不触发回调。
+ * 外层仅有一层 [TvPillShape] 液态玻璃壳，内部子项不各自绘制边框与底部短杠；
+ * 选中态与聚焦态通过底部共享滑块在选项之间做非线性弹簧滑动。
+ */
+@Composable
+fun TvSegmentedPill(
+    options: List<TvSegmentedOption>,
+    modifier: Modifier = Modifier,
+    itemHeight: Dp = TvSizes.action,
+) {
+    if (options.isEmpty()) return
+    val motionEnabled = LocalTvMotionEnabled.current
+    val density = LocalDensity.current
+    val itemLayouts = remember(options.size) { mutableStateMapOf<Int, Pair<Int, Int>>() }
+    var focusedIndex by remember(options.size) { mutableIntStateOf(-1) }
+    val selectedIndex = options.indexOfFirst { it.selected }.coerceAtLeast(0)
+    val activeIndex = if (focusedIndex in options.indices) focusedIndex else selectedIndex
+
+    val targetLayout = itemLayouts[activeIndex]
+    val hasLayout = targetLayout != null
+    val targetX = with(density) { (targetLayout?.first ?: 0).toDp() }
+    val targetWidth = with(density) { (targetLayout?.second ?: 0).toDp() }
+
+    val sliderX by animateDpAsState(
+        targetValue = targetX,
+        animationSpec = TvMotion.slideSpring(motionEnabled),
+        label = "segmented-slider-x",
+    )
+    val sliderWidth by animateDpAsState(
+        targetValue = targetWidth,
+        animationSpec = TvMotion.slideSpring(motionEnabled),
+        label = "segmented-slider-width",
+    )
+    val focusProgress by animateFloatAsState(
+        targetValue = if (focusedIndex in options.indices) 1f else 0f,
+        animationSpec = TvMotion.focusSpring(motionEnabled),
+        label = "segmented-focus-progress",
+    )
+
+    Box(
+        modifier = modifier
+            .tvLiquidGlass(TvPillShape, tint = TvColors.GlassPill, elevationShadow = true)
+            .padding(4.dp),
+    ) {
+        if (hasLayout && sliderWidth > 0.dp) {
+            // 静止选中态滑块与冰白聚焦态滑块合一：无内圈套外圈，严格同心圆角。
+            val focusAlpha = focusProgress.coerceIn(0f, 1f)
+            val selectedAlpha = 1f - focusAlpha
+            Box(
+                Modifier
+                    .offset(x = sliderX)
+                    .width(sliderWidth)
+                    .height(itemHeight)
+                    .clip(TvPillShape)
+                    .then(
+                        if (selectedAlpha > 0.01f) {
+                            Modifier
+                                .background(TvColors.GlassSelected.copy(alpha = TvColors.GlassSelected.alpha * selectedAlpha))
+                                .border(0.75.dp, TvColors.GlassSelectedRim.copy(alpha = TvColors.GlassSelectedRim.alpha * selectedAlpha), TvPillShape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .then(
+                        if (focusAlpha > 0.01f) {
+                            Modifier.background(
+                                brush = Brush.verticalGradient(
+                                    0f to TvColors.Focus.copy(alpha = focusAlpha),
+                                    1f to TvColors.FocusBottom.copy(alpha = focusAlpha),
+                                ),
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEachIndexed { index, option ->
+                val isFocused = focusedIndex == index
+                val contentColor by animateColorAsState(
+                    targetValue = when {
+                        isFocused -> TvColors.OnFocus
+                        option.selected -> TvColors.TextPrimary
+                        else -> TvColors.TextSecondary
+                    },
+                    animationSpec = TvMotion.colorSpec(motionEnabled),
+                    label = "segmented-item-content-$index",
+                )
+                val interactionSource = remember { MutableInteractionSource() }
+                val touchPressed by interactionSource.collectIsPressedAsState()
+                var keyPressed by remember { mutableStateOf(false) }
+                val pressScale by animateFloatAsState(
+                    targetValue = if (touchPressed || keyPressed) 0.96f else 1f,
+                    animationSpec = TvMotion.pressSpring(motionEnabled),
+                    label = "segmented-item-press-$index",
+                )
+
+                Row(
+                    modifier = Modifier
+                        .onPlaced { coords ->
+                            itemLayouts[index] = coords.positionInParent().x.toInt() to coords.size.width
+                        }
+                        .height(itemHeight)
+                        .graphicsLayer {
+                            scaleX = pressScale
+                            scaleY = pressScale
+                        }
+                        .clip(TvPillShape)
+                        .then(option.modifier)
+                        .onFocusChanged { state ->
+                            if (state.isFocused) {
+                                focusedIndex = index
+                            } else if (focusedIndex == index) {
+                                focusedIndex = -1
+                            }
+                        }
+                        .focusable()
+                        .tvClickable(
+                            role = Role.Tab,
+                            onClick = option.onClick,
+                            interactionSource = interactionSource,
+                            onKeyPressChange = { keyPressed = it },
+                        )
+                        .semantics(mergeDescendants = true) {
+                            this.contentDescription = option.contentDescription ?: option.label
+                            this.text = AnnotatedString(option.label)
+                        }
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    option.icon?.let { icon ->
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(TvSizes.icon),
+                        )
+                    }
+                    Text(
+                        text = option.label,
+                        modifier = Modifier.clearAndSetSemantics {},
+                        color = contentColor,
+                        style = TvType.label,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * TV 光学液态玻璃动作按钮。
+ *
+ * - 未聚焦且 `labelMode == OnFocus` 时呈现圆形/紧凑玻璃按钮；
+ * - 聚焦时平滑过渡为冰白光学胶囊（[TvFocusStyle.LuminousPill]）或珊瑚红危险胶囊（[TvFocusStyle.DangerPill]），
+ *   并按非线性弹簧展开文字标签；
+ * - 按下时提供微缩回弹触感，禁用时保持可聚焦但降低透明度且确认无效。
  */
 @Composable
 fun TvActionButton(
@@ -102,6 +273,7 @@ fun TvActionButton(
     labelMode: TvLabelMode = TvLabelMode.OnFocus,
     compact: Boolean = false,
     selected: Boolean = false,
+    shape: Shape = TvPillShape,
     contentDescription: String? = null,
 ) {
     TvActionButtonImpl(
@@ -114,9 +286,9 @@ fun TvActionButton(
         labelMode = labelMode,
         compact = compact,
         selected = selected,
+        shape = shape,
         contentDescription = contentDescription,
         contentAlignment = Alignment.Center,
-        contentPadding = PaddingValues(horizontal = 13.dp),
         labelStyle = TvType.label,
     )
 }
@@ -132,39 +304,48 @@ private fun TvActionButtonImpl(
     labelMode: TvLabelMode,
     compact: Boolean,
     selected: Boolean,
+    shape: Shape,
     contentDescription: String?,
     contentAlignment: Alignment,
-    contentPadding: PaddingValues,
     labelStyle: TextStyle,
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     var focused by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val touchPressed by interactionSource.collectIsPressedAsState()
+    var keyPressed by remember { mutableStateOf(false) }
+    val pressed = enabled && (touchPressed || keyPressed)
 
     val height = if (compact) TvSizes.actionCompact else TvSizes.action
-
     val idleTint = when {
-        selected || tone == TvActionTone.Primary -> TvColors.GlassBlue
+        selected -> TvColors.GlassSelected
+        tone == TvActionTone.Primary -> TvColors.AccentSoft
         tone == TvActionTone.Destructive -> TvColors.GlassRed
         tone == TvActionTone.Ghost -> Color.Transparent
-        else -> TvColors.GlassPanel
+        else -> TvColors.GlassPill
     }
     val idleContent = when {
-        selected || tone == TvActionTone.Primary -> TvColors.FocusRing
+        selected || tone == TvActionTone.Primary -> TvColors.Accent
         tone == TvActionTone.Destructive -> TvColors.Error
         tone == TvActionTone.Ghost -> TvColors.TextSecondary
         else -> TvColors.TextPrimary
     }
-    val idleEdge = when {
-        selected || tone == TvActionTone.Primary -> TvColors.GlassBlueRim
+    val idleRimColor = when {
+        selected -> TvColors.GlassSelectedRim
+        tone == TvActionTone.Primary -> TvColors.Accent.copy(alpha = 0.35f)
         tone == TvActionTone.Destructive -> TvColors.GlassRedRim
+        tone == TvActionTone.Ghost -> Color.Transparent
         else -> null
     }
-    val focusTint = if (tone == TvActionTone.Destructive) TvColors.DangerFocus else TvColors.Focus
+    val idleRimWidth = if (tone == TvActionTone.Ghost && !selected) 0.dp else 0.75.dp
+    val focusStyle = if (tone == TvActionTone.Destructive) TvFocusStyle.DangerPill else TvFocusStyle.LuminousPill
+    val focusContent = if (tone == TvActionTone.Destructive) TvColors.OnError else TvColors.OnFocus
+
     val contentColor by animateColorAsState(
-        targetValue = if (focused) TvColors.OnFocus else idleContent,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
+        targetValue = if (focused) focusContent else idleContent,
+        animationSpec = TvMotion.colorSpec(motionEnabled),
         label = "tv-action-content",
     )
 
@@ -179,43 +360,58 @@ private fun TvActionButtonImpl(
         )
         with(density) { layout.size.width.toDp() }
     }
-    // 10dp 为图标与文字的间距；纯文字（icon = null）按钮不再追加，保证内容在按钮内水平居中。
     val labelGap = if (icon == null) 0.dp else 10.dp
-    val labelWidth by animateDpAsState(
+    val rawLabelWidth by animateDpAsState(
         targetValue = if (labelExpanded) measuredLabelWidth + labelGap else 0.dp,
         animationSpec = when {
             !motionEnabled -> tween(durationMillis = 0)
-            labelExpanded -> TvMotion.expand<Dp>()
-            else -> TvMotion.collapse<Dp>()
+            labelExpanded -> TvMotion.expand()
+            else -> TvMotion.collapse()
         },
         label = "tv-action-label-width",
     )
+    val labelWidth = rawLabelWidth.coerceAtLeast(0.dp)
     val labelAlpha by animateFloatAsState(
         targetValue = if (labelExpanded) 1f else 0f,
         animationSpec = when {
             !motionEnabled -> tween(durationMillis = 0)
-            labelExpanded -> TvMotion.expand<Float>()
-            else -> TvMotion.collapse<Float>()
+            labelExpanded -> TvMotion.expand()
+            else -> TvMotion.collapse()
         },
         label = "tv-action-label-alpha",
     )
+    // 未聚焦且仅显示图标时精确居中成为正圆；展开后提供更舒展的水平内边距。
+    val horizontalPad = when {
+        icon == null -> 20.dp
+        labelExpanded -> 16.dp
+        compact -> 9.dp
+        else -> 13.dp
+    }
 
     Box(
         modifier = modifier
             .height(height)
-            .defaultMinSize(minWidth = TvSizes.action)
-            .clip(TvControlShape)
-            .tvFocusGlass(
-                shape = TvControlShape,
+            .defaultMinSize(minWidth = height)
+            .tvLuminousFocus(
+                shape = shape,
                 focused = focused,
-                tint = idleTint,
-                focusedTint = focusTint,
-                edge = idleEdge,
-                edgeWidth = if (tone == TvActionTone.Ghost && !selected) 0.dp else 1.dp,
+                pressed = pressed,
+                style = focusStyle,
+                idleTint = idleTint,
+                idleRimColor = idleRimColor,
+                idleRimWidth = idleRimWidth,
+                scaleOnFocus = 1.03f,
             )
+            .clip(shape)
             .onFocusChanged { focused = it.isFocused }
             .focusable()
-            .tvClickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .tvClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+                interactionSource = interactionSource,
+                onKeyPressChange = { keyPressed = it },
+            )
             .semantics(mergeDescendants = true) {
                 this.contentDescription = contentDescription ?: label
                 this.text = AnnotatedString(label)
@@ -223,7 +419,7 @@ private fun TvActionButtonImpl(
         contentAlignment = contentAlignment,
     ) {
         Row(
-            modifier = Modifier.padding(contentPadding),
+            modifier = Modifier.padding(horizontal = horizontalPad),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             icon?.let {
@@ -241,130 +437,12 @@ private fun TvActionButtonImpl(
                     .then(if (icon == null) Modifier else Modifier.padding(start = 10.dp))
                     .clipToBounds()
                     .graphicsLayer { alpha = labelAlpha }
-                    // 文本语义由父节点显式提供，避免合并后 hasText 收到重复文本。
                     .clearAndSetSemantics {},
                 color = contentColor.copy(alpha = contentColor.alpha * contentAlpha),
                 style = labelStyle,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
-            )
-        }
-        if (selected && !focused) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .width(ActionSelectedIndicatorWidth)
-                    .height(2.dp)
-                    .background(TvColors.Accent),
-            )
-        }
-    }
-}
-
-/**
- * 竖向 Dock 使用的图标动作。
- *
- * 按钮本体固定 48dp；标签在按钮右侧（x = 56dp）独立绘制，不推挤 Dock 或内容区。
- * [labelOffsetY] 仅调整标签的垂直位置。
- */
-@Composable
-fun TvRailAction(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    selected: Boolean = false,
-    labelOffsetY: Dp = 0.dp,
-) {
-    val motionEnabled = LocalTvMotionEnabled.current
-    val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
-    var focused by remember { mutableStateOf(false) }
-
-    val contentColor by animateColorAsState(
-        targetValue = when {
-            focused -> TvColors.OnFocus
-            selected -> TvColors.Accent
-            else -> TvColors.TextPrimary
-        },
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
-        label = "tv-rail-content",
-    )
-    val labelAlpha by animateFloatAsState(
-        targetValue = if (focused) 1f else 0f,
-        animationSpec = when {
-            !motionEnabled -> tween(durationMillis = 0)
-            focused -> TvMotion.expand<Float>()
-            else -> TvMotion.collapse<Float>()
-        },
-        label = "tv-rail-label-alpha",
-    )
-
-    val labelLayout = remember(textMeasurer, label, density) {
-        textMeasurer.measure(
-            text = AnnotatedString(label),
-            style = TvType.meta,
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
-    val pillWidth = with(density) { labelLayout.size.width.toDp() } + 20.dp
-    val pillHeight = with(density) { labelLayout.size.height.toDp() } + 12.dp
-    val pillGlass = remember { Modifier.tvGlass(TvPillShape, TvColors.GlassOverlay) }
-
-    Box(
-        modifier = modifier
-            .size(TvSizes.action)
-            .zIndex(if (focused) 1f else 0f)
-            .tvFocusGlass(
-                shape = TvControlShape,
-                focused = focused,
-                tint = Color.Transparent,
-                focusedTint = TvColors.Focus,
-                edgeWidth = 0.dp,
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .tvClickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) {
-                this.contentDescription = label
-                this.text = AnnotatedString(label)
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        // 标签可以越过按钮本体的 48dp 绘制，仍由本体提供唯一的语义和焦点节点。
-        Box(
-            Modifier
-                .align(AbsoluteAlignment.CenterLeft)
-                .wrapContentSize(AbsoluteAlignment.CenterLeft, unbounded = true)
-                .absoluteOffset(x = 56.dp, y = labelOffsetY)
-                .size(width = pillWidth, height = pillHeight)
-                .graphicsLayer { alpha = labelAlpha }
-                .then(pillGlass)
-                .drawBehind {
-                    drawText(
-                        textLayoutResult = labelLayout,
-                        color = TvColors.TextPrimary.copy(alpha = if (enabled) 1f else 0.45f),
-                        topLeft = Offset(10.dp.toPx(), (size.height - labelLayout.size.height) / 2f),
-                    )
-                },
-        )
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor.copy(alpha = contentColor.alpha * if (enabled) 1f else 0.45f),
-            modifier = Modifier.size(TvSizes.iconLarge),
-        )
-        if (selected && !focused) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 4.dp)
-                    .width(RailSelectedIndicatorWidth)
-                    .height(2.dp)
-                    .background(TvColors.Accent),
             )
         }
     }
@@ -378,12 +456,6 @@ fun Modifier.tvTabClick(
 
 /**
  * 无 ripple 的 TV 点击容器：方向键确认走 preview 拦截，触屏走 clickable。
- *
- * 遥控 / Enter 永远触发 [onClick]；触屏触发 [onTouchClick]（缺省回退到 [onClick]），
- * 便于调用方在触屏上先聚焦、再打开。
- *
- * 由于需要持有 [MutableInteractionSource] 以关闭 indication，这里声明为
- * `@Composable` 工厂，只能在组合中调用。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -393,11 +465,13 @@ fun Modifier.tvClickable(
     onClick: () -> Unit,
     onTouchClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    onKeyPressChange: ((Boolean) -> Unit)? = null,
 ): Modifier {
-    val interactionSource = remember { MutableInteractionSource() }
     val currentOnClick = rememberUpdatedState(onClick)
     val currentOnLongClick = rememberUpdatedState(onLongClick)
     val currentOnTouchClick = rememberUpdatedState(onTouchClick ?: onClick)
+    val currentOnKeyPressChange = rememberUpdatedState(onKeyPressChange)
     val scope = rememberCoroutineScope()
 
     var longPressJob by remember { mutableStateOf<Job?>(null) }
@@ -417,16 +491,19 @@ fun Modifier.tvClickable(
                             } ?: false
                         }
                         isOk && event.type == KeyEventType.KeyDown -> {
+                            currentOnKeyPressChange.value?.invoke(true)
                             if (currentOnLongClick.value != null && longPressJob == null && !longPressTriggered) {
                                 longPressJob = scope.launch {
                                     delay(500)
                                     longPressTriggered = true
+                                    currentOnKeyPressChange.value?.invoke(false)
                                     currentOnLongClick.value?.invoke()
                                 }
                             }
                             false
                         }
                         isOk && event.type == KeyEventType.KeyUp -> {
+                            currentOnKeyPressChange.value?.invoke(false)
                             longPressJob?.cancel()
                             longPressJob = null
                             val wasLong = longPressTriggered
@@ -441,7 +518,9 @@ fun Modifier.tvClickable(
                         else -> false
                     }
                 }
-            } else Modifier
+            } else {
+                Modifier
+            },
         )
         .combinedClickable(
             interactionSource = interactionSource,

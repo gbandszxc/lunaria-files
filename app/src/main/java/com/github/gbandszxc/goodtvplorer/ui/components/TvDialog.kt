@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvModalBlurController
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvDialogShape
@@ -55,25 +57,17 @@ import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.supportsNativeBackdropBlur
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
 
-/** 菜单面板距屏幕顶部的距离，为 56dp 顶栏留出空间。 */
-private val TvMenuTopPadding = 72.dp
-
-/** 面板进入动画时长。 */
-private const val PanelEnterMs = 200
+/** 菜单面板距屏幕顶部的距离，为 52dp 顶栏留出呼吸间距。 */
+private val TvMenuTopPadding = 80.dp
 
 /**
- * 统一 TV 弹窗：自绘遮罩与玻璃面板，无系统 dim 与系统窗口动画。
- *
- * 仅在 [visible] 时组合 [Dialog]；内容通过捕获的已缩放 [androidx.compose.ui.unit.Density]
- * 重新 provide，保证 80%-120% 显示缩放在独立弹窗窗口内同样生效。
- *
- * 面板高度不超过窗口，正文区在窗口不足时收缩（由调用方放入滚动容器）：
- * 标题与操作区因此始终可见。此外提供两个可选的弹窗内交互扩展：
- * - [titleTrailing]：标题行右端的弱提示（如滚动提示），默认 null 不渲染；
- * - [onPreviewKeyEvent]：挂在面板根节点，供标题/操作区持焦时接管方向键（如滚动正文），
- *   默认 null 时行为与既有弹窗完全一致。
+ * 统一 TV 光学玻璃弹窗：
+ * - API 31+ 触发底层 Activity 实时高斯模糊，使用通透深色玻璃面板 + 暗幕；
+ * - API 23~30 自动切换高不透明度磨砂面板与深暗幕，确保文字不透底；
+ * - 非线性弹簧入场（`scale 0.94 → 1.0` + fade）。
  */
 @Composable
 fun TvDialog(
@@ -90,6 +84,7 @@ fun TvDialog(
     actions: @Composable RowScope.() -> Unit,
 ) {
     if (!visible) return
+    RegisterModalBlur()
     val density = LocalDensity.current
     Dialog(
         onDismissRequest = onDismissRequest,
@@ -102,7 +97,6 @@ fun TvDialog(
     ) {
         CompositionLocalProvider(LocalDensity provides density) {
             TransparentDialogWindow()
-            // 该窗口/输入路径下 DialogProperties.dismissOnBackPress 未生效，显式接管返回键。
             BackHandler(enabled = dismissible) { onDismissRequest() }
             DialogPanel(
                 title = title,
@@ -119,20 +113,24 @@ fun TvDialog(
 }
 
 /**
- * 统一 TV 菜单：全屏透明 Dialog、自绘遮罩和右上角玻璃面板。
- *
- * Dialog 窗口天然把焦点限制在菜单内，替代 Material DropdownMenu。
+ * 统一 TV 悬浮玻璃菜单：右上角定位，搭配原生底层真模糊与弹簧入场。
  */
 @Composable
 fun TvMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = 340.dp,
+    width: Dp = 320.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
+    RegisterModalBlur()
     val density = LocalDensity.current
+    val blurController = LocalTvModalBlurController.current
+    val useNativeBlur = supportsNativeBackdropBlur() && blurController?.suspendBlur != true
+    val scrimColor = if (useNativeBlur) TvColors.Scrim else TvColors.ScrimFallback
+    val panelTint = if (useNativeBlur) TvColors.GlassStrong else TvColors.GlassFallbackOpaque
+
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
@@ -158,17 +156,14 @@ fun TvMenu(
             )
             val panelProgress by animateFloatAsState(
                 targetValue = if (entered) 1f else 0f,
-                animationSpec = tween(
-                    durationMillis = if (motionEnabled) PanelEnterMs else 0,
-                    easing = TvMotion.expandEasing,
-                ),
+                animationSpec = TvMotion.panelSpring(motionEnabled),
                 label = "tv-menu-panel",
             )
             Box(Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .drawBehind { drawRect(TvColors.Scrim, alpha = scrimAlpha) }
+                        .drawBehind { drawRect(scrimColor, alpha = scrimAlpha) }
                         .pointerInput(Unit) {
                             detectTapGestures { onDismissRequest() }
                         },
@@ -180,18 +175,27 @@ fun TvMenu(
                         .width(width)
                         .then(modifier)
                         .graphicsLayer {
-                            alpha = panelProgress
-                            scaleX = 0.96f + 0.04f * panelProgress
-                            scaleY = 0.96f + 0.04f * panelProgress
+                            alpha = panelProgress.coerceIn(0f, 1f)
+                            scaleX = 0.94f + 0.06f * panelProgress
+                            scaleY = 0.94f + 0.06f * panelProgress
                         }
+                        .tvLiquidGlass(TvDialogShape, tint = panelTint, elevationShadow = true)
                         .clip(TvDialogShape)
-                        .tvGlass(TvDialogShape, TvColors.GlassOverlay)
                         .padding(TvSpacing.sm),
                 ) {
                     content()
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RegisterModalBlur() {
+    val controller = LocalTvModalBlurController.current
+    DisposableEffect(controller) {
+        controller?.enter()
+        onDispose { controller?.exit() }
     }
 }
 
@@ -207,6 +211,11 @@ private fun DialogPanel(
     actions: @Composable RowScope.() -> Unit,
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
+    val blurController = LocalTvModalBlurController.current
+    val useNativeBlur = supportsNativeBackdropBlur() && blurController?.suspendBlur != true
+    val scrimColor = if (useNativeBlur) TvColors.Scrim else TvColors.ScrimFallback
+    val panelTint = if (useNativeBlur) TvColors.GlassStrong else TvColors.GlassFallbackOpaque
+
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
     val scrimAlpha by animateFloatAsState(
@@ -219,10 +228,7 @@ private fun DialogPanel(
     )
     val panelProgress by animateFloatAsState(
         targetValue = if (entered) 1f else 0f,
-        animationSpec = tween(
-            durationMillis = if (motionEnabled) PanelEnterMs else 0,
-            easing = TvMotion.expandEasing,
-        ),
+        animationSpec = TvMotion.panelSpring(motionEnabled),
         label = "tv-dialog-panel",
     )
     BoxWithConstraints(
@@ -236,13 +242,11 @@ private fun DialogPanel(
                 },
             ),
     ) {
-        // 面板高度上限跟随窗口：正文区先收缩、再交出剩余空间，标题与操作区因此始终可见。
-        // 窗口富余时正文仍按内容自然高度布局（weight 的 fill = false），不改变既有弹窗外观。
         val panelMaxHeight = (maxHeight - TvSpacing.lg).coerceAtLeast(0.dp)
         Box(
             Modifier
                 .matchParentSize()
-                .drawBehind { drawRect(TvColors.Scrim, alpha = scrimAlpha) },
+                .drawBehind { drawRect(scrimColor, alpha = scrimAlpha) },
         )
         Column(
             modifier = Modifier
@@ -251,12 +255,12 @@ private fun DialogPanel(
                 .heightIn(max = panelMaxHeight)
                 .then(modifier)
                 .graphicsLayer {
-                    alpha = panelProgress
-                    scaleX = 0.96f + 0.04f * panelProgress
-                    scaleY = 0.96f + 0.04f * panelProgress
+                    alpha = panelProgress.coerceIn(0f, 1f)
+                    scaleX = 0.94f + 0.06f * panelProgress
+                    scaleY = 0.94f + 0.06f * panelProgress
                 }
+                .tvLiquidGlass(TvDialogShape, tint = panelTint, elevationShadow = true)
                 .clip(TvDialogShape)
-                .tvGlass(TvDialogShape, TvColors.GlassStrong)
                 .padding(TvSpacing.xxl),
         ) {
             Row(
@@ -283,8 +287,6 @@ private fun DialogPanel(
                 }
             }
             Spacer(Modifier.height(TvSpacing.xl))
-            // 正文包装成可收缩的 Column：不限制内部固定/最大高度，但会把可用剩余高度传下去，
-            // 让调用方的 heightIn + verticalScroll 在窗口不足时自然变小并产生滚动。
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -294,7 +296,7 @@ private fun DialogPanel(
             Spacer(Modifier.height(TvSpacing.xl))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm, Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.md, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 actions()
@@ -303,10 +305,6 @@ private fun DialogPanel(
     }
 }
 
-/**
- * 关闭 Dialog 的系统 dim 与窗口动画，并把窗口背景设为透明，
- * 由组件自己绘制 [TvColors.Scrim]。
- */
 @Composable
 private fun TransparentDialogWindow() {
     val view = LocalView.current
@@ -315,7 +313,6 @@ private fun TransparentDialogWindow() {
         window.setDimAmount(0f)
         window.setWindowAnimations(0)
         window.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
-        // 自绘 Scrim 需要覆盖整屏，避免窗口按内容 wrap 后遮罩不完整。
         window.setLayout(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,

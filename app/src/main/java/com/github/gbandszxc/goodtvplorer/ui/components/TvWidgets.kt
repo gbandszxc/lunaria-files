@@ -6,7 +6,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -78,43 +77,34 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.gbandszxc.goodtvplorer.ui.theme.LocalTvMotionEnabled
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvChipShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvFocusStyle
+import com.github.gbandszxc.goodtvplorer.ui.theme.TvInputShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvMotion
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvPillShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvRadius
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSizes
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvFocusGlass
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
+import com.github.gbandszxc.goodtvplorer.ui.theme.tvLuminousFocus
 import kotlinx.coroutines.delay
 
-/** 元信息行图标尺寸（规格要求 18dp，非通用 token）。 */
 private val TvMetaIconSize = 18.dp
-
-/** 提示药丸垂直内边距（规格要求 10dp，非通用 token）。 */
 private val TvHintVerticalPadding = 10.dp
-
-/** 菜单项高度。 */
 private val TvMenuItemHeight = 52.dp
 
-/** 开关胶囊轨道的固定尺寸。 */
 private val ToggleTrackWidth = 52.dp
 private val ToggleTrackHeight = 30.dp
 private val ToggleThumbSize = 22.dp
 private val ToggleEdgePadding = 4.dp
 
-/** 加载弧线粗细。 */
 private val SpinnerStroke = 3.dp
-
-/** 骨架微光周期。 */
 private const val TvSkeletonMs = 1100
 
 /**
- * 自绘开关：胶囊轨道 + 圆点，单一焦点节点（`Role.Checkbox`）。
- * 不使用 Material Checkbox / Switch。
+ * 光学自绘开关：胶囊轨道 + 弹簧滑动圆点，聚焦时轨道外缘亮起冰白高光环。
  */
 @Composable
 fun TvToggle(
@@ -129,23 +119,20 @@ fun TvToggle(
     val interactionSource = remember { MutableInteractionSource() }
     val focusRequester = remember { FocusRequester() }
 
-    val trackWidth = ToggleTrackWidth
-    val trackHeight = ToggleTrackHeight
-    val thumbSize = ToggleThumbSize
-    val edgePadding = ToggleEdgePadding
     val thumbColor by animateColorAsState(
-        targetValue = if (checked) TvColors.OnFocus else TvColors.TextSecondary,
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
+        targetValue = if (checked) Color.White else TvColors.TextSecondary,
+        animationSpec = TvMotion.colorSpec(motionEnabled),
         label = "tv-toggle-thumb",
     )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) trackWidth - thumbSize - edgePadding else edgePadding,
-        animationSpec = when {
-            !motionEnabled -> tween(durationMillis = 0)
-            checked -> TvMotion.expand<Dp>()
-            else -> TvMotion.collapse<Dp>()
-        },
+        targetValue = if (checked) ToggleTrackWidth - ToggleThumbSize - ToggleEdgePadding else ToggleEdgePadding,
+        animationSpec = TvMotion.slideSpring(motionEnabled),
         label = "tv-toggle-thumb-offset",
+    )
+    val trackTint by animateColorAsState(
+        targetValue = if (checked) TvColors.Accent else TvColors.GlassPill,
+        animationSpec = TvMotion.colorSpec(motionEnabled),
+        label = "tv-toggle-track",
     )
 
     Row(
@@ -161,8 +148,6 @@ fun TvToggle(
                 role = Role.Checkbox,
                 onValueChange = onCheckedChange,
             )
-            // 触屏是电视端的兼容路径：按下一个可聚焦控件时同时把焦点移过来，
-            // 不消费事件，toggleable 的点击/开关语义保持不变。
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -174,21 +159,29 @@ fun TvToggle(
     ) {
         Box(
             modifier = Modifier
-                .width(trackWidth)
-                .height(trackHeight)
-                .tvFocusGlass(TvPillShape, focused, tint = if (checked) TvColors.Focus else TvColors.GlassPanel),
+                .width(ToggleTrackWidth)
+                .height(ToggleTrackHeight)
+                .tvLuminousFocus(
+                    shape = TvPillShape,
+                    focused = focused,
+                    style = TvFocusStyle.OpticalFrame,
+                    idleTint = trackTint,
+                    idleRimColor = if (checked) Color.Transparent else TvColors.OutlineVariant,
+                    idleRimWidth = if (checked) 0.dp else 0.75.dp,
+                    scaleOnFocus = 1.05f,
+                ),
         ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .offset(x = thumbOffset)
-                    .size(thumbSize)
+                    .size(ToggleThumbSize)
                     .background(thumbColor, TvPillShape),
             )
         }
         Text(
             text = label,
-            color = TvColors.TextPrimary,
+            color = if (focused) TvColors.FocusRing else TvColors.TextPrimary,
             style = TvType.label,
             maxLines = 1,
         )
@@ -196,17 +189,7 @@ fun TvToggle(
 }
 
 /**
- * 自绘输入框：`BasicTextField` + 自定义容器装饰。
- *
- * label 默认在容器上方；`inlineLabel = true` 时改为在 56dp 容器内两行显示。
- * 容器 56dp 高、烟灰玻璃填充，聚焦使用 2dp FocusRing 描边。
- * `BasicTextField` 自带 SetText 语义，仪器测试可通过 `hasSetTextAction()` 命中。
- *
- * @param modifier 作用在真正获得焦点的 [BasicTextField] 上，
- * 用于 `focusRequester` / `focusProperties` / `onPreviewKeyEvent` / `onFocusChanged`。
- * @param containerModifier 作用在外层 Column 上，用于 `weight` / `width` / `fillMaxWidth` 等布局约束。
- * @param inlineLabel 为 true 时不再渲染外部 label，而是在 56dp 容器内以「小号 label + 输入行」
- * 两行显示；输入行仍由同一个 `BasicTextField` 承载，语义宽度不变。
+ * 光学玻璃输入框：静止态沉入式低噪深槽，聚焦态亮起柔和冰白高光棱线，无顶部硬切反光带。
  */
 @Composable
 fun TvTextField(
@@ -223,7 +206,13 @@ fun TvTextField(
     singleLine: Boolean = true,
     inlineLabel: Boolean = false,
 ) {
+    val motionEnabled = LocalTvMotionEnabled.current
     var focused by remember { mutableStateOf(false) }
+    val tint by animateColorAsState(
+        targetValue = if (focused) TvColors.Surface else TvColors.GlassSunken,
+        animationSpec = TvMotion.colorSpec(motionEnabled),
+        label = "tv-field-tint",
+    )
 
     Column(containerModifier.graphicsLayer { alpha = if (enabled) 1f else 0.45f }) {
         if (!inlineLabel && label.isNotBlank()) {
@@ -238,18 +227,23 @@ fun TvTextField(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                // 内联标签占用了容器内的第一行，整体高度收紧到 52dp；
-                // 12dp 垂直内边距仍能把 label + 输入行完整容纳在裁剪范围内。
                 .height(if (inlineLabel) 52.dp else 56.dp)
-                .clip(TvChipShape)
-                .tvFocusGlass(TvChipShape, focused, tint = TvColors.GlassStrong, edge = TvColors.Outline),
+                .tvLuminousFocus(
+                    shape = TvInputShape,
+                    focused = focused,
+                    style = TvFocusStyle.OpticalFrame,
+                    idleTint = tint,
+                    idleRimColor = TvColors.OutlineVariant,
+                    idleRimWidth = 0.75.dp,
+                    scaleOnFocus = 1f,
+                    focusFrameWidth = 1.75.dp,
+                )
+                .clip(TvInputShape),
             contentAlignment = Alignment.CenterStart,
         ) {
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
-                // 焦点相关修饰符（focusRequester / focusProperties / 按键拦截）必须挂在
-                // BasicTextField 自身的焦点链上；fillMaxWidth 只负责铺满容器。
                 modifier = modifier
                     .fillMaxWidth()
                     .onFocusChanged { focused = it.isFocused },
@@ -261,8 +255,6 @@ fun TvTextField(
                 keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
                 decorationBox = { innerTextField ->
                     if (inlineLabel) {
-                        // label 与输入行都放在装饰层内：BasicTextField 自身仍铺满容器，
-                        // 因此 hasSetTextAction 的语义宽度不受 12dp 内边距影响。
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -271,7 +263,7 @@ fun TvTextField(
                         ) {
                             Text(
                                 text = label,
-                                color = TvColors.TextMuted,
+                                color = if (focused) TvColors.Accent else TvColors.TextMuted,
                                 fontSize = 12.sp,
                                 maxLines = 1,
                             )
@@ -291,7 +283,6 @@ fun TvTextField(
                             }
                         }
                     } else {
-                        // 内边距放在装饰层内部，BasicTextField 的语义宽度保持与容器一致。
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -315,7 +306,7 @@ fun TvTextField(
     }
 }
 
-/** 小圆角标签 chip。 */
+/** 轻量胶囊标签 chip，无厚白框。 */
 @Composable
 fun TvChip(
     text: String,
@@ -324,13 +315,19 @@ fun TvChip(
 ) {
     Box(
         modifier = modifier
-            .tvGlass(TvChipShape, TvColors.GlassOverlay)
-            .padding(horizontal = TvSpacing.sm, vertical = TvSpacing.xs),
+            .tvLiquidGlass(
+                shape = TvPillShape,
+                tint = if (accent) TvColors.AccentSoft else TvColors.GlassItem,
+                drawRim = accent,
+                rimWidth = 0.75.dp,
+                rimColor = if (accent) TvColors.Accent.copy(alpha = 0.30f) else null,
+            )
+            .padding(horizontal = 10.dp, vertical = TvSpacing.xs),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
-            color = if (accent) TvColors.FocusRing else TvColors.TextSecondary,
+            color = if (accent) TvColors.Accent else TvColors.TextSecondary,
             style = TvType.caption,
             maxLines = 1,
         )
@@ -379,14 +376,14 @@ fun TvSpinner(
     })
 }
 
-/** 自绘进度条（替换 Material LinearProgressIndicator）。 */
+/** 自绘进度条。 */
 @Composable
 fun TvProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
     focused: Boolean = false,
 ) {
-    val glassTrack = remember { Modifier.tvGlass(TvPillShape, TvColors.GlassStrong) }
+    val glassTrack = remember { Modifier.tvLiquidGlass(TvPillShape, TvColors.GlassPill, drawRim = false) }
     Canvas(modifier.fillMaxWidth().height(8.dp).then(glassTrack)) {
         val fraction = progress.coerceIn(0f, 1f)
         val cornerRadius = CornerRadius(size.height / 2f)
@@ -419,7 +416,7 @@ fun TvSkeleton(modifier: Modifier = Modifier) {
         null
     }
     Box(modifier.drawWithCache {
-        val cornerRadius = CornerRadius(TvRadius.sm.toPx())
+        val cornerRadius = CornerRadius(TvRadius.xs.toPx())
         val shimmer = if (phase != null && size.width > 0f) {
             Brush.linearGradient(
                 colors = listOf(TvColors.Surface, TvColors.SurfaceRaised, TvColors.Surface),
@@ -474,11 +471,6 @@ fun TvMetaRow(
     }
 }
 
-/**
- * 轻量提示状态：只承载一条消息，由 [TvHintHost] 负责展示与自动清除。
- *
- * `revision` 在每次 [show] 时自增，使相同文案再次展示时也能重置消失计时。
- */
 @Stable
 class TvHintState internal constructor() {
     var message: String? by mutableStateOf(null)
@@ -501,8 +493,7 @@ class TvHintState internal constructor() {
 fun rememberTvHintState(): TvHintState = remember { TvHintState() }
 
 /**
- * 底部居中提示药丸。进入 180ms 上移 12dp + fade，2.2 秒后自动消失。
- * 不使用 Material Snackbar。
+ * 底部居中悬浮提示药丸。
  */
 @Composable
 fun TvHintHost(
@@ -522,28 +513,26 @@ fun TvHintHost(
         }
     }
 
-    val slidePx = with(density) { 12.dp.roundToPx() }
-    val enterMs = if (motionEnabled) TvMotion.scrimMs else 0
-    val exitMs = if (motionEnabled) TvMotion.collapseMs else 0
+    val slidePx = with(density) { 14.dp.roundToPx() }
 
     Box(modifier = modifier, contentAlignment = Alignment.BottomCenter) {
         AnimatedVisibility(
             visible = message != null,
-            enter = fadeIn(animationSpec = tween(durationMillis = enterMs)) +
+            enter = fadeIn(animationSpec = TvMotion.panelSpring(motionEnabled)) +
                 slideInVertically(
-                    animationSpec = tween(durationMillis = enterMs),
+                    animationSpec = TvMotion.panelSpring(motionEnabled),
                     initialOffsetY = { slidePx },
                 ),
-            exit = fadeOut(animationSpec = tween(durationMillis = exitMs)) +
+            exit = fadeOut(animationSpec = TvMotion.colorSpec(motionEnabled)) +
                 slideOutVertically(
-                    animationSpec = tween(durationMillis = exitMs),
+                    animationSpec = TvMotion.colorSpec(motionEnabled),
                     targetOffsetY = { slidePx },
                 ),
         ) {
             Box(
                 modifier = Modifier
-                    .tvGlass(TvPillShape, TvColors.GlassOverlay)
-                    .padding(horizontal = TvSpacing.lg, vertical = TvHintVerticalPadding),
+                    .tvLiquidGlass(TvPillShape, TvColors.GlassOverlay, elevationShadow = true)
+                    .padding(horizontal = TvSpacing.xl, vertical = TvHintVerticalPadding),
             ) {
                 Text(
                     text = message ?: lastMessage.orEmpty(),
@@ -556,7 +545,7 @@ fun TvHintHost(
 }
 
 /**
- * 弹窗 / 菜单内的自绘菜单项：52dp 高、聚焦 Focus 填充、选中 Accent。
+ * 弹窗 / 菜单内的光学菜单项：52dp 高，静止无框，聚焦冰白光学胶囊 + 深墨文字。
  */
 @Composable
 fun TvMenuItem(
@@ -576,21 +565,21 @@ fun TvMenuItem(
             selected -> TvColors.Accent
             else -> TvColors.TextPrimary
         },
-        animationSpec = if (motionEnabled) TvMotion.color() else tween(durationMillis = 0),
+        animationSpec = TvMotion.colorSpec(motionEnabled),
         label = "tv-menu-item-content",
     )
 
     Row(
         modifier = modifier
             .height(TvMenuItemHeight)
-            .clip(TvControlShape)
-            .tvFocusGlass(
+            .tvLuminousFocus(
                 shape = TvControlShape,
                 focused = focused,
-                tint = if (selected) TvColors.GlassBlue else Color.Transparent,
-                focusedTint = TvColors.Focus,
-                edgeWidth = 0.dp,
+                style = TvFocusStyle.LuminousPill,
+                idleTint = if (selected) TvColors.GlassSelected else Color.Transparent,
+                scaleOnFocus = 1.015f,
             )
+            .clip(TvControlShape)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused }
             .focusable()
@@ -613,7 +602,6 @@ fun TvMenuItem(
             text = label,
             modifier = Modifier
                 .weight(1f)
-                // 文本语义由菜单项父节点显式提供，避免合并后 hasText 收到重复文本。
                 .clearAndSetSemantics {},
             color = contentColor,
             style = TvType.label,

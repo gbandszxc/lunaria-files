@@ -35,23 +35,14 @@ import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.goodtvplorer.domain.FileInfoModel
 import com.github.gbandszxc.goodtvplorer.domain.FileProperty
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvColors
-import com.github.gbandszxc.goodtvplorer.ui.theme.TvControlShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvIcons
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvPillShape
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvSpacing
 import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
-import com.github.gbandszxc.goodtvplorer.ui.theme.tvGlass
 
-/** 方向键单次滚动步长：约 2-3 行属性，遥控器逐段阅读时既有推进感又不丢上下文。 */
 private val ScrollStep = 72.dp
-
-/** 视口尚未测量时 PageUp/PageDown 使用的回退翻页距离。 */
 private val ScrollPageFallback = 300.dp
-
-/** 右侧滚动指示条宽度，保持“细”且不抢内容。 */
 private val ScrollIndicatorWidth = 3.dp
-
-/** 滚动滑块最小高度，保证电视观看距离下仍可辨认。 */
 private val ScrollIndicatorMinThumb = 24.dp
 
 @Composable
@@ -67,9 +58,6 @@ fun FileInfoDialog(
         closeFocus.requestFocus()
     }
 
-    // 关闭按钮持焦，方向键只经过面板的 preview 阶段，因此滚动必须由 TvDialog 上层接管。
-    // 弹窗关闭时整个内容随组合销毁，重新打开自然回到顶部；同一窗口内只有媒体元信息续载，
-    // 因此不做额外重置，避免用户在读取续载结果时被拉回顶部。
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
     val scrollStepPx = with(density) { ScrollStep.toPx() }
@@ -96,13 +84,11 @@ fun FileInfoDialog(
                     scrollState.dispatchRawDelta(pagePx)
                     true
                 }
-                // 其余按键（含 KeyUp）交回默认处理：关闭按钮的确认/返回语义保持不变。
                 else -> false
             }
         }
     }
     val scrollable = scrollState.maxValue > 0
-    // 仅在正文真的可滚动时提示，提示占据标题行右侧，不额外占用内容区高度。
     val scrollHint: (@Composable () -> Unit)? = if (scrollable) {
         {
             Text(
@@ -131,16 +117,16 @@ fun FileInfoDialog(
                         .heightIn(max = 380.dp)
                         .verticalScroll(scrollState)
                         .testTag("file-info-content"),
-                    verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.lg),
                 ) {
                     PropertySection("基本信息", info.basicProperties)
 
                     if (loading) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(TvColors.Divider))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .tvGlass(TvControlShape, TvColors.GlassItem, edgeWidth = 0.dp)
-                                .padding(TvSpacing.lg),
+                                .padding(vertical = TvSpacing.sm),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
                         ) {
@@ -152,13 +138,13 @@ fun FileInfoDialog(
                             )
                         }
                     } else if (info.mediaProperties.isNotEmpty()) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(TvColors.Divider))
                         PropertySection("媒体元信息", info.mediaProperties)
                     }
                 }
                 if (scrollable) {
                     ScrollIndicator(
                         scrollState = scrollState,
-                        // 借弹窗 24dp 内边距绘制指示条，避开属性内容和正文宽度。
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = TvSpacing.sm),
@@ -179,12 +165,6 @@ fun FileInfoDialog(
     )
 }
 
-/**
- * 右侧细滚动指示条：`OutlineVariant` 轨道 + `Accent` 滑块。
- *
- * 轨道高度取滚动视口高度、滑块按“视口/内容”比例计算，因此随 [scrollState] 的值实时移动，
- * 并且不参与正文布局（仅覆盖绘制），不会额外占用内容区高度。
- */
 @Composable
 private fun ScrollIndicator(
     scrollState: ScrollState,
@@ -217,13 +197,11 @@ private fun ScrollIndicator(
     }
 }
 
+/** 去除多余的玻璃内框，改用清晰的区块标题与行间排版，避免“弹窗套玻璃盒”。 */
 @Composable
 private fun PropertySection(title: String, properties: List<FileProperty>) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .tvGlass(TvControlShape, TvColors.GlassItem, edgeWidth = 0.dp)
-            .padding(TvSpacing.lg),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
         Text(
@@ -235,7 +213,6 @@ private fun PropertySection(title: String, properties: List<FileProperty>) {
         properties.forEach { prop ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                // 单行值与标签垂直居中；多行值（长路径）时标签随内容整体居中，避免中英文字形行高差导致的基线错位。
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
