@@ -87,7 +87,6 @@ data class PreviewState(
     val loading: Boolean = false,
     val file: File? = null,
     val image: ImageModel? = null,
-    val placeholder: File? = null,
     val text: String = "",
     val truncated: Boolean = false,
     val media: StreamingMedia? = null,
@@ -234,13 +233,9 @@ internal fun prepareImageThumbnailWork(
     cancelOtherRequests: Boolean,
     requestThumbnailWork: () -> Boolean,
     cancelAllExcept: (String) -> Unit,
-    clearBatch: () -> Unit,
 ): Boolean {
     val held = requestThumbnailWork()
-    if (cancelOtherRequests) {
-        cancelAllExcept(key)
-        clearBatch()
-    }
+    if (cancelOtherRequests) cancelAllExcept(key)
     return held
 }
 
@@ -280,6 +275,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val browserCache = BrowserMemoryCache()
     private val thumbnailSemaphore = Semaphore(3)
     private val pendingThumbnails = mutableMapOf<String, File>()
+    private var imagePreviewThumbnail: FileItem? = null
     private var thumbnailBatchJob: Job? = null
     private var browserJob: Job? = null
     private var searchJob: Job? = null
@@ -565,8 +561,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.thumbnails.containsKey(key) || pendingThumbnails.containsKey(key)) return false
         val source = thumbnailSources[item.handle.sourceKey] ?: return false
         thumbnailRequests.request(key) {
-            thumbnailSemaphore.withPermit { thumbnails.thumbnailFile(source, item) }
-                ?.let { queueThumbnail(key, it) }
+            try {
+                thumbnailSemaphore.withPermit { thumbnails.thumbnailFile(source, item) }
+                    ?.let { queueThumbnail(key, it) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // A missing thumbnail leaves the file tile usable and can be retried when it becomes visible again.
+            }
         }
         return true
     }
@@ -708,6 +710,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             cancelPreview = {
                 previewJob?.cancel()
                 previewJob = null
+                imagePreviewThumbnail?.let(::releaseThumbnail)
+                imagePreviewThumbnail = null
             },
             restore = { _state.value = it },
         )
@@ -726,39 +730,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         previewJob?.cancel()
         previewJob = null
-        val key = thumbKey(item)
-        val holdsThumbnail = prepareImageThumbnailWork(
-            key = key,
-            cancelOtherRequests = _state.value.screen !is Screen.ImageViewer,
-            requestThumbnailWork = { requestThumbnailWork(item) },
-            cancelAllExcept = thumbnailRequests::cancelAllExcept,
-            clearBatch = ::clearThumbnailBatch,
-        )
+        if (imagePreviewThumbnail != item) {
+            imagePreviewThumbnail?.let(::releaseThumbnail)
+            val held = prepareImageThumbnailWork(
+                key = thumbKey(item),
+                cancelOtherRequests = _state.value.screen !is Screen.ImageViewer,
+                requestThumbnailWork = { requestThumbnailWork(item) },
+                cancelAllExcept = thumbnailRequests::cancelAllExcept,
+            )
+            imagePreviewThumbnail = item.takeIf { held }
+        }
         _state.update {
             it.copy(
                 screen = screen,
                 previewItems = items,
-                preview = PreviewState(
-                    loading = true,
-                    placeholder = it.thumbnails[thumbKey(item)],
-                ),
+                preview = PreviewState(image = loadImageModel(source, item)),
             )
-        }
-        previewJob = viewModelScope.launch {
-            try {
-                val image = loadImageModel(source, item)
-                if (_state.value.screen == screen) {
-                    _state.update { it.copy(preview = PreviewState(image = image, placeholder = it.preview.placeholder)) }
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                if (_state.value.screen == screen) {
-                    _state.update { it.copy(preview = PreviewState(placeholder = it.preview.placeholder, error = readable(error))) }
-                }
-            } finally {
-                if (holdsThumbnail) thumbnailRequests.release(key)
-            }
         }
     }
 
@@ -889,7 +876,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         pendingThumbnails[key] = file
         if (thumbnailBatchJob?.isActive == true) return
         thumbnailBatchJob = viewModelScope.launch {
-            delay(50)
+            delay(16)
             val batch = pendingThumbnails.toMap()
             pendingThumbnails.clear()
             _state.update { state -> state.copy(thumbnails = state.thumbnails + batch) }
@@ -897,6 +884,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun cancelThumbnailRequests() {
+        imagePreviewThumbnail = null
         thumbnailRequests.cancelAll()
         clearThumbnailBatch()
     }

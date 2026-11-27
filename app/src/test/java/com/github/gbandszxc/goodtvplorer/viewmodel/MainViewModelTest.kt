@@ -91,11 +91,10 @@ class MainViewModelTest {
             cancelOtherRequests = true,
             requestThumbnailWork = { events += "request"; true },
             cancelAllExcept = { events += "cancel:$it" },
-            clearBatch = { events += "clear" },
         )
 
         assertEquals(true, held)
-        assertEquals(listOf("request", "cancel:selected", "clear"), events)
+        assertEquals(listOf("request", "cancel:selected"), events)
     }
 
     @Test
@@ -107,7 +106,6 @@ class MainViewModelTest {
             cancelOtherRequests = false,
             requestThumbnailWork = { events += "request"; true },
             cancelAllExcept = { events += "cancel:$it" },
-            clearBatch = { events += "clear" },
         )
 
         assertEquals(listOf("request"), events)

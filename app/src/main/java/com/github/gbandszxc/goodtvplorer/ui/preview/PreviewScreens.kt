@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -175,7 +176,7 @@ private fun PreviewControlsVisibility(
 }
 
 @Composable
-private fun PreviewErrorPanel(message: String, modifier: Modifier = Modifier) {
+private fun PreviewErrorPanel(message: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
     Column(
         modifier = modifier
             .tvLiquidGlass(TvPanelShape, TvColors.GlassOverlay, elevationShadow = true)
@@ -195,6 +196,19 @@ private fun PreviewErrorPanel(message: String, modifier: Modifier = Modifier) {
             style = TvType.body.copy(fontSize = PreviewErrorFontSize),
             textAlign = TextAlign.Center,
         )
+        if (onRetry != null) {
+            val retryFocus = remember { FocusRequester() }
+            LaunchedEffect(retryFocus) { retryFocus.requestFocus() }
+            TvActionButton(
+                icon = TvIcons.RefreshCw,
+                label = "重试",
+                onClick = onRetry,
+                labelMode = TvLabelMode.Always,
+                tone = TvActionTone.Primary,
+                contentDescription = "重试",
+                modifier = Modifier.focusRequester(retryFocus),
+            )
+        }
     }
 }
 
@@ -223,12 +237,13 @@ fun ImageViewer(
     onThumbnailHidden: (FileItem) -> Unit,
     onBack: () -> Unit,
 ) {
-    var loaded by remember(state.image) { mutableStateOf(false) }
-    var loadError by remember(state.image) { mutableStateOf<String?>(null) }
+    var retryAttempt by remember(state.image) { mutableIntStateOf(0) }
+    var loaded by remember(state.image, retryAttempt) { mutableStateOf(false) }
+    var loadFailed by remember(state.image, retryAttempt) { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val imageRequest = remember(state.image) {
+    val imageRequest = remember(context, state.image, retryAttempt) {
         state.image?.let {
             ImageRequest.Builder(context)
                 .data(it)
@@ -242,11 +257,16 @@ fun ImageViewer(
     val imageBackFocus = remember { FocusRequester() }
     val imageInfoFocus = remember { FocusRequester() }
     val filmstripState = rememberLazyListState()
-    val selectedFilmIndex = images.indexOfFirst { it.handle.path == selectedPath }
+    val selectedFilmIndex = remember(images, selectedPath) { images.indexOfFirst { it.handle.path == selectedPath } }
+    val placeholder = images.getOrNull(selectedFilmIndex)?.let { thumbnails[MainViewModel.thumbKey(it)] }
 
-    LaunchedEffect(controlsVisible) { if (!controlsVisible) viewerFocusRequester.requestFocus() }
+    LaunchedEffect(controlsVisible, loadFailed) {
+        if (!controlsVisible && !loadFailed) viewerFocusRequester.requestFocus()
+    }
     LaunchedEffect(controlsVisible, selectedFilmIndex) {
-        if (controlsVisible && selectedFilmIndex >= 0) filmstripState.scrollToItem(selectedFilmIndex)
+        if (controlsVisible && selectedFilmIndex >= 0 && filmstripState.layoutInfo.visibleItemsInfo.none { it.index == selectedFilmIndex }) {
+            filmstripState.scrollToItem(selectedFilmIndex)
+        }
     }
     LaunchedEffect(controlsVisible, filmstripState, images) {
         if (!controlsVisible) return@LaunchedEffect
@@ -280,8 +300,8 @@ fun ImageViewer(
             .onPreviewKeyEvent { event ->
                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                 when {
-                    event.type == KeyEventType.KeyUp && isOk && !controlsVisible -> { controlsVisible = true; true }
-                    event.type == KeyEventType.KeyDown && isOk -> true
+                    event.type == KeyEventType.KeyUp && isOk && !controlsVisible && !loadFailed -> { controlsVisible = true; true }
+                    event.type == KeyEventType.KeyDown && isOk && !controlsVisible && !loadFailed -> true
                     event.type == KeyEventType.KeyDown && !controlsVisible && event.key == Key.DirectionLeft -> {
                         onPrevious()
                         true
@@ -294,7 +314,8 @@ fun ImageViewer(
                         controlsVisible = false
                         true
                     }
-                    event.type == KeyEventType.KeyDown && controlsVisible && event.key == Key.DirectionDown -> {
+                    event.type == KeyEventType.KeyDown && controlsVisible && event.key == Key.DirectionDown &&
+                        filmstripState.layoutInfo.visibleItemsInfo.any { it.index == selectedFilmIndex } -> {
                         selectedFilmFocusRequester.requestFocus()
                         true
                     }
@@ -302,40 +323,20 @@ fun ImageViewer(
                 }
             },
     ) {
-        when {
-            state.loading -> {
-                state.placeholder?.let {
-                    AsyncImage(model = it, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                }
-                ImageLoadingIndicator(Modifier.align(Alignment.Center))
-            }
-            state.error != null -> {
-                state.placeholder?.let {
-                    AsyncImage(model = it, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                }
-                PreviewErrorPanel(state.error, Modifier.align(Alignment.Center))
-            }
-            imageRequest != null -> {
-                if (!loaded && state.placeholder != null) {
-                    AsyncImage(model = state.placeholder, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                }
-                if (!loaded && state.placeholder == null && loadError == null) {
-                    ImageLoadingIndicator(Modifier.align(Alignment.Center))
-                }
+        if (!loaded && placeholder != null) {
+            AsyncImage(model = placeholder, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        }
+        if (!loaded && placeholder == null && !loadFailed) ImageLoadingIndicator(Modifier.align(Alignment.Center))
+        if (imageRequest != null) {
+            key(state.image, retryAttempt) {
                 AsyncImage(
                     model = imageRequest,
                     contentDescription = name,
                     modifier = Modifier.fillMaxSize().alpha(if (loaded) 1f else 0f),
                     contentScale = ContentScale.Fit,
-                    onSuccess = {
-                        loaded = true
-                        loadError = null
-                    },
-                    onError = { loadError = "图片加载失败，请检查 NAS 连接后重试。" },
+                    onSuccess = { loaded = true },
+                    onError = { loadFailed = true },
                 )
-                loadError?.let {
-                    PreviewErrorPanel(it, Modifier.align(Alignment.Center))
-                }
             }
         }
         Box(
@@ -350,6 +351,9 @@ fun ImageViewer(
                     }
                 },
         )
+        if (loadFailed) {
+            PreviewErrorPanel("图片加载失败", Modifier.align(Alignment.Center)) { retryAttempt++ }
+        }
         PreviewControlsVisibility(visible = controlsVisible) {
             Column(Modifier.fillMaxSize()) {
                 // 电影级顶部渐隐暗幕，彻底取消长条框套按钮
