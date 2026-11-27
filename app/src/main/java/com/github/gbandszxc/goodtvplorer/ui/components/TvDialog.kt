@@ -60,8 +60,8 @@ import com.github.gbandszxc.goodtvplorer.ui.theme.TvType
 import com.github.gbandszxc.goodtvplorer.ui.theme.supportsNativeBackdropBlur
 import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
 
-/** 菜单面板距屏幕顶部的距离，为 52dp 顶栏留出呼吸间距。 */
-private val TvMenuTopPadding = 80.dp
+/** 菜单面板距屏幕顶部的距离，为 40dp 顶栏留出呼吸间距。 */
+private val TvMenuTopPadding = 64.dp
 
 /**
  * 统一 TV 光学玻璃弹窗：
@@ -76,7 +76,7 @@ fun TvDialog(
     title: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    width: Dp = 520.dp,
+    width: Dp = 460.dp,
     dismissible: Boolean = true,
     titleTrailing: (@Composable () -> Unit)? = null,
     onPreviewKeyEvent: ((KeyEvent) -> Boolean)? = null,
@@ -120,7 +120,7 @@ fun TvMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = 320.dp,
+    width: Dp = 268.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
@@ -171,7 +171,7 @@ fun TvMenu(
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = TvMenuTopPadding, end = TvSpacing.xxl)
+                        .padding(top = TvMenuTopPadding, end = TvSpacing.xl)
                         .width(width)
                         .then(modifier)
                         .graphicsLayer {
@@ -261,7 +261,7 @@ private fun DialogPanel(
                 }
                 .tvLiquidGlass(TvDialogShape, tint = panelTint, elevationShadow = true)
                 .clip(TvDialogShape)
-                .padding(TvSpacing.xxl),
+                .padding(18.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -286,17 +286,17 @@ private fun DialogPanel(
                     titleTrailing()
                 }
             }
-            Spacer(Modifier.height(TvSpacing.xl))
+            Spacer(Modifier.height(14.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false),
                 content = content,
             )
-            Spacer(Modifier.height(TvSpacing.xl))
+            Spacer(Modifier.height(14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.md, Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 actions()

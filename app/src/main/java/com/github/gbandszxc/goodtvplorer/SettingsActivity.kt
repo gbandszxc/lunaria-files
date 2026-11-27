@@ -88,10 +88,10 @@ import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
 import com.github.gbandszxc.goodtvplorer.ui.theme.tvLuminousFocus
 import kotlinx.coroutines.launch
 
-private val SettingsSidebarWidth = 252.dp
-private val SettingsRowMinHeight = 84.dp
-private val SettingsMenuItemHeight = 60.dp
-private val SettingsDescriptionStyle = TvType.label.copy(fontWeight = FontWeight.Normal)
+private val SettingsSidebarWidth = 208.dp
+private val SettingsRowMinHeight = 62.dp
+private val SettingsMenuItemHeight = 44.dp
+private val SettingsDescriptionStyle = TvType.meta
 
 private enum class SettingsSection(val title: String) {
     Display("显示设置"),
@@ -166,8 +166,8 @@ private fun SettingsScreen(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(TvSpacing.xxl),
-            horizontalArrangement = Arrangement.spacedBy(TvSpacing.xxl),
+                .padding(TvSpacing.xl),
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.xl),
         ) {
             // 真正悬浮于背景之上的液态玻璃侧板，不贴屏边
             Column(
@@ -176,7 +176,7 @@ private fun SettingsScreen(
                     .fillMaxHeight()
                     .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel, elevationShadow = true)
                     .clip(TvPanelShape)
-                    .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.xxl),
+                    .padding(horizontal = TvSpacing.md, vertical = TvSpacing.lg),
             ) {
                 Text(
                     text = "设置",
@@ -184,8 +184,8 @@ private fun SettingsScreen(
                     style = TvType.pageTitle,
                     modifier = Modifier.padding(horizontal = TvSpacing.sm),
                 )
-                Spacer(Modifier.height(TvSpacing.xxl))
-                Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
+                Spacer(Modifier.height(TvSpacing.lg))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SettingsMenuItem(
                         icon = TvIcons.Monitor,
                         text = SettingsSection.Display.title,
@@ -233,7 +233,7 @@ private fun SettingsScreen(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.md),
+                    .padding(horizontal = TvSpacing.sm, vertical = TvSpacing.xs),
             ) {
                 Column(Modifier.widthIn(max = 720.dp).fillMaxHeight()) {
                     Text(
@@ -241,7 +241,7 @@ private fun SettingsScreen(
                         color = TvColors.TextPrimary,
                         style = TvType.pageTitle,
                     )
-                    Spacer(Modifier.height(TvSpacing.xxl))
+                    Spacer(Modifier.height(14.dp))
                     key(section) {
                         Column(
                             Modifier
@@ -357,7 +357,7 @@ private fun SettingsMenuItem(
             )
             .padding(horizontal = TvSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(
             imageVector = icon,
@@ -368,7 +368,7 @@ private fun SettingsMenuItem(
         Text(
             text = text,
             color = contentColor,
-            style = TvType.sectionTitle,
+            style = TvType.label,
             maxLines = 1,
         )
     }
@@ -384,18 +384,18 @@ private fun DisplaySettingsContent(
 ) {
     val percentage = fontScalePercent(fontScale)
 
-    Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.lg)) {
+    Column(verticalArrangement = Arrangement.spacedBy(TvSpacing.md)) {
         SettingsGroup {
             Column(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = SettingsRowMinHeight)
-                    .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.lg),
+                    .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.md),
             ) {
                 Text(
                     text = "界面缩放",
                     color = TvColors.TextPrimary,
-                    style = TvType.sectionTitle,
+                    style = TvType.rowTitle,
                 )
                 Spacer(Modifier.height(TvSpacing.xs))
                 Text(
@@ -403,7 +403,7 @@ private fun DisplaySettingsContent(
                     color = TvColors.TextSecondary,
                     style = SettingsDescriptionStyle,
                 )
-                Spacer(Modifier.height(TvSpacing.lg))
+                Spacer(Modifier.height(TvSpacing.md))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
@@ -419,15 +419,15 @@ private fun DisplaySettingsContent(
                     )
                     Box(
                         Modifier
-                            .width(112.dp)
-                            .heightIn(min = 48.dp)
+                            .width(84.dp)
+                            .heightIn(min = TvSizes.action)
                             .semantics { contentDescription = "当前界面缩放 $percentage%" },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "$percentage%",
                             color = TvColors.TextPrimary,
-                            style = TvType.sectionTitle.copy(fontSize = 28.sp),
+                            style = TvType.sectionTitle.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
                             maxLines = 1,
                         )
                     }
@@ -454,8 +454,8 @@ private fun DisplaySettingsContent(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.lg),
-                verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                    .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
                     text = "当前比例效果预览",
@@ -466,13 +466,13 @@ private fun DisplaySettingsContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(TvColors.GlassSunken, TvInputShape)
-                        .padding(TvSpacing.md),
+                        .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Box(
                         Modifier
-                            .size(TvSizes.action)
+                            .size(36.dp)
                             .background(Color(0xFF1A2538), TvThumbShape),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -515,12 +515,12 @@ private fun PlaybackSettingsContent(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = SettingsRowMinHeight)
-                .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.lg),
+                .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.md),
         ) {
             Text(
                 text = "快进 / 快退步长",
                 color = TvColors.TextPrimary,
-                style = TvType.sectionTitle,
+                style = TvType.rowTitle,
             )
             Spacer(Modifier.height(TvSpacing.xs))
             Text(
@@ -528,7 +528,7 @@ private fun PlaybackSettingsContent(
                 color = TvColors.TextSecondary,
                 style = SettingsDescriptionStyle,
             )
-            Spacer(Modifier.height(TvSpacing.lg))
+            Spacer(Modifier.height(TvSpacing.md))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
@@ -720,7 +720,7 @@ private fun SettingsRow(
             .fillMaxWidth()
             .heightIn(min = SettingsRowMinHeight)
             .then(surfaceModifier)
-            .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
+            .padding(horizontal = TvSpacing.lg, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -729,17 +729,17 @@ private fun SettingsRow(
             tint = iconColor,
             modifier = Modifier.size(TvSizes.icon),
         )
-        Spacer(Modifier.width(TvSpacing.lg))
+        Spacer(Modifier.width(TvSpacing.md))
         Column(
             Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = title,
                     modifier = Modifier.weight(1f),
                     color = titleColor,
-                    style = TvType.sectionTitle,
+                    style = TvType.rowTitle,
                     maxLines = 1,
                 )
                 detail?.let {
@@ -747,7 +747,7 @@ private fun SettingsRow(
                     Text(
                         text = it,
                         color = supportingColor,
-                        style = TvType.label,
+                        style = TvType.meta,
                         maxLines = 1,
                     )
                 }

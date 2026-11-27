@@ -163,7 +163,7 @@ fun AudioPreview(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = TvSpacing.xxxl, vertical = TvSpacing.xxl),
+                .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.lg),
         ) {
             AudioTopBar(title = title, subtitle = subtitle, onBack = actions.onBack, onInfo = { showInfoDialog = true })
             when {
@@ -374,7 +374,7 @@ private fun AudioBody(
                 .weight(1f)
                 .fillMaxWidth()
                 .horizontalSwipe(actions.onPrevious, actions.onNext),
-            horizontalArrangement = Arrangement.spacedBy(TvSpacing.xxxl),
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.xxl),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -469,7 +469,7 @@ private fun AudioBody(
                 }
                 FlowRow(
                     modifier = Modifier.focusGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
                 ) {
                     TvActionButton(

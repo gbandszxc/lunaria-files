@@ -86,11 +86,11 @@ object TvSpacing {
 
 /** 同心圆角 token，单位 dp（严格遵循内圆角 = 外圆角 - 内边距）。 */
 object TvRadius {
-    val xs = 10.dp
-    val sm = 14.dp
-    val md = 16.dp
-    val lg = 22.dp
-    val dialog = 26.dp
+    val xs = 8.dp
+    val sm = 12.dp
+    val md = 14.dp
+    val lg = 18.dp
+    val dialog = 22.dp
     val pill = 100.dp
 }
 
@@ -105,58 +105,58 @@ val TvPillShape = RoundedCornerShape(percent = 50)
 /** 字体角色 token。颜色由调用处决定，便于随焦点态继承。 */
 object TvType {
     val pageTitle = TextStyle(
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
         fontWeight = FontWeight.Bold,
     )
     val sectionTitle = TextStyle(
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
         fontWeight = FontWeight.SemiBold,
     )
     val rowTitle = TextStyle(
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
+        fontSize = 17.sp,
+        lineHeight = 22.sp,
         fontWeight = FontWeight.SemiBold,
     )
     val gridTitle = TextStyle(
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
         fontWeight = FontWeight.SemiBold,
     )
     val body = TextStyle(
-        fontSize = 20.sp,
-        lineHeight = 30.sp,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
         fontWeight = FontWeight.Normal,
     )
     val label = TextStyle(
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
         fontWeight = FontWeight.SemiBold,
     )
     val meta = TextStyle(
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
         fontWeight = FontWeight.Normal,
     )
     val caption = TextStyle(
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
+        fontSize = 13.sp,
+        lineHeight = 17.sp,
         fontWeight = FontWeight.Normal,
     )
 }
 
 /** 关键尺寸 token，单位 dp。 */
 object TvSizes {
-    val action = 48.dp
-    val actionCompact = 40.dp
-    val toolbar = 52.dp
-    val pathBar = 40.dp
-    val controlBar = 64.dp
-    val rowMin = 60.dp
-    val previewPanel = 300.dp
-    val icon = 22.dp
-    val iconLarge = 24.dp
+    val action = 40.dp
+    val actionCompact = 32.dp
+    val toolbar = 40.dp
+    val pathBar = 32.dp
+    val controlBar = 52.dp
+    val rowMin = 48.dp
+    val previewPanel = 268.dp
+    val icon = 18.dp
+    val iconLarge = 20.dp
 }
 
 /**

@@ -272,9 +272,9 @@ class MainDockLayoutTest {
     @Test
     fun mainRegionsShareScaledMargins() {
         val displayScale = 1.2f
-        val horizontalMargin = 24f
-        val verticalMargin = 20f
-        val sectionGap = 12f
+        val horizontalMargin = 20f
+        val verticalMargin = 14f
+        val sectionGap = 8f
         setBrowserContent(displayScale = displayScale)
 
         val root = composeRule.onNodeWithTag("main-layout").getUnclippedBoundsInRoot()

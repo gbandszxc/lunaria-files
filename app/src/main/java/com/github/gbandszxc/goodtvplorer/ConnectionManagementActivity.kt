@@ -79,9 +79,9 @@ import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
 import java.util.UUID
 import kotlinx.coroutines.launch
 
-private val ConnectionRowMinHeight = 84.dp
-private val ConnectionIconSize = 28.dp
-private val ConnectionTargetStyle = TvType.body.copy(fontSize = 18.sp)
+private val ConnectionRowMinHeight = 62.dp
+private val ConnectionIconSize = 20.dp
+private val ConnectionTargetStyle = TvType.meta
 
 @Stable
 private class SmbFormState(existing: SmbConnectionInfo?) {
@@ -159,8 +159,8 @@ private fun ConnectionManagementScreen(
         Modifier
             .fillMaxSize()
             .tvBackdrop()
-            .padding(36.dp),
-        verticalArrangement = Arrangement.spacedBy(TvSpacing.xl),
+            .padding(TvSpacing.xxl),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // 顶栏彻底去除外层玻璃大框，消除与两侧圆形/胶囊按钮的圆角冲突
         Row(
@@ -230,7 +230,7 @@ private fun ConnectionManagementScreen(
                 else -> "编辑 SMB"
             },
             icon = if (choosingProtocol) TvIcons.Link else TvIcons.Server,
-            width = if (choosingProtocol) 520.dp else 560.dp,
+            width = if (choosingProtocol) 460.dp else 500.dp,
             modifier = if (choosingProtocol) Modifier else Modifier.testTag("connection-dialog"),
             content = {
                 if (choosingProtocol) {
@@ -332,7 +332,7 @@ private fun ConnectionManagementScreen(
             onDismissRequest = { deleting = null },
             title = "删除连接",
             icon = TvIcons.Trash2,
-            width = 520.dp,
+            width = 460.dp,
             content = {
                 Text(
                     text = "将删除“${connection.name}”，此操作无法撤销。",
@@ -374,7 +374,7 @@ private fun ConnectionRow(
             .defaultMinSize(minHeight = ConnectionRowMinHeight)
             .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel, elevationShadow = true)
             .clip(TvPanelShape)
-            .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
+            .padding(horizontal = TvSpacing.lg, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
     ) {
@@ -513,7 +513,7 @@ private fun SmbConnectionForm(
                 value = state.port,
                 onValueChange = { state.port = it },
                 label = "端口",
-                containerModifier = Modifier.width(128.dp).formKeys(),
+                containerModifier = Modifier.width(112.dp).formKeys(),
                 modifier = Modifier.formFocus(2),
                 keyboardType = KeyboardType.Number,
                 inlineLabel = true,

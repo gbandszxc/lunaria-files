@@ -42,7 +42,7 @@ fun SleepTimerDialog(
         onDismissRequest = onDismiss,
         title = "定时退出",
         icon = TvIcons.Timer,
-        width = 520.dp,
+        width = 460.dp,
         dismissible = true,
         content = {
             Text(
@@ -53,8 +53,8 @@ fun SleepTimerDialog(
             Spacer(Modifier.height(TvSpacing.lg))
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
                 maxItemsInEachRow = presetMinutes.size,
             ) {
                 presetMinutes.forEachIndexed { index, minutes ->

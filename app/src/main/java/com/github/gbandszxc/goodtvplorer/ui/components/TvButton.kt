@@ -104,7 +104,7 @@ data class TvSegmentedOption(
 fun TvSegmentedPill(
     options: List<TvSegmentedOption>,
     modifier: Modifier = Modifier,
-    itemHeight: Dp = TvSizes.action,
+    itemHeight: Dp = 34.dp,
 ) {
     if (options.isEmpty()) return
     val motionEnabled = LocalTvMotionEnabled.current
@@ -138,7 +138,7 @@ fun TvSegmentedPill(
     Box(
         modifier = modifier
             .tvLiquidGlass(TvPillShape, tint = TvColors.GlassPill, elevationShadow = true)
-            .padding(4.dp),
+            .padding(3.dp),
     ) {
         if (hasLayout && sliderWidth > 0.dp) {
             // 静止选中态滑块与冰白聚焦态滑块合一：无内圈套外圈，严格同心圆角。
@@ -175,7 +175,7 @@ fun TvSegmentedPill(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             options.forEachIndexed { index, option ->
@@ -228,9 +228,9 @@ fun TvSegmentedPill(
                             this.contentDescription = option.contentDescription ?: option.label
                             this.text = AnnotatedString(option.label)
                         }
-                        .padding(horizontal = 18.dp),
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     option.icon?.let { icon ->
                         Icon(
@@ -364,7 +364,7 @@ private fun TvActionButtonImpl(
         )
         with(density) { layout.size.width.toDp() }
     }
-    val labelGap = if (icon == null) 0.dp else 10.dp
+    val labelGap = if (icon == null) 0.dp else 8.dp
     val rawLabelWidth by animateDpAsState(
         targetValue = if (labelExpanded) measuredLabelWidth + labelGap else 0.dp,
         animationSpec = when {
@@ -386,10 +386,10 @@ private fun TvActionButtonImpl(
     )
     // 未聚焦且仅显示图标时精确居中成为正圆；展开后提供更舒展的水平内边距。
     val horizontalPad = when {
-        icon == null -> 20.dp
-        labelExpanded -> 16.dp
-        compact -> 9.dp
-        else -> 13.dp
+        icon == null -> 16.dp
+        labelExpanded -> 14.dp
+        compact -> 7.dp
+        else -> 11.dp
     }
 
     Box(
@@ -439,7 +439,7 @@ private fun TvActionButtonImpl(
                 text = label,
                 modifier = Modifier
                     .width(labelWidth)
-                    .then(if (icon == null) Modifier else Modifier.padding(start = 10.dp))
+                    .then(if (icon == null) Modifier else Modifier.padding(start = 8.dp))
                     .clipToBounds()
                     .graphicsLayer { alpha = labelAlpha }
                     .clearAndSetSemantics {},

@@ -88,8 +88,8 @@ import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserSortField
 import com.github.gbandszxc.goodtvplorer.viewmodel.BrowserViewMode
 import com.github.gbandszxc.goodtvplorer.viewmodel.SortDirection
 
-private val ConnectionRowHeight = 68.dp
-private val SearchExpandedWidth = 260.dp
+private val ConnectionRowHeight = 52.dp
+private val SearchExpandedWidth = 220.dp
 
 private enum class MainFocusRegion { TopBar, PathBar, Content }
 
@@ -188,8 +188,8 @@ internal fun MainDockLayout(
             .fillMaxSize()
             .testTag("main-layout")
             .tvBackdrop()
-            .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.xl),
-        verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
         TopNavigationIsland(
             networkSelected = networkSelected,
@@ -240,10 +240,10 @@ private fun TopNavigationIsland(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(TvSizes.toolbar + 4.dp)
+            .height(TvSizes.toolbar)
             .focusGroup(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
         TvSegmentedPill(
             modifier = Modifier.testTag("source-bar"),
@@ -333,7 +333,7 @@ private fun TopNavigationIsland(
             Box(
                 Modifier
                     .width(1.dp)
-                    .height(22.dp)
+                    .height(18.dp)
                     .background(TvColors.Divider),
             )
         }
@@ -459,7 +459,7 @@ private fun TopSearchField(
     }
 
     val iconStart by animateDpAsState(
-        targetValue = if (expanded) 4.dp else 5.dp,
+        targetValue = if (expanded) 4.dp else 3.dp,
         animationSpec = TvMotion.colorSpec(motionEnabled),
         label = "top-search-icon-start",
     )
@@ -492,7 +492,7 @@ private fun TopSearchField(
             },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = if (expanded) 30.dp else 0.dp)
+                .padding(start = if (expanded) 26.dp else 0.dp)
                 .focusRequester(navigation.search)
                 .focusProperties {
                     up = FocusRequester.Cancel

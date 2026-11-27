@@ -91,13 +91,13 @@ import com.github.gbandszxc.goodtvplorer.ui.theme.tvLiquidGlass
 import com.github.gbandszxc.goodtvplorer.ui.theme.tvLuminousFocus
 import kotlinx.coroutines.delay
 
-private val TvMetaIconSize = 18.dp
-private val TvHintVerticalPadding = 10.dp
-private val TvMenuItemHeight = 52.dp
+private val TvMetaIconSize = 16.dp
+private val TvHintVerticalPadding = 8.dp
+private val TvMenuItemHeight = 42.dp
 
-private val ToggleTrackWidth = 52.dp
-private val ToggleTrackHeight = 30.dp
-private val ToggleThumbSize = 22.dp
+private val ToggleTrackWidth = 44.dp
+private val ToggleTrackHeight = 26.dp
+private val ToggleThumbSize = 18.dp
 private val ToggleEdgePadding = 4.dp
 
 private val SpinnerStroke = 3.dp
@@ -227,7 +227,7 @@ fun TvTextField(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (inlineLabel) 52.dp else 56.dp)
+                .height(if (inlineLabel) 46.dp else 44.dp)
                 .tvLuminousFocus(
                     shape = TvInputShape,
                     focused = focused,
@@ -258,13 +258,13 @@ fun TvTextField(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = TvSpacing.md, vertical = 6.dp),
+                                .padding(horizontal = TvSpacing.md, vertical = 4.dp),
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Text(
                                 text = label,
                                 color = if (focused) TvColors.Accent else TvColors.TextMuted,
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 maxLines = 1,
                             )
                             Box(
@@ -322,7 +322,7 @@ fun TvChip(
                 rimWidth = 0.75.dp,
                 rimColor = if (accent) TvColors.Accent.copy(alpha = 0.30f) else null,
             )
-            .padding(horizontal = 10.dp, vertical = TvSpacing.xs),
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -545,7 +545,7 @@ fun TvHintHost(
 }
 
 /**
- * 弹窗 / 菜单内的光学菜单项：52dp 高，静止无框，聚焦冰白光学胶囊 + 深墨文字。
+ * 弹窗 / 菜单内的光学菜单项：42dp 高，静止无框，聚焦冰白光学胶囊 + 深墨文字。
  */
 @Composable
 fun TvMenuItem(

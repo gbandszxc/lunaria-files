@@ -126,11 +126,11 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 private const val PreviewControlsFadeMs = 200
-private val FilmstripHeight = 118.dp
-private val FilmstripItemWidth = 132.dp
+private val FilmstripHeight = 96.dp
+private val FilmstripItemWidth = 112.dp
 private val PreviewErrorFontSize = 26.sp
 private val PreviewSpinnerSize = 36.dp
-private val FilmstripFallbackIconSize = 40.dp
+private val FilmstripFallbackIconSize = 32.dp
 private const val DefaultTextLinesPerPage = 14
 
 internal fun swipeStep(distance: Float, threshold: Float): Int = when {
@@ -362,7 +362,7 @@ fun ImageViewer(
                                 1f to Color.Transparent,
                             ),
                         )
-                        .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.lg),
+                        .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TvActionButton(
@@ -410,12 +410,12 @@ fun ImageViewer(
                                 1f to Color.Black.copy(alpha = 0.86f),
                             ),
                         )
-                        .padding(top = TvSpacing.lg, bottom = TvSpacing.lg),
+                        .padding(top = TvSpacing.md, bottom = TvSpacing.md),
                 ) {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth().height(FilmstripHeight),
                         state = filmstripState,
-                        contentPadding = PaddingValues(horizontal = TvSpacing.xxl, vertical = TvSpacing.sm),
+                        contentPadding = PaddingValues(horizontal = TvSpacing.xl, vertical = TvSpacing.sm),
                         horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
                     ) {
                         items(images, key = { it.handle.sourceKey + it.handle.path }) { item ->
@@ -535,7 +535,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
         Modifier
             .fillMaxSize()
             .tvBackdrop()
-            .padding(horizontal = TvSpacing.xxxl, vertical = TvSpacing.xl),
+            .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.md),
     ) {
         // 无外框悬浮顶栏
         Row(
@@ -631,7 +631,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
                         .clip(TvPanelShape)
                         .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
                 ) {
-                    val lineHeightDp = with(LocalDensity.current) { 30.sp.toDp() }
+                    val lineHeightDp = with(LocalDensity.current) { TvType.body.lineHeight.toDp() }
                     val computedLinesPerPage = (maxHeight / lineHeightDp).toInt().coerceIn(6, 30)
                     SideEffect {
                         if (computedLinesPerPage != linesPerPage) linesPerPage = computedLinesPerPage
@@ -641,7 +641,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
                             Row(Modifier.fillMaxWidth()) {
                                 Text(
                                     text = "${line.number}",
-                                    modifier = Modifier.width(56.dp),
+                                    modifier = Modifier.width(48.dp),
                                     color = TvColors.TextMuted,
                                     style = TvType.body,
                                 )
@@ -1021,7 +1021,7 @@ private fun VideoPlayer(
             Text(
                 it,
                 modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(horizontal = TvSpacing.xxxl, vertical = if (controlsVisible) 180.dp else TvSpacing.xxl)
+                    .padding(horizontal = TvSpacing.xxxl, vertical = if (controlsVisible) 148.dp else TvSpacing.xxl)
                     .background(Color.Black.copy(alpha = 0.72f), TvPanelShape)
                     .padding(horizontal = TvSpacing.md, vertical = TvSpacing.xs),
                 color = TvColors.TextPrimary,
@@ -1065,7 +1065,7 @@ private fun VideoPlayer(
                                 1f to Color.Transparent,
                             ),
                         )
-                        .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.lg),
+                        .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TvActionButton(
@@ -1244,7 +1244,7 @@ private fun MediaControls(
                     1f to Color.Black.copy(alpha = 0.88f),
                 ),
             )
-            .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.lg),
+            .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(

@@ -128,9 +128,10 @@ import java.io.File
 import java.util.Locale
 
 private const val NavigateUpFocusKey = "\u0000navigate-up"
-private val GridCellMinWidth = 176.dp
-private val StateIconSize = 40.dp
-private val ThumbIconSize = 34.dp
+private val GridCellMinWidth = 144.dp
+private val ListThumbSize = 36.dp
+private val StateIconSize = 34.dp
+private val ThumbIconSize = 28.dp
 
 @Composable
 internal fun BrowserScreen(
@@ -214,7 +215,7 @@ internal fun BrowserScreen(
 
     Column(
         Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
         BrowserPathBar(
             path = path,
@@ -232,7 +233,7 @@ internal fun BrowserScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .testTag("browser-content"),
-            horizontalArrangement = Arrangement.spacedBy(TvSpacing.lg),
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
         ) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 when {
@@ -296,7 +297,7 @@ internal fun BrowserScreen(
                     visible = showBackToTop && !state.loading && errorMessage == null,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 20.dp, bottom = 18.dp),
+                        .padding(end = 14.dp, bottom = 14.dp),
                     enter = if (motionEnabled) {
                         fadeIn(TvMotion.panelSpring(true)) +
                             scaleIn(TvMotion.panelSpring(true), initialScale = 0.88f) +
@@ -367,7 +368,7 @@ internal fun BrowserScreen(
             onDismissRequest = { contextMenuItem = null },
             title = "操作",
             icon = TvIcons.Info,
-            width = 340.dp,
+            width = 300.dp,
             content = {
                 val itemFocus = remember { FocusRequester() }
                 LaunchedEffect(Unit) { itemFocus.requestFocus() }
@@ -573,7 +574,7 @@ private fun BreadcrumbPathField(
                 },
             )
             .semantics { contentDescription = "编辑路径" }
-            .padding(horizontal = TvSpacing.md),
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
@@ -585,7 +586,7 @@ private fun BreadcrumbPathField(
                 imageVector = TvIcons.Folder,
                 contentDescription = null,
                 tint = if (focused || editing) TvColors.FocusRing else TvColors.Accent,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
             if (editing) {
                 BasicTextField(
@@ -657,7 +658,7 @@ private fun BreadcrumbPathField(
                         imageVector = TvIcons.Pencil,
                         contentDescription = null,
                         tint = TvColors.FocusRing,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
@@ -759,8 +760,8 @@ private fun BrowserList(
                     jumpToken++
                 },
             ),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         if (canNavigateUp) {
             item(key = "navigate-up") {
@@ -860,7 +861,7 @@ private fun BrowserGrid(
     onItemLongClick: (FileItem) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val columns = (maxWidth / GridCellMinWidth).toInt().coerceIn(4, 6)
+        val columns = (maxWidth / GridCellMinWidth).toInt().coerceIn(4, 7)
         val totalItems = visibleItems.size + if (canNavigateUp) 1 else 0
         val lastRowStart = if (totalItems == 0) 0 else ((totalItems - 1) / columns) * columns
         val anchorIndex = remember(visibleItems, defaultContentKey, canNavigateUp) {
@@ -936,9 +937,9 @@ private fun BrowserGrid(
                         jumpToken++
                     },
                 ),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(TvSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
         ) {
             if (canNavigateUp) {
                 item(key = "navigate-up") {
@@ -1165,14 +1166,14 @@ private fun FileRow(
         Row(
             Modifier
                 .heightIn(min = TvSizes.rowMin)
-                .padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             MediaThumb(
                 item = item,
                 thumbnail = thumbnail,
-                modifier = Modifier.size(TvSizes.action),
+                modifier = Modifier.size(ListThumbSize),
                 shape = TvThumbShape,
                 onThumbnailVisible = onThumbnailVisible,
                 onThumbnailHidden = onThumbnailHidden,
@@ -1228,13 +1229,13 @@ private fun NavigateUpRow(
         Row(
             Modifier
                 .heightIn(min = TvSizes.rowMin)
-                .padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 Modifier
-                    .size(TvSizes.action)
+                    .size(ListThumbSize)
                     .background(
                         if (focused) TvColors.OnFocus.copy(alpha = 0.08f) else TvColors.GlassItem,
                         TvThumbShape,
@@ -1498,7 +1499,7 @@ private fun FocusPosterTile(
                 interactionSource = interactionSource,
                 onKeyPressChange = { keyPressed = it },
             ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         thumbContent(focused, touchPressed || keyPressed)
         Column(
@@ -1525,7 +1526,7 @@ private fun PreviewPanel(
             .testTag("preview-panel")
             .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel, elevationShadow = true)
             .clip(TvPanelShape)
-            .padding(TvSpacing.lg),
+            .padding(14.dp),
     ) {
         Column(
             Modifier
@@ -1533,7 +1534,7 @@ private fun PreviewPanel(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .testTag("preview-content"),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (item == null) {
                 Box(Modifier.fillMaxWidth().padding(top = TvSpacing.xl), contentAlignment = Alignment.Center) {
@@ -1666,7 +1667,7 @@ private fun MediaThumb(
                 imageVector = fileKindIcon(item.kind),
                 contentDescription = kindLabel(item.kind),
                 tint = placeholderIconColor,
-                modifier = Modifier.size(if (compact) 24.dp else ThumbIconSize),
+                modifier = Modifier.size(if (compact) 20.dp else ThumbIconSize),
             )
             if (!compact && item.kind != FileKind.Directory) {
                 val ext = item.name.substringAfterLast('.', "")
@@ -1676,14 +1677,14 @@ private fun MediaThumb(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(8.dp)
+                            .padding(6.dp)
                             .background(Color.Black.copy(alpha = 0.42f), TvPillShape)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
                     ) {
                         Text(
                             text = ext,
                             color = TvColors.TextSecondary,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
@@ -1718,25 +1719,25 @@ private fun kindAccentTint(kind: FileKind): Color = when (kind) {
 @Composable
 private fun LoadingPanel() {
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+        Modifier.fillMaxSize().padding(horizontal = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        repeat(6) {
+        repeat(8) {
             Row(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = TvSizes.rowMin)
-                    .padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                TvSkeleton(Modifier.size(TvSizes.action))
+                TvSkeleton(Modifier.size(ListThumbSize))
                 Column(
                     Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    TvSkeleton(Modifier.fillMaxWidth(0.55f).height(18.dp))
-                    TvSkeleton(Modifier.fillMaxWidth(0.32f).height(14.dp))
+                    TvSkeleton(Modifier.fillMaxWidth(0.55f).height(15.dp))
+                    TvSkeleton(Modifier.fillMaxWidth(0.32f).height(12.dp))
                 }
             }
         }

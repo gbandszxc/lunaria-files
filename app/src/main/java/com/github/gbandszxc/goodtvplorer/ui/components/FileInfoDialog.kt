@@ -106,7 +106,7 @@ fun FileInfoDialog(
         onDismissRequest = onDismissRequest,
         title = "文件信息",
         icon = TvIcons.Info,
-        width = 560.dp,
+        width = 500.dp,
         titleTrailing = scrollHint,
         onPreviewKeyEvent = scrollKeyHandler,
         content = {
@@ -117,7 +117,7 @@ fun FileInfoDialog(
                         .heightIn(max = 380.dp)
                         .verticalScroll(scrollState)
                         .testTag("file-info-content"),
-                    verticalArrangement = Arrangement.spacedBy(TvSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
                 ) {
                     PropertySection("基本信息", info.basicProperties)
 
@@ -202,7 +202,7 @@ private fun ScrollIndicator(
 private fun PropertySection(title: String, properties: List<FileProperty>) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
             text = title,
@@ -220,7 +220,7 @@ private fun PropertySection(title: String, properties: List<FileProperty>) {
                     color = TvColors.TextSecondary,
                     style = TvType.body,
                     maxLines = 1,
-                    modifier = Modifier.width(112.dp),
+                    modifier = Modifier.width(96.dp),
                 )
                 Text(
                     text = prop.value,

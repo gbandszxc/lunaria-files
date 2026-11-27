@@ -155,7 +155,7 @@ class ConnectionManagementActivityTest {
                     .fetchSemanticsNode()
                     .boundsInRoot
                 val titleBounds = composeRule.onNodeWithText("连接管理").fetchSemanticsNode().boundsInRoot
-                kotlin.math.abs(backBounds.left - 36f * density * 0.8f) < 2f &&
+                kotlin.math.abs(backBounds.left - 24f * density * 0.8f) < 2f &&
                     kotlin.math.abs(titleBounds.left - (backBounds.right + 12f * density * 0.8f)) < 2f
             }
             composeRule.onNodeWithText("添加网络地址").performClick()
@@ -168,8 +168,8 @@ class ConnectionManagementActivityTest {
             val compactPort = field(2).fetchSemanticsNode().boundsInRoot
             val compactTitle = composeRule.onNodeWithText("新增 SMB").fetchSemanticsNode().boundsInRoot
             val compactDialog = composeRule.onNodeWithTag("connection-dialog").fetchSemanticsNode().boundsInRoot
-            assertEquals(128f * density * 0.8f, compactPort.width, 2f)
-            assertEquals(560f * density * 0.8f, compactDialog.width, 2f)
+            assertEquals(112f * density * 0.8f, compactPort.width, 2f)
+            assertEquals(500f * density * 0.8f, compactDialog.width, 2f)
 
             runBlocking { displaySettings.setFontScale(1.2f) }
             composeRule.waitUntil(5_000) {
@@ -180,8 +180,8 @@ class ConnectionManagementActivityTest {
             val expandedTitle = composeRule.onNodeWithText("新增 SMB").fetchSemanticsNode().boundsInRoot
             val expandedDialog = composeRule.onNodeWithTag("connection-dialog").fetchSemanticsNode().boundsInRoot
 
-            assertEquals(128f * density * 1.2f, expandedPort.width, 2f)
-            assertEquals(560f * density * 1.2f, expandedDialog.width, 2f)
+            assertEquals(112f * density * 1.2f, expandedPort.width, 2f)
+            assertEquals(500f * density * 1.2f, expandedDialog.width, 2f)
             assertEquals(
                 compactPort.width * 1.5f,
                 expandedPort.width,
