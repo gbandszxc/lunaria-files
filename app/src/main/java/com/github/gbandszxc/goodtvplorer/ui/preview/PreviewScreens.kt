@@ -87,6 +87,8 @@ import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+import coil3.request.transformations
+import coil3.size.Precision
 import com.github.gbandszxc.goodtvplorer.data.FileHandle
 import com.github.gbandszxc.goodtvplorer.data.FileItem
 import com.github.gbandszxc.goodtvplorer.data.FileKind
@@ -482,8 +484,17 @@ private fun ImageFilmstripItem(
         contentAlignment = Alignment.Center,
     ) {
         if (thumbnail != null) {
+            val context = LocalContext.current
+            val request = remember(context, thumbnail) {
+                ImageRequest.Builder(context)
+                    .data(thumbnail)
+                    .precision(Precision.INEXACT)
+                    .allowHardware(false)
+                    .transformations(FilmstripThumbnailCrop)
+                    .build()
+            }
             AsyncImage(
-                model = thumbnail,
+                model = request,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
