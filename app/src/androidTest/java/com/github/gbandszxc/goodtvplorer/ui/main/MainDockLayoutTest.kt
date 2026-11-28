@@ -3,6 +3,7 @@ package com.github.gbandszxc.goodtvplorer.ui.main
 import android.view.KeyEvent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -382,6 +383,56 @@ class MainDockLayoutTest {
     }
 
     @Test
+    fun sourceConfirmationKeepsFocusWhenTheBrowserIsReplaced() {
+        setBrowserContent(BrowserViewMode.List, canNavigateUp = false)
+
+        pressKey(KeyEvent.KEYCODE_DPAD_UP)
+        pressKey(KeyEvent.KEYCODE_DPAD_UP)
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        val network = composeRule.onNodeWithContentDescription("网络").assertIsFocused()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val keyDown = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER)
+        instrumentation.sendKeySync(keyDown)
+        try {
+            network.assertIsFocused()
+            composeRule.onNode(hasText("folder-0") and hasClickAction()).assertExists()
+        } finally {
+            instrumentation.sendKeySync(KeyEvent.changeAction(keyDown, KeyEvent.ACTION_UP))
+        }
+
+        composeRule.onNode(hasText("network-folder-0") and hasClickAction()).assertExists()
+        network.assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        pressKey(KeyEvent.KEYCODE_ENTER)
+        composeRule.onNode(hasText("folder-0") and hasClickAction()).assertExists()
+        composeRule.onNodeWithContentDescription("本机").assertIsFocused()
+    }
+
+    @Test
+    fun returnToTopKeepsNewFocusAfterLeavingContentDuringScroll() {
+        setBrowserContent(BrowserViewMode.List, canNavigateUp = false, itemCount = 40)
+        composeRule.onNodeWithTag("browser-items").performScrollToNode(hasText("folder-24"))
+        composeRule.onNode(hasText("folder-24") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("回到顶部").assertIsFocused()
+
+        composeRule.mainClock.autoAdvance = false
+        try {
+            pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            composeRule.mainClock.advanceTimeByFrame()
+            pressKey(KeyEvent.KEYCODE_DPAD_UP)
+            pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.onNodeWithContentDescription("网络").assertIsFocused()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+
+        composeRule.onNodeWithTag("back-to-top").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("网络").assertIsFocused()
+    }
+
+    @Test
     fun gridRightmostColumnReachesBackToTopAndCanJumpToTopBar() {
         setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false, itemCount = 40)
 
@@ -446,9 +497,10 @@ class MainDockLayoutTest {
         composeRule.setContent {
             var viewMode by remember { mutableStateOf(initialViewMode) }
             var contentGeneration by remember { mutableIntStateOf(0) }
+            var networkSelected by remember { mutableStateOf(false) }
             val items = itemsOverride ?: List(itemCount) { index ->
                 FileItem(
-                    name = "folder-$index",
+                    name = if (networkSelected) "network-folder-$index" else "folder-$index",
                     handle = FileHandle("local", SourceKind.Local, "folder-$contentGeneration-$index"),
                     kind = FileKind.Directory,
                     size = null,
@@ -466,11 +518,11 @@ class MainDockLayoutTest {
                     ),
                 ) {
                     MainDockLayout(
-                        networkSelected = false,
+                        networkSelected = networkSelected,
                         showNetworkHub = false,
                         connections = emptyList(),
-                        onLocal = {},
-                        onNetwork = {},
+                        onLocal = { networkSelected = false },
+                        onNetwork = { networkSelected = true },
                         onOpenSmb = {},
                         onNetworkHub = {},
                         onConnections = {},
@@ -484,28 +536,30 @@ class MainDockLayoutTest {
                         browserSearchQuery = searchQuery,
                         onSystemBack = onSystemBack,
                     ) { focusNavigation ->
-                        BrowserScreen(
-                            path = path,
-                            canNavigateUp = canNavigateUp,
-                            navigation = focusNavigation,
-                            state = BrowserState(items = items),
-                            thumbnails = emptyMap(),
-                            viewMode = viewMode,
-                            sort = BrowserSort(),
-                            searchQuery = searchQuery,
-                            searchItems = null,
-                            searchLoading = false,
-                            previewMetadata = BrowserPreviewMetadataState(),
-                            focusAnchorPath = null,
-                            onOpen = onOpen,
-                            onNavigateUp = {},
-                            onOpenPath = {},
-                            onSortChange = {},
-                            onSearchQueryChange = {},
-                            onPreviewMetadataRequest = {},
-                            onThumbnailVisible = {},
-                            onThumbnailHidden = {},
-                        )
+                        key(networkSelected) {
+                            BrowserScreen(
+                                path = path,
+                                canNavigateUp = canNavigateUp,
+                                navigation = focusNavigation,
+                                state = BrowserState(items = items),
+                                thumbnails = emptyMap(),
+                                viewMode = viewMode,
+                                sort = BrowserSort(),
+                                searchQuery = searchQuery,
+                                searchItems = null,
+                                searchLoading = false,
+                                previewMetadata = BrowserPreviewMetadataState(),
+                                focusAnchorPath = null,
+                                onOpen = onOpen,
+                                onNavigateUp = {},
+                                onOpenPath = {},
+                                onSortChange = {},
+                                onSearchQueryChange = {},
+                                onPreviewMetadataRequest = {},
+                                onThumbnailVisible = {},
+                                onThumbnailHidden = {},
+                            )
+                        }
                     }
                 }
             }

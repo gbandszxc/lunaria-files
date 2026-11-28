@@ -110,11 +110,14 @@ internal class MainFocusNavigation {
     var networkSelected by mutableStateOf(false)
     var canNavigateUp by mutableStateOf(false)
     var contentAvailable by mutableStateOf(false)
-    var searchHasFocus by mutableStateOf(false)
-    var contentFocused by mutableStateOf(false)
-        private set
-    private var lastRegion by mutableStateOf(MainFocusRegion.Content)
+    private var lastRegion by mutableStateOf<MainFocusRegion?>(null)
     private var lastTopBar by mutableStateOf(localSource)
+
+    val topBarFocused: Boolean
+        get() = lastRegion == MainFocusRegion.TopBar
+
+    val contentFocused: Boolean
+        get() = lastRegion == MainFocusRegion.Content
 
     val selectedSource: FocusRequester
         get() = if (networkSelected) networkSource else localSource
@@ -129,18 +132,15 @@ internal class MainFocusNavigation {
         get() = if (contentAvailable) content else path
 
     fun focusTopBar(target: FocusRequester) {
-        contentFocused = false
         lastRegion = MainFocusRegion.TopBar
         lastTopBar = target
     }
 
     fun focusPathBar() {
-        contentFocused = false
         lastRegion = MainFocusRegion.PathBar
     }
 
     fun focusContent() {
-        contentFocused = true
         lastRegion = MainFocusRegion.Content
     }
 }
@@ -180,7 +180,6 @@ internal fun MainDockLayout(
         if (showNetworkHub) {
             navigation.contentAvailable = true
             navigation.canNavigateUp = false
-            navigation.searchHasFocus = false
         }
     }
     Column(
@@ -502,7 +501,6 @@ private fun TopSearchField(
                 }
                 .onFocusChanged {
                     focused = it.isFocused
-                    navigation.searchHasFocus = it.isFocused
                     if (it.isFocused) navigation.focusTopBar(navigation.search)
                 }
                 .onPreviewKeyEvent { event ->

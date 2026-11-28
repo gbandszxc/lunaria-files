@@ -161,6 +161,7 @@ internal fun BrowserScreen(
     var initialFocusConsumed by remember(path, focusAnchorPath) { mutableStateOf(false) }
     var isScrolledDown by remember(path, viewMode) { mutableStateOf(false) }
     var showBackToTop by remember(path, viewMode) { mutableStateOf(false) }
+    var backToTopFocused by remember { mutableStateOf(false) }
     var scrollToTopToken by remember { mutableIntStateOf(0) }
     val backToTopFocus = remember { FocusRequester() }
     val lastFocusedItemRequester = remember { FocusRequester() }
@@ -185,7 +186,9 @@ internal fun BrowserScreen(
     val preview = focusedItem ?: visibleItems.firstOrNull()
     val defaultContentKey = defaultFocusedPath ?: NavigateUpFocusKey.takeIf { canNavigateUp }
     val contentAvailable = !state.loading && state.error == null && defaultContentKey != null
-    val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && !navigation.searchHasFocus
+    // 顶栏切换来源时仍恢复列表位置，等用户按向下键再进入内容区。
+    val autoFocusOnEntry = remember { !navigation.topBarFocused }
+    val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && autoFocusOnEntry && !navigation.topBarFocused
     val emptyDirectoryHint = if (canNavigateUp) "返回上一级，或点击右上角刷新目录。" else "点击右上角刷新以重新检查文件。"
     val errorMessage = state.error
 
@@ -294,7 +297,8 @@ internal fun BrowserScreen(
                 }
 
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = showBackToTop && !state.loading && errorMessage == null,
+                    // 滚到顶部后仍保留持焦按钮，直到首项或用户选中的控件接过焦点。
+                    visible = (showBackToTop || backToTopFocused) && !state.loading && errorMessage == null,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 14.dp, bottom = 14.dp),
@@ -345,7 +349,10 @@ internal fun BrowserScreen(
                                     else -> false
                                 }
                             }
-                            .onFocusChanged { if (it.isFocused) navigation.focusContent() },
+                            .onFocusChanged {
+                                backToTopFocused = it.isFocused
+                                if (it.isFocused) navigation.focusContent()
+                            },
                     )
                 }
             }
@@ -719,6 +726,7 @@ private fun BrowserList(
         onScrollStateChanged(scrollStatusState.value.first, scrollStatusState.value.second)
     }
     BrowserJumpEffects(
+        navigation = navigation,
         totalItems = totalItems,
         scrollToTopToken = scrollToTopToken,
         jumpToken = jumpToken,
@@ -892,6 +900,7 @@ private fun BrowserGrid(
             onScrollStateChanged(scrollStatusState.value.first, scrollStatusState.value.second)
         }
         BrowserJumpEffects(
+            navigation = navigation,
             totalItems = totalItems,
             scrollToTopToken = scrollToTopToken,
             jumpToken = jumpToken,
@@ -1031,6 +1040,7 @@ private fun BrowserGrid(
 
 @Composable
 private fun BrowserJumpEffects(
+    navigation: MainFocusNavigation,
     totalItems: Int,
     scrollToTopToken: Int,
     jumpToken: Int,
@@ -1056,7 +1066,7 @@ private fun BrowserJumpEffects(
         repeat(2) { withFrameNanos { } }
         repeat(30) {
             withFrameNanos { }
-            if (runCatching { jumpFocusRequester.requestFocus() }.getOrDefault(false)) {
+            if (!navigation.contentFocused || runCatching { jumpFocusRequester.requestFocus() }.getOrDefault(false)) {
                 onSetPendingJump(null)
                 return@LaunchedEffect
             }
@@ -1071,7 +1081,7 @@ private fun BrowserJumpEffects(
         repeat(2) { withFrameNanos { } }
         repeat(30) {
             withFrameNanos { }
-            if (runCatching { jumpFocusRequester.requestFocus() }.getOrDefault(false)) {
+            if (!navigation.contentFocused || runCatching { jumpFocusRequester.requestFocus() }.getOrDefault(false)) {
                 onSetPendingJump(null)
                 return@LaunchedEffect
             }

@@ -505,7 +505,8 @@ fun Modifier.tvClickable(
                                     currentOnLongClick.value?.invoke()
                                 }
                             }
-                            false
+                            // 消费按下事件，避免 Compose 把焦点移到内部点击节点。
+                            true
                         }
                         isOk && event.type == KeyEventType.KeyUp -> {
                             currentOnKeyPressChange.value?.invoke(false)
