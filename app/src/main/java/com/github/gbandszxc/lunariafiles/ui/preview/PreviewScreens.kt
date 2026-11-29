@@ -1369,6 +1369,11 @@ private fun VideoPlayer(
             .onPreviewKeyEvent { event ->
                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                 when {
+                    event.key == Key.Back -> {
+                        // 系统返回回调可能晚于紧接着按下的方向键。
+                        if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) leavePlayback()
+                        true
+                    }
                     event.type == KeyEventType.KeyUp && isOk && !controlsVisible -> {
                         if (isEnded) {
                             player.seekTo(0)
