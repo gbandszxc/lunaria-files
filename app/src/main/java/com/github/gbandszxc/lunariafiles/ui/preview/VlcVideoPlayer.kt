@@ -1,10 +1,10 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
-import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import androidx.media3.common.C
@@ -30,11 +30,15 @@ internal class VlcVideoPlayer(
     private val context: Context,
     private val stream: StreamingMedia,
     private var useExternalSubtitles: Boolean,
+    private val externalAudio: StreamingMedia? = null,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     private val mediaItem = MediaItem.fromUri(stream.uri)
     private var library: LibVLC? = null
     private var player: MediaPlayer? = null
     private var descriptor: ParcelFileDescriptor? = null
+    private var audioDescriptor: ParcelFileDescriptor? = null
+    private var originalAudioIds: Set<Int>? = null
+    private var preferredAudioId: Int? = null
     private var layout: VLCVideoLayout? = null
     private var scaleMode = VideoScaleMode.Fit
 
@@ -70,13 +74,53 @@ internal class VlcVideoPlayer(
         }
     }
 
-    var onSubtitleTracksChanged: (() -> Unit)? = null
+    var onMediaTracksChanged: (() -> Unit)? = null
     val selectedSubtitleId: String? get() = player?.spuTrack?.takeIf { it != -1 }?.let { "vlc:$it" }
-    val subtitleTracks: List<EmbeddedVideoSubtitle>
+    val subtitleTracks: List<EmbeddedVideoTrack>
         get() = player?.spuTracks.orEmpty().filter { it.id != -1 }.mapIndexed { index, track ->
             val title = track.name.orEmpty()
-            EmbeddedVideoSubtitle("vlc:${track.id}", title.ifBlank { "字幕轨 ${index + 1}" }, embeddedSubtitleLanguage(title, null))
+            EmbeddedVideoTrack("vlc:${track.id}", title.ifBlank { "字幕轨 ${index + 1}" }, embeddedTrackLanguage(title, null))
         }
+
+    val selectedAudioId: String? get() = player?.audioTrack?.takeIf { it >= 0 }?.let { "vlc:$it" }
+
+    val externalAudioSelected: Boolean get() {
+        val originals = originalAudioIds ?: return false
+        val id = player?.audioTrack ?: return false
+        return id >= 0 && id !in originals
+    }
+
+    val embeddedAudioTracks: List<EmbeddedVideoTrack>
+        get() = player?.audioTracks.orEmpty().filter { it.id >= 0 && originalAudioIds?.contains(it.id) != false }
+            .mapIndexed { index, track ->
+                val name = track.name.orEmpty()
+                val title = if (name.endsWith(']')) name.substringBeforeLast(" - [") else name
+                EmbeddedVideoTrack("vlc:${track.id}", title.ifBlank { "音轨 ${index + 1}" }, embeddedTrackLanguage(name, null))
+            }
+
+    fun selectAudioTrack(id: String?) {
+        preferredAudioId = id?.removePrefix("vlc:")?.toIntOrNull()
+        player?.let(::applyAudioSelection)
+    }
+
+    private fun applyAudioSelection(nativePlayer: MediaPlayer) {
+        val id = preferredAudioId ?: return
+        if (externalAudio == null && nativePlayer.audioTrack != id && nativePlayer.audioTracks.orEmpty().any { it.id == id }) {
+            nativePlayer.setAudioTrack(id)
+        }
+    }
+
+    private fun attachExternalAudio(nativePlayer: MediaPlayer) {
+        if (externalAudio == null || audioDescriptor != null) return
+        try {
+            val file = externalAudio.openFileDescriptor(context)
+            audioDescriptor = file
+            originalAudioIds = nativePlayer.audioTracks.orEmpty().mapTo(mutableSetOf()) { it.id }
+            check(nativePlayer.addSlave(IMedia.Slave.Type.Audio, Uri.parse("fd://${file.fd}"), true))
+        } catch (error: Exception) {
+            fail(error)
+        }
+    }
 
     fun selectSubtitleTrack(id: String?, enabled: Boolean) {
         val preferred = id?.removePrefix("vlc:")?.toIntOrNull()
@@ -179,6 +223,13 @@ internal class VlcVideoPlayer(
             val media = Media(vlc, checkNotNull(descriptor).fileDescriptor)
             try {
                 media.setHWDecoderEnabled(false, false)
+                if (externalAudio != null) {
+                    pendingSeek?.takeIf { it > 0 }?.let { startMs ->
+                        // Start the master clock at the saved position before attaching the audio input.
+                        media.addOption(":start-time=${startMs / 1000.0}")
+                        pendingSeek = null
+                    }
+                }
                 nativePlayer.media = media
             } finally {
                 media.release()
@@ -200,15 +251,27 @@ internal class VlcVideoPlayer(
             if (state == Player.STATE_ENDED) {
                 nativePlayer.stop()
                 try {
+                    audioDescriptor?.close()
+                    audioDescriptor = null
+                    originalAudioIds = null
+                    if (externalAudio != null) {
+                        nativePlayer.media?.let { media ->
+                            try {
+                                media.addOption(":start-time=0")
+                            } finally {
+                                media.release()
+                            }
+                        }
+                    }
                     // VLC reopens the input, but duplicated descriptors share the file offset.
                     Os.lseek(checkNotNull(descriptor).fileDescriptor, 0, OsConstants.SEEK_SET)
-                } catch (error: ErrnoException) {
+                } catch (error: Exception) {
                     fail(error)
                     return@also
                 }
                 state = Player.STATE_BUFFERING
             }
-            nativePlayer.volume = 100
+            updateAudioVolume(nativePlayer)
             nativePlayer.play()
         } else if (renderedFrame) {
             nativePlayer.pause()
@@ -246,7 +309,11 @@ internal class VlcVideoPlayer(
             try {
                 library?.release()
             } finally {
-                descriptor?.close()
+                try {
+                    audioDescriptor?.close()
+                } finally {
+                    descriptor?.close()
+                }
             }
         }
     }
@@ -258,7 +325,7 @@ internal class VlcVideoPlayer(
         nativePlayer.attachViews(view, null, false, false)
         updateScale()
         // LibVLC needs to run the decoder to display a frame in a paused preview.
-        if (!shouldPlay) nativePlayer.volume = 0
+        updateAudioVolume(nativePlayer)
         nativePlayer.play()
         if (!renderedFrame) handler.post(checkFirstFrame)
     }
@@ -280,15 +347,23 @@ internal class VlcVideoPlayer(
             MediaPlayer.Event.Playing, MediaPlayer.Event.Paused -> {
                 state = Player.STATE_READY
                 applySubtitleSelection(nativePlayer)
-                onSubtitleTracksChanged?.invoke()
+                applyAudioSelection(nativePlayer)
+                if (event.type == MediaPlayer.Event.Playing) attachExternalAudio(nativePlayer)
+                if (event.type == MediaPlayer.Event.Paused && shouldPlay) nativePlayer.play()
                 if (parameters.speed != 1f) nativePlayer.setRate(parameters.speed)
-                if (event.type == MediaPlayer.Event.Playing && !shouldPlay && !renderedFrame) nativePlayer.volume = 0
                 applyPendingSeek()
+                updateAudioVolume(nativePlayer)
+                onMediaTracksChanged?.invoke()
             }
             MediaPlayer.Event.SeekableChanged -> applyPendingSeek()
             MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> {
-                if (event.type != MediaPlayer.Event.ESSelected) applySubtitleSelection(nativePlayer)
-                onSubtitleTracksChanged?.invoke()
+                if (event.type != MediaPlayer.Event.ESSelected) {
+                    applySubtitleSelection(nativePlayer)
+                    applyAudioSelection(nativePlayer)
+                }
+                applyPendingSeek()
+                updateAudioVolume(nativePlayer)
+                onMediaTracksChanged?.invoke()
             }
             MediaPlayer.Event.LengthChanged -> durationMs = event.lengthChanged
             MediaPlayer.Event.Vout -> Unit
@@ -299,10 +374,15 @@ internal class VlcVideoPlayer(
         invalidateState()
     }
 
+    private fun updateAudioVolume(nativePlayer: MediaPlayer) {
+        val volume = if (shouldPlay && (externalAudio == null || externalAudioSelected)) 100 else 0
+        if (nativePlayer.volume != volume) nativePlayer.volume = volume
+    }
+
     private fun applyPendingSeek() {
         val position = pendingSeek ?: return
         val nativePlayer = player ?: return
-        if (nativePlayer.isSeekable) {
+        if (nativePlayer.isSeekable && (externalAudio == null || externalAudioSelected)) {
             pendingSeek = null
             nativePlayer.setTime(position)
         }

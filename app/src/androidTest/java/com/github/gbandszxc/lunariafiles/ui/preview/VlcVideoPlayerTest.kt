@@ -20,12 +20,14 @@ import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
+import java.nio.file.Files
 
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
@@ -42,6 +44,63 @@ class VlcVideoPlayerTest {
     @Test
     fun hevc_main10_buffers_a_frame_and_seeks_over_range_reads() {
         verifyPlayback("hevc-main10.mkv")
+    }
+
+    @Test
+    fun externalAudioSelectsOnASeekableSourceWhileVideoRemainsPaused() {
+        val activity = composeRule.activity
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val root = Files.createTempDirectory(activity.cacheDir.toPath(), "vlc-audio-").toFile()
+        try {
+            // Use proxy file descriptors with range reads for both inputs, as for SMB.
+            val source = object : FileSource by LocalFileSource(root) {}
+            fun stream(name: String, kind: FileKind): StreamingMedia {
+                val file = File(root, name)
+                assets.open("video/$name").use { input -> file.outputStream().use { input.copyTo(it) } }
+                return StreamingMedia(source, FileItem(name, FileHandle(source.key, source.kind, name), kind, file.length(), null))
+            }
+            val video = stream("audio-tracks.mkv", FileKind.Video)
+            val audio = stream("audio-tracks.eng.flac", FileKind.Audio)
+            var firstFrame = false
+            val player = composeRule.runOnUiThread {
+                VlcVideoPlayer(activity, video, useExternalSubtitles = true, externalAudio = audio).apply {
+                    addListener(object : Player.Listener {
+                        override fun onRenderedFirstFrame() { firstFrame = true }
+                    })
+                }
+            }
+            try {
+                composeRule.setContent {
+                    AndroidView(
+                        factory = { VLCVideoLayout(it) },
+                        update = { player.attach(it, VideoScaleMode.Fit) },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                composeRule.runOnIdle {
+                    player.seekTo(10_000)
+                    player.prepare()
+                }
+                composeRule.waitUntil(8_000) {
+                    composeRule.runOnUiThread {
+                        player.playerError != null || firstFrame && player.externalAudioSelected && player.currentPosition >= 9_500
+                    }
+                }
+                composeRule.runOnIdle {
+                    assertNull(player.playerError)
+                    assertFalse(player.playWhenReady)
+                    assertEquals(2, player.embeddedAudioTracks.size)
+                    player.play()
+                }
+                composeRule.waitUntil(8_000) {
+                    composeRule.runOnUiThread { player.externalAudioSelected && player.currentPosition > 10_500 }
+                }
+            } finally {
+                composeRule.runOnUiThread { player.release() }
+            }
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     private fun verifyPlayback(name: String) {

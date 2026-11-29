@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -58,6 +59,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -70,6 +72,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,7 +81,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.isVisible
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -108,7 +110,8 @@ import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
-import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleMatch
+import com.github.gbandszxc.lunariafiles.domain.VideoSidecarMatch
+import com.github.gbandszxc.lunariafiles.domain.mediaTrackLanguage
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
@@ -807,7 +810,7 @@ fun VideoPreview(
     }
     state.error != null -> VideoErrorPanel(message = state.error, onBack = onBack, onRetry = onRetry)
     state.media != null -> VideoPlayer(
-        name, state.media, state.videoSubtitle, state.videoSubtitleMatches,
+        name, state.media, state.videoSubtitle, state.videoSubtitleMatches, state.videoAudioMatches,
         onPrevious, onNext, onBack, seekStepSeconds, decoderPreference,
     )
     else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -915,6 +918,9 @@ private data class VideoAttempt(
     val index: Int = 0,
     val positionMs: Long = 0,
     val playWhenReady: Boolean = true,
+    val audioFile: FileItem? = null,
+    val originalDecoderIndex: Int = 0,
+    val previousAudioFile: FileItem? = null,
 )
 
 @Composable
@@ -923,7 +929,8 @@ private fun VideoPlayer(
     name: String,
     media: StreamingMedia,
     automaticSubtitle: LoadedVideoSubtitle?,
-    subtitleMatches: List<VideoSubtitleMatch>,
+    subtitleMatches: List<VideoSidecarMatch>,
+    audioMatches: List<VideoSidecarMatch>,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onBack: () -> Unit,
@@ -941,7 +948,11 @@ private fun VideoPlayer(
 
     var selectedSubtitle by remember(media) { mutableStateOf<LoadedVideoSubtitle?>(null) }
     var requestedEmbeddedId by remember(media) { mutableStateOf<String?>(null) }
-    var showSubtitlePicker by remember(media) { mutableStateOf(false) }
+    var trackPicker by remember(media) { mutableStateOf<VideoTrackKind?>(null) }
+    var requestedAudioId by remember(media) { mutableStateOf<String?>(null) }
+    var manualAudioMatches by remember(media) { mutableStateOf(emptyList<VideoSidecarMatch>()) }
+    val availableAudioFiles = audioMatches + manualAudioMatches
+    var audioSwitchFailed by remember(media) { mutableStateOf(false) }
     val activeSubtitle = selectedSubtitle ?: automaticSubtitle.takeIf { requestedEmbeddedId == null }
     val subtitle = activeSubtitle?.content
     val plainCues = (subtitle as? ExternalVideoSubtitle.Plain)?.cues.orEmpty()
@@ -961,13 +972,13 @@ private fun VideoPlayer(
     var currentAttempt by remember(media, decoderPreference) { mutableStateOf(VideoAttempt()) }
     val attempt = currentAttempt
     val decoder = decoders[attempt.index]
+    val externalAudio = remember(media, attempt.audioFile) { attempt.audioFile?.let { StreamingMedia(media.source, it) } }
     val readVlcSubtitles = decoder == VideoDecoder.Vlc &&
         media.item.name.substringAfterLast('.').lowercase(Locale.ROOT) in setOf("mkv", "webm")
     val player: Player = remember(media, decoderPreference, attempt) {
         when (decoder) {
-            VideoDecoder.Vlc -> VlcVideoPlayer(context, media, useExternalSubtitles = subtitle != null || readVlcSubtitles)
-            else -> createMediaCodecVideoPlayer(context, media, decoder, assSubtitles)
-                .apply { setMediaItem(MediaItem.fromUri(media.uri)) }
+            VideoDecoder.Vlc -> VlcVideoPlayer(context, media, subtitle != null || readVlcSubtitles, externalAudio)
+            else -> createMediaCodecVideoPlayer(context, media, decoder, assSubtitles, externalAudio)
         }
     }
     var playing by remember { mutableStateOf(false) }
@@ -985,8 +996,12 @@ private fun VideoPlayer(
     var embeddedCues by remember(textPlayer) { mutableStateOf(CueGroup.EMPTY_TIME_ZERO) }
     var readerFailed by remember(subtitleReader) { mutableStateOf(false) }
     var readerReady by remember(subtitleReader) { mutableStateOf(false) }
-    var vlcTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoSubtitle>()) }
+    var mediaTracks by remember(player) { mutableStateOf(Tracks.EMPTY) }
+    var vlcTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoTrack>()) }
     var vlcSelectedId by remember(player) { mutableStateOf<String?>(null) }
+    var vlcAudioTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoTrack>()) }
+    var vlcSelectedAudioId by remember(player) { mutableStateOf<String?>(null) }
+    var vlcExternalAudioSelected by remember(player) { mutableStateOf(false) }
     var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
     var controlsVisible by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
@@ -1002,6 +1017,7 @@ private fun VideoPlayer(
     val modeFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
+    val audioFocus = remember { FocusRequester() }
     val subtitleFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
     val lastControlsButton = remember { mutableStateOf(playFocus) }
@@ -1009,12 +1025,40 @@ private fun VideoPlayer(
     fun retryOrShowError(message: String) {
         if (currentAttempt != attempt) return
         val next = attempt.index + 1
+        val resumePlaying = player.playWhenReady
+        val resumePosition = if (!resumePlaying && externalAudio != null && player is VlcVideoPlayer && !player.externalAudioSelected) {
+            attempt.positionMs
+        } else player.currentPosition
         if (next in decoders.indices) {
-            currentAttempt = VideoAttempt(next, player.currentPosition, player.playWhenReady)
+            currentAttempt = attempt.copy(index = next, positionMs = resumePosition, playWhenReady = resumePlaying)
+            player.pause()
+        } else if (attempt.audioFile != null) {
+            currentAttempt = VideoAttempt(
+                index = attempt.originalDecoderIndex,
+                positionMs = resumePosition,
+                playWhenReady = resumePlaying,
+                audioFile = attempt.previousAudioFile,
+                originalDecoderIndex = attempt.originalDecoderIndex,
+            )
+            audioSwitchFailed = true
             player.pause()
         } else {
             error = message
             player.stop()
+        }
+    }
+
+    fun switchExternalAudio(file: FileItem?, previousFile: FileItem? = null) {
+        val originalDecoder = if (attempt.audioFile == null) attempt.index else attempt.originalDecoderIndex
+        currentAttempt = VideoAttempt(attempt.index, player.currentPosition, player.playWhenReady, file, originalDecoder, previousFile)
+        audioSwitchFailed = false
+        player.pause()
+    }
+
+    LaunchedEffect(audioSwitchFailed) {
+        if (audioSwitchFailed) {
+            delay(3_500)
+            audioSwitchFailed = false
         }
     }
 
@@ -1025,8 +1069,13 @@ private fun VideoPlayer(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                mediaTracks = tracks
                 if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
                     retryOrShowError("当前设备无法解码此视频")
+                } else if (externalAudio != null && tracks.containsType(C.TRACK_TYPE_VIDEO) &&
+                    tracks.videoTracks(C.TRACK_TYPE_AUDIO, merged = true).none { it.isSidecar }
+                ) {
+                    retryOrShowError("外挂音轨无法播放")
                 }
             }
 
@@ -1037,6 +1086,7 @@ private fun VideoPlayer(
             override fun onPlayerError(playbackError: PlaybackException) {
                 if (currentAttempt != attempt) return
                 when {
+                    externalAudio != null -> retryOrShowError("外挂音轨无法播放")
                     player is VlcVideoPlayer -> retryOrShowError("无法播放此视频，请检查文件或网络连接")
                     player is ExoPlayer && player.canRetryVideoWithAnotherDecoder(playbackError) ->
                         retryOrShowError(playbackErrorMessage(playbackError))
@@ -1054,16 +1104,48 @@ private fun VideoPlayer(
         videoSize = VideoSize.UNKNOWN
         player.addListener(listener)
         if (player is VlcVideoPlayer) {
-            player.onSubtitleTracksChanged = {
+            player.onMediaTracksChanged = {
                 vlcTracks = player.subtitleTracks
                 vlcSelectedId = player.selectedSubtitleId
+                vlcAudioTracks = player.embeddedAudioTracks
+                vlcSelectedAudioId = player.selectedAudioId
+                vlcExternalAudioSelected = player.externalAudioSelected
             }
+            player.selectAudioTrack(requestedAudioId)
         }
+        if (player is ExoPlayer && externalAudio != null) player.volume = 0f
         player.playWhenReady = attempt.playWhenReady
         player.setPlaybackSpeed(speed)
         if (attempt.positionMs > 0) player.seekTo(attempt.positionMs)
         player.prepare()
         onDispose { player.removeListener(listener); player.release() }
+    }
+
+    val mergedAudio = player is ExoPlayer && externalAudio != null
+    val systemAudioTracks = remember(mediaTracks, mergedAudio) { mediaTracks.videoTracks(C.TRACK_TYPE_AUDIO, mergedAudio) }
+    val playbackAudioTrack = systemAudioTracks.firstOrNull { it.selected }
+    val requestedSystemAudio = if (mergedAudio) systemAudioTracks.firstOrNull { it.isSidecar }
+        else systemAudioTracks.firstOrNull { it.id == requestedAudioId }
+    val externalAudioSelected = if (player is VlcVideoPlayer) vlcExternalAudioSelected else playbackAudioTrack?.isSidecar == true
+    val audioChoices = remember(systemAudioTracks, vlcAudioTracks) {
+        if (player is VlcVideoPlayer) vlcAudioTracks else systemAudioTracks.filterNot { it.isSidecar }
+            .mapIndexed { index, track -> track.choice(index + 1, "音轨") }
+    }
+    val actualAudioId = if (externalAudio != null) null else if (player is VlcVideoPlayer) vlcSelectedAudioId else playbackAudioTrack?.id
+    LaunchedEffect(player, requestedSystemAudio, requestedAudioId) {
+        when (player) {
+            is VlcVideoPlayer -> player.selectAudioTrack(requestedAudioId)
+            is ExoPlayer -> player.selectVideoTrack(C.TRACK_TYPE_AUDIO, requestedSystemAudio)
+        }
+    }
+    LaunchedEffect(player, externalAudioSelected) {
+        if (externalAudio == null) return@LaunchedEffect
+        if (externalAudioSelected) {
+            if (player is ExoPlayer) player.volume = 1f
+        } else {
+            delay(12_000)
+            retryOrShowError("外挂音轨无法播放")
+        }
     }
     val hasExternalSubtitle = plainCues.isNotEmpty() || (styledScript != null && sidecarTrack != null)
     DisposableEffect(textPlayer) {
@@ -1096,13 +1178,14 @@ private fun VideoPlayer(
             subtitleReader?.release()
         }
     }
-    val availableTextTracks = remember(textTracks, readerFailed) {
-        if (readerFailed) emptyList() else textTracks.subtitleTracks()
+    val mergedText = mergedAudio && subtitleReader == null
+    val availableTextTracks = remember(textTracks, readerFailed, mergedText) {
+        if (readerFailed) emptyList() else textTracks.videoTracks(C.TRACK_TYPE_TEXT, mergedText)
     }
     val readerPending = subtitleReader != null && textTracks == Tracks.EMPTY && !readerReady && !readerFailed
     val useVlcSubtitles = player is VlcVideoPlayer && !readerPending && availableTextTracks.isEmpty()
     val embeddedChoices = remember(availableTextTracks, vlcTracks, useVlcSubtitles) {
-        if (useVlcSubtitles) vlcTracks else availableTextTracks.mapIndexed { index, track -> track.choice(index + 1) }
+        if (useVlcSubtitles) vlcTracks else availableTextTracks.mapIndexed { index, track -> track.choice(index + 1, "字幕轨") }
     }
     val requestedTextTrack = availableTextTracks.firstOrNull { it.id == requestedEmbeddedId }
     val currentTextTrack = availableTextTracks.firstOrNull { it.selected }
@@ -1111,7 +1194,7 @@ private fun VideoPlayer(
         if (textPlayer == null) return@LaunchedEffect
         val switchingTrack = requestedTextTrack != null && !requestedTextTrack.selected
         if (switchingTrack) embeddedCues = CueGroup.EMPTY_TIME_ZERO
-        textPlayer.selectSubtitleTrack(requestedTextTrack)
+        textPlayer.selectVideoTrack(C.TRACK_TYPE_TEXT, requestedTextTrack)
         // Re-render the current cue even when the playback clock is paused.
         if (subtitleReader == null && switchingTrack && requestedTextTrack.format.codecs != MimeTypes.TEXT_SSA &&
             !player.playWhenReady && textPlayer.isCurrentMediaItemSeekable
@@ -1173,7 +1256,7 @@ private fun VideoPlayer(
     val embeddedTrackIsCurrent = currentTextTrack != null &&
         (requestedTextTrack == null || requestedTextTrack.id == currentTextTrack.id)
     val assTrack = if (hasExternalSubtitle) sidecarTrack else if (embeddedTrackIsCurrent) {
-        assSubtitles.selectEmbedded(currentTextTrack.format)
+        assSubtitles.selectEmbedded(currentTextTrack.format, mergedText)
     } else null
     val subtitleText = plainCues.lastOrNull { position >= it.startMs && position < it.endMs }?.text
     val effectiveScaleMode = effectiveVideoScaleMode(scaleMode, videoSize)
@@ -1256,12 +1339,16 @@ private fun VideoPlayer(
                 lineHeight = 32.sp,
             )
         }
-        val notice = error ?: if (isEnded) "播放结束，按确认键重播" else null
+        val notice = error ?: when {
+            audioSwitchFailed -> "外挂音轨无法播放，已恢复视频播放"
+            isEnded -> "播放结束，按确认键重播"
+            else -> null
+        }
         if (notice == null && !renderedFrame) {
             Box(Modifier.align(Alignment.Center)) { TvSpinner(size = PreviewSpinnerSize) }
         }
         if (notice != null) {
-            val failed = error != null
+            val failed = error != null || audioSwitchFailed
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -1296,7 +1383,7 @@ private fun VideoPlayer(
                             ),
                         )
                         .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                 ) {
                     TvActionButton(
                         icon = TvIcons.ArrowLeft,
@@ -1307,40 +1394,61 @@ private fun VideoPlayer(
                             down = playFocus
                             up = FocusRequester.Cancel
                             left = FocusRequester.Cancel
-                            right = subtitleFocus
+                            right = audioFocus
                         },
                     )
                     Spacer(Modifier.width(TvSpacing.lg))
                     Text(
                         text = name,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).padding(top = TvSpacing.sm),
                         color = TvColors.TextPrimary,
                         style = TvType.sectionTitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val embedded = embeddedChoices.firstOrNull { it.id == actualEmbeddedId }
-                    if (activeSubtitle != null || embedded != null || embeddedChoices.isEmpty()) {
-                        Spacer(Modifier.width(TvSpacing.md))
-                        val language = subtitleMatches.firstOrNull { it.file.handle == activeSubtitle?.file?.handle }?.language
-                        TvChip(when {
-                            activeSubtitle != null -> language ?: "已加载字幕"
-                            embedded != null -> embedded.language ?: "内嵌字幕"
-                            else -> "未检测到字幕"
-                        })
+                    val embeddedAudio = audioChoices.firstOrNull { it.id == actualAudioId }
+                    val audioStatus = when {
+                        externalAudioSelected && externalAudio != null -> availableAudioFiles.trackStatus(externalAudio.item)
+                        externalAudio != null -> "加载中"
+                        embeddedAudio != null -> embeddedAudio.trackStatus(audioChoices)
+                        audioChoices.isEmpty() && ready -> "无音轨"
+                        else -> "自动"
+                    }
+                    val embeddedSubtitleChoice = embeddedChoices.firstOrNull { it.id == actualEmbeddedId }
+                    val subtitleStatus = when {
+                        activeSubtitle != null && hasExternalSubtitle -> subtitleMatches.trackStatus(activeSubtitle.file)
+                        activeSubtitle != null -> "加载中"
+                        embeddedSubtitleChoice != null -> embeddedSubtitleChoice.trackStatus(embeddedChoices)
+                        embeddedChoices.isNotEmpty() -> "未启用"
+                        else -> "无字幕"
                     }
                     Spacer(Modifier.width(TvSpacing.md))
-                    TvActionButton(
-                        icon = TvIcons.FileText,
-                        label = "字幕",
-                        onClick = { showSubtitlePicker = true },
-                        modifier = Modifier.focusRequester(subtitleFocus).focusProperties {
-                            left = backFocus
-                            right = infoFocus
-                            up = FocusRequester.Cancel
-                            down = playFocus
-                        },
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.xs)) {
+                        VideoTrackButton(
+                            icon = TvIcons.Music,
+                            label = "音轨",
+                            status = audioStatus,
+                            onClick = { trackPicker = VideoTrackKind.Audio },
+                            modifier = Modifier.focusRequester(audioFocus).focusProperties {
+                                left = backFocus
+                                right = subtitleFocus
+                                up = FocusRequester.Cancel
+                                down = playFocus
+                            },
+                        )
+                        VideoTrackButton(
+                            icon = TvIcons.FileText,
+                            label = "字幕",
+                            status = subtitleStatus,
+                            onClick = { trackPicker = VideoTrackKind.Subtitle },
+                            modifier = Modifier.focusRequester(subtitleFocus).focusProperties {
+                                left = audioFocus
+                                right = infoFocus
+                                up = FocusRequester.Cancel
+                                down = playFocus
+                            },
+                        )
+                    }
                     Spacer(Modifier.width(TvSpacing.sm))
                     TvActionButton(
                         icon = TvIcons.Info,
@@ -1385,7 +1493,30 @@ private fun VideoPlayer(
             }
         }
     }
-    if (showSubtitlePicker) {
+    if (trackPicker == VideoTrackKind.Audio) {
+        VideoTrackPickerDialog(
+            media = media,
+            kind = VideoTrackKind.Audio,
+            matches = availableAudioFiles,
+            active = externalAudio?.item?.handle?.takeIf { externalAudioSelected },
+            embeddedTracks = audioChoices,
+            activeEmbeddedId = actualAudioId,
+            onSelectEmbedded = { id ->
+                requestedAudioId = id
+                if (externalAudio != null) switchExternalAudio(null)
+                trackPicker = null
+            },
+            onSelectFile = { file ->
+                if (availableAudioFiles.none { it.file.handle == file.handle }) {
+                    manualAudioMatches = manualAudioMatches + VideoSidecarMatch(file, mediaTrackLanguage(file.name.substringBeforeLast('.')))
+                }
+                switchExternalAudio(file, externalAudio?.item?.takeIf { externalAudioSelected })
+                trackPicker = null
+            },
+            onDismiss = { trackPicker = null },
+        )
+    }
+    if (trackPicker == VideoTrackKind.Subtitle) {
         SubtitlePickerDialog(
             media = media,
             matches = subtitleMatches,
@@ -1395,13 +1526,13 @@ private fun VideoPlayer(
             onSelectEmbedded = { id ->
                 requestedEmbeddedId = id
                 selectedSubtitle = null
-                showSubtitlePicker = false
+                trackPicker = null
             },
             onSelect = { subtitle ->
                 selectedSubtitle = subtitle
-                showSubtitlePicker = false
+                trackPicker = null
             },
-            onDismiss = { showSubtitlePicker = false },
+            onDismiss = { trackPicker = null },
         )
     }
     if (showInfoDialog) {
@@ -1457,6 +1588,35 @@ private fun VideoPlayer(
                 extraMediaProperties = extraProps,
             ),
             onDismissRequest = { showInfoDialog = false },
+        )
+    }
+}
+
+private fun EmbeddedVideoTrack.trackStatus(choices: List<EmbeddedVideoTrack>): String =
+    language?.takeUnless { value -> choices.count { it.language == value } > 1 } ?: title
+
+private fun List<VideoSidecarMatch>.trackStatus(file: FileItem): String =
+    firstOrNull { it.file.handle == file.handle }?.language
+        ?.takeUnless { value -> count { it.language == value } > 1 }
+        ?: file.name.substringBeforeLast('.')
+
+@Composable
+private fun VideoTrackButton(icon: ImageVector, label: String, status: String, onClick: () -> Unit, modifier: Modifier) {
+    Column(Modifier.widthIn(max = 112.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        TvActionButton(
+            icon = icon,
+            label = label,
+            labelMode = TvLabelMode.Always,
+            onClick = onClick,
+            modifier = modifier.semantics { stateDescription = status },
+        )
+        Text(
+            text = status,
+            color = TvColors.TextSecondary,
+            style = TvType.caption,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = TvSpacing.xs, top = TvSpacing.xs, end = TvSpacing.xs),
         )
     }
 }

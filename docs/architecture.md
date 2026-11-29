@@ -142,7 +142,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 | 类型 | 实现方式 |
 |------|----------|
 | 图片 | Coil3 加载 `ImageModel`，加载期间显示当前照片的共享缩略图。最终失败时提供遥控器可操作的重试按钮 |
-| 视频 | Media3 ExoPlayer 系统解码与 LibVLC 软件回退，共用沉浸控制层，支持内封与外挂字幕、ASS/SSA 特效、倍速、seek 与六种画面模式；缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
+| 视频 | Media3 ExoPlayer 系统解码与 LibVLC 软件回退，共用沉浸控制层，支持内嵌与外挂音轨及字幕、ASS/SSA 特效、倍速、seek 与六种画面模式。缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
 | 音频 | Media3 ExoPlayer 播放，`MainViewModel` 持有会话级播放器；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
 | 文本 | `readPrefix` 读取前 1MB，UTF-8 解码，显示行号、自动换行和遥控器翻页 |
 
@@ -152,6 +152,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 - LibVLC 使用本机只读文件描述符或 Android 8.0 起可用的 SMB 代理文件描述符。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。Android 6.0–7.1 的 SMB 视频使用设备自带的解码器。
 - LibVLC 3.7.8 以 VideoLAN 发布的独立原生动态库随 APK 打包，授权文本位于 `assets/licenses/libvlc-lgpl-2.1.txt`。源码与构建来源参见 [libvlcjni](https://code.videolan.org/videolan/libvlcjni) 和 [VLC](https://code.videolan.org/videolan/vlc)。授权信息参见 [Maven 发布记录](https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.8/libvlc-all-3.7.8.pom)。
 - Matroska 解复用保留 ASS/SSA 轨的样式和时间戳，并交给 libass 生成独立字幕层。通过 Media3 的轨道选择接口切换内封字幕，菜单与同名外挂共用。视频回退到 LibVLC 时，独立读取器提供 Matroska 字幕轨并跟随视频时钟。读取器没有可用轨道时使用 LibVLC 的原生字幕轨。外挂 ASS/SSA 直接交给同一渲染层。样式字体与行内 `\fn` 统一为 APK 内嵌 MiSans，渲染分辨率上限为 1080p。渲染器来源为 [libass-android 0.5.1](https://github.com/peerless2012/libass-android/tree/v0.5.1)，原生依赖及授权见 `assets/licenses/ass-third-party.txt`。
+- 音轨复用字幕选择器和同名匹配规则。内嵌音轨直接通过当前引擎切换。选择外挂音轨时，Media3 合并独立音频源并选择其中的音轨，LibVLC 通过流式文件描述符挂载外部音频，音视频在引擎内同步。切换外挂音轨时沿用播放位置、播放状态和字幕选择。挂载失败时回退到可用音轨。
 - 编码支持弹窗查询与 Media3 播放器相同的系统解码器列表，分别回显硬解、软解的设备报告。
 
 ### 音频播放

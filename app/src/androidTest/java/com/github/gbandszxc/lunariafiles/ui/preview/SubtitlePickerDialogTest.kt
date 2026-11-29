@@ -2,11 +2,13 @@ package com.github.gbandszxc.lunariafiles.ui.preview
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -23,6 +25,7 @@ import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
 import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.matchVideoSubtitles
+import com.github.gbandszxc.lunariafiles.domain.matchVideoAudio
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
 import org.junit.Assert.assertEquals
@@ -171,6 +174,67 @@ class SubtitlePickerDialogTest {
             waitForText("播放")
         } finally {
             root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun switchesEmbeddedAndSidecarAudioWithoutResettingPausedVideoOrSubtitle() {
+        val root = File(composeRule.activity.cacheDir, "audio-tracks-${UUID.randomUUID()}")
+        try {
+            root.mkdirs()
+            val source = LocalFileSource(root)
+            val assets = InstrumentationRegistry.getInstrumentation().context.assets
+            fun fixture(name: String, kind: FileKind): FileItem {
+                val file = File(root, name)
+                assets.open("video/$name").use { input -> file.outputStream().use { input.copyTo(it) } }
+                return FileItem(name, FileHandle(source.key, source.kind, name), kind, file.length(), null)
+            }
+            val video = fixture("audio-tracks.mkv", FileKind.Video)
+            val sidecar = fixture("audio-tracks.eng.flac", FileKind.Audio)
+            val initialSubtitle = FileItem(
+                "audio-tracks.srt", FileHandle(source.key, source.kind, "audio-tracks.srt"), FileKind.Other, null, null,
+            )
+            val state = PreviewState(
+                media = StreamingMedia(source, video),
+                videoAudioMatches = matchVideoAudio(video, listOf(video, sidecar)),
+                videoSubtitle = LoadedVideoSubtitle(initialSubtitle, ExternalVideoSubtitle.Plain(listOf(TimedTextCue(0, 20_000, "示例字幕")))),
+            )
+            composeRule.setContent {
+                TvTheme { VideoPreview(video.name, state, onPrevious = {}, onNext = {}, onBack = {}, onRetry = {}) }
+            }
+
+            composeRule.onNodeWithContentDescription("视频预览，点击显示控制栏，左右滑动切换视频").performClick()
+            clickWhenVisible("暂停")
+            clickWhenVisible("+10 秒")
+            waitForText("00:10")
+            clickWhenVisible("字幕")
+            clickWhenVisible("CHT")
+            waitForTrackStatus("字幕", "繁体中文")
+            waitForTrackStatus("音轨", "日语")
+            clickWhenVisible("音轨")
+            clickWhenVisible("普通话")
+            waitForTrackStatus("音轨", "中文")
+            clickWhenVisible("音轨")
+            clickWhenVisible(sidecar.name)
+            waitForTrackStatus("音轨", "英语")
+            waitForTrackStatus("字幕", "繁体中文")
+            waitForText("00:10")
+            waitForText("播放")
+            clickWhenVisible("音轨")
+            composeRule.onNodeWithContentDescription(sidecar.name).assertIsSelected().assertIsFocused()
+            clickWhenVisible("普通话")
+            waitForTrackStatus("音轨", "中文")
+            waitForText("00:10")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun waitForTrackStatus(action: String, status: String) {
+        composeRule.waitUntil(8_000) {
+            composeRule.onAllNodesWithContentDescription(action).fetchSemanticsNodes().any {
+                it.config.getOrNull(SemanticsProperties.StateDescription) == status
+            }
         }
     }
 

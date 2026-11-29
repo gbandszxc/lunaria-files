@@ -67,7 +67,10 @@ internal class AssSubtitles(private val resources: Resources) {
     }
 
     @Synchronized
-    fun selectEmbedded(format: Format?): AssTrack? = embeddedTracks[format?.takeIf { it.codecs == MimeTypes.TEXT_SSA }?.id]
+    fun selectEmbedded(format: Format?, merged: Boolean): AssTrack? {
+        val id = format?.takeIf { it.codecs == MimeTypes.TEXT_SSA }?.id ?: return null
+        return embeddedTracks[if (merged) id.removePrefix("0:") else id]
+    }
 
     @Synchronized
     fun sidecar(script: String): AssTrack? {

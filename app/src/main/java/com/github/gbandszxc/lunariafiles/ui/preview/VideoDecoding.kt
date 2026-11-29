@@ -12,6 +12,9 @@ import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.FilteringMediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.domain.FileSourceDataSource
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
@@ -41,6 +44,7 @@ internal fun createMediaCodecVideoPlayer(
     media: StreamingMedia,
     decoder: VideoDecoder,
     assSubtitles: AssSubtitles,
+    externalAudio: StreamingMedia?,
 ): ExoPlayer {
     val renderers = DefaultRenderersFactory(context)
         .setEnableDecoderFallback(true)
@@ -52,9 +56,16 @@ internal fun createMediaCodecVideoPlayer(
                 codecs
             }
         }
-    return ExoPlayer.Builder(context, renderers)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(FileSourceDataSource.Factory(media), assSubtitles.extractorsFactory()))
-        .build()
+    val video = DefaultMediaSourceFactory(FileSourceDataSource.Factory(media), assSubtitles.extractorsFactory())
+        .createMediaSource(MediaItem.fromUri(media.uri))
+    val source = if (externalAudio == null) video else {
+        val audio = DefaultMediaSourceFactory(
+            FileSourceDataSource.Factory(externalAudio),
+            DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true),
+        ).createMediaSource(MediaItem.fromUri(externalAudio.uri))
+        MergingMediaSource(true, video, FilteringMediaSource(audio, C.TRACK_TYPE_AUDIO))
+    }
+    return ExoPlayer.Builder(context, renderers).build().apply { setMediaSource(source) }
 }
 
 /** VLC plays video and audio while the Matroska extractor supplies subtitle tracks. */

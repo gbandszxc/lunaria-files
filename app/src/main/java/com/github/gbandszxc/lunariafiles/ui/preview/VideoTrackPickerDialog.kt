@@ -43,7 +43,8 @@ import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleFormat
-import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleMatch
+import com.github.gbandszxc.lunariafiles.domain.VideoSidecarMatch
+import com.github.gbandszxc.lunariafiles.domain.isVideoAudioSidecar
 import com.github.gbandszxc.lunariafiles.domain.readVideoSubtitle
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
@@ -61,18 +62,45 @@ internal fun SubtitlePickerDialog(
     media: StreamingMedia,
     onSelect: (LoadedVideoSubtitle) -> Unit,
     onDismiss: () -> Unit,
-    matches: List<VideoSubtitleMatch> = emptyList(),
+    matches: List<VideoSidecarMatch> = emptyList(),
     active: FileHandle? = null,
-    embeddedTracks: List<EmbeddedVideoSubtitle> = emptyList(),
+    embeddedTracks: List<EmbeddedVideoTrack> = emptyList(),
     activeEmbeddedId: String? = null,
     onSelectEmbedded: (String) -> Unit = {},
+) {
+    VideoTrackPickerDialog(
+        media = media,
+        kind = VideoTrackKind.Subtitle,
+        matches = matches,
+        active = active,
+        embeddedTracks = embeddedTracks,
+        activeEmbeddedId = activeEmbeddedId,
+        onSelectEmbedded = onSelectEmbedded,
+        onSelectFile = { onSelect(LoadedVideoSubtitle(it, readVideoSubtitle(media.source, it.handle.path))) },
+        onDismiss = onDismiss,
+    )
+}
+
+internal enum class VideoTrackKind(val label: String) { Audio("音轨"), Subtitle("字幕") }
+
+@Composable
+internal fun VideoTrackPickerDialog(
+    media: StreamingMedia,
+    kind: VideoTrackKind,
+    matches: List<VideoSidecarMatch>,
+    active: FileHandle?,
+    embeddedTracks: List<EmbeddedVideoTrack>,
+    activeEmbeddedId: String?,
+    onSelectEmbedded: (String) -> Unit,
+    onSelectFile: suspend (FileItem) -> Unit,
+    onDismiss: () -> Unit,
 ) {
     val source = media.source
     val context = LocalContext.current
     var browsing by remember { mutableStateOf(false) }
     val hasChoices = matches.isNotEmpty() || embeddedTracks.isNotEmpty()
     val showChoices = hasChoices && !browsing
-    val matchedFiles = remember(matches) { matches.map(VideoSubtitleMatch::file) }
+    val matchedFiles = remember(matches) { matches.map(VideoSidecarMatch::file) }
     val languages = remember(matches) { matches.associate { it.file.handle to it.language } }
     var path by remember { mutableStateOf(media.item.handle.path.substringBeforeLast('/', "")) }
     var selected by remember(path, showChoices) { mutableStateOf<FileItem?>(null) }
@@ -89,7 +117,10 @@ internal fun SubtitlePickerDialog(
         if (showChoices) return@LaunchedEffect
         try {
             entries = source.list(path).filter {
-                it.kind == FileKind.Directory || VideoSubtitleFormat.fromName(it.name) != null
+                it.kind == FileKind.Directory || when (kind) {
+                    VideoTrackKind.Audio -> it.isVideoAudioSidecar()
+                    VideoTrackKind.Subtitle -> VideoSubtitleFormat.fromName(it.name) != null
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -99,19 +130,16 @@ internal fun SubtitlePickerDialog(
     }
     LaunchedEffect(selected) {
         val item = selected ?: return@LaunchedEffect
-        val cues = try {
-            readVideoSubtitle(source, item.handle.path)
+        try {
+            onSelectFile(item)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (invalid: IllegalArgumentException) {
-            selectionError = invalid.message ?: "字幕格式无效"
-            null
+            selectionError = invalid.message ?: "${kind.label}格式无效"
         } catch (_: Exception) {
-            selectionError = "无法读取字幕文件"
-            null
+            selectionError = "无法读取${kind.label}文件"
         }
         selected = null
-        if (cues != null) onSelect(LoadedVideoSubtitle(item, cues))
     }
 
     val firstEntryFocus = remember { FocusRequester() }
@@ -123,8 +151,8 @@ internal fun SubtitlePickerDialog(
         onDismissRequest = {
             if (browsing && hasChoices) browsing = false else onDismiss()
         },
-        title = "选择字幕",
-        icon = TvIcons.FileText,
+        title = "选择${kind.label}",
+        icon = if (kind == VideoTrackKind.Audio) TvIcons.Music else TvIcons.FileText,
         content = {
             if (!showChoices) {
                 Text(
@@ -157,7 +185,10 @@ internal fun SubtitlePickerDialog(
                 files == null -> Box(Modifier.fillMaxWidth().padding(TvSpacing.sm), contentAlignment = Alignment.Center) {
                     TvSpinner(size = 24.dp)
                 }
-                files.isEmpty() && tracks.isEmpty() -> PickerMessage("此目录没有子目录或 ASS、SSA、SRT 字幕")
+                files.isEmpty() && tracks.isEmpty() -> PickerMessage(when (kind) {
+                    VideoTrackKind.Audio -> "此目录没有子目录或音轨文件"
+                    VideoTrackKind.Subtitle -> "此目录没有子目录或 ASS、SSA、SRT 字幕"
+                })
                 else -> key(path, needsLocalAccess, showChoices) {
                     LazyColumn(
                         Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -165,7 +196,7 @@ internal fun SubtitlePickerDialog(
                         contentPadding = PaddingValues(horizontal = TvSpacing.xs),
                         verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
                     ) {
-                        if (tracks.isNotEmpty()) item(key = "embedded-group") { SubtitleGroupLabel("内嵌字幕") }
+                        if (tracks.isNotEmpty()) item(key = "embedded-group") { TrackGroupLabel("内嵌${kind.label}") }
                         itemsIndexed(tracks, key = { _, track -> "track:${track.id}" }) { index, track ->
                             val isActive = track.id == activeEmbeddedId
                             TvMenuItem(
@@ -181,7 +212,7 @@ internal fun SubtitlePickerDialog(
                                 onClick = { if (isActive) onDismiss() else onSelectEmbedded(track.id) },
                             )
                         }
-                        if (showChoices && files.isNotEmpty()) item(key = "sidecar-group") { SubtitleGroupLabel("外挂字幕") }
+                        if (showChoices && files.isNotEmpty()) item(key = "sidecar-group") { TrackGroupLabel("外挂${kind.label}") }
                         itemsIndexed(files, key = { _, item -> "file:${item.handle.path}" }) { index, item ->
                             val isDirectory = item.kind == FileKind.Directory
                             val isActive = !isDirectory && item.handle == active
@@ -191,6 +222,7 @@ internal fun SubtitlePickerDialog(
                                     isDirectory -> TvIcons.Folder
                                     isActive -> TvIcons.Check
                                     showChoices -> null
+                                    kind == VideoTrackKind.Audio -> TvIcons.Music
                                     else -> TvIcons.FileText
                                 },
                                 label = item.name,
@@ -220,7 +252,7 @@ internal fun SubtitlePickerDialog(
                 }
             }
             selectionError?.let { PickerMessage(it, error = true) }
-            if (selected != null) PickerMessage("正在加载字幕…")
+            if (selected != null) PickerMessage("正在加载${kind.label}…")
             LaunchedEffect(path, files, tracks, directoryError, needsLocalAccess, showChoices) {
                 val target = when {
                     tracks.isNotEmpty() || !files.isNullOrEmpty() -> firstEntryFocus
@@ -255,7 +287,7 @@ internal fun SubtitlePickerDialog(
             if (hasChoices) {
                 TvActionButton(
                     icon = null,
-                    label = if (showChoices) "浏览文件" else "字幕列表",
+                    label = if (showChoices) "浏览文件" else "${kind.label}列表",
                     labelMode = TvLabelMode.Always,
                     onClick = { browsing = showChoices },
                 )
@@ -272,7 +304,7 @@ internal fun SubtitlePickerDialog(
 }
 
 @Composable
-private fun SubtitleGroupLabel(label: String) {
+private fun TrackGroupLabel(label: String) {
     Text(
         text = label,
         modifier = Modifier.padding(start = TvSpacing.md, top = TvSpacing.xs).semantics { heading() },

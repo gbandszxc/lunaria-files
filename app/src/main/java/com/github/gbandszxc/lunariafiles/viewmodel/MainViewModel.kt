@@ -22,7 +22,8 @@ import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
-import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleMatch
+import com.github.gbandszxc.lunariafiles.domain.VideoSidecarMatch
+import com.github.gbandszxc.lunariafiles.domain.matchVideoAudio
 import com.github.gbandszxc.lunariafiles.domain.matchVideoSubtitles
 import com.github.gbandszxc.lunariafiles.domain.readVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.ImageModel
@@ -97,7 +98,8 @@ data class PreviewState(
     val media: StreamingMedia? = null,
     val timedText: List<TimedTextCue> = emptyList(),
     val videoSubtitle: LoadedVideoSubtitle? = null,
-    val videoSubtitleMatches: List<VideoSubtitleMatch> = emptyList(),
+    val videoSubtitleMatches: List<VideoSidecarMatch> = emptyList(),
+    val videoAudioMatches: List<VideoSidecarMatch> = emptyList(),
     val cover: File? = null,
     val lyricsLoading: Boolean = false,
     val lyricsSource: String? = null,
@@ -818,7 +820,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         previewJob?.cancel()
         _state.update { it.copy(screen = screen, previewItems = items, preview = PreviewState(loading = true)) }
         previewJob = viewModelScope.launch {
-            val matches = matchVideoSubtitles(item, _state.value.browser.items)
+            val siblings = _state.value.browser.items
+            val matches = matchVideoSubtitles(item, siblings)
             val subtitle = matches.firstNotNullOfOrNull { (file) ->
                 try {
                     LoadedVideoSubtitle(file, readVideoSubtitle(source, file.handle.path))
@@ -833,6 +836,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     media = StreamingMedia(source, item),
                     videoSubtitle = subtitle,
                     videoSubtitleMatches = matches,
+                    videoAudioMatches = matchVideoAudio(item, siblings),
                 ))
             }
         }
