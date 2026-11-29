@@ -51,6 +51,7 @@ fun FileInfoDialog(
     info: FileInfoModel?,
     onDismissRequest: () -> Unit,
     loading: Boolean = false,
+    currentProperties: List<FileProperty> = emptyList(),
 ) {
     if (!visible || info == null) return
     val closeFocus = remember { FocusRequester() }
@@ -119,6 +120,10 @@ fun FileInfoDialog(
                         .testTag("file-info-content"),
                     verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
                 ) {
+                    if (currentProperties.isNotEmpty()) {
+                        PropertySection("当前信息", currentProperties)
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(TvColors.Divider))
+                    }
                     PropertySection("基本信息", info.basicProperties)
 
                     if (loading) {

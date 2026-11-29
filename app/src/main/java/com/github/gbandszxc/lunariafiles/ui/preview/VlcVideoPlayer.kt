@@ -167,6 +167,7 @@ internal class VlcVideoPlayer(
                     if (track.id != selected) continue
                     return Format.Builder()
                         .setSampleMimeType(track.codec?.trim()?.let { "audio/$it" })
+                        .setAverageBitrate(track.bitrate)
                         .setChannelCount(track.channels)
                         .setSampleRate(track.rate)
                         .build()

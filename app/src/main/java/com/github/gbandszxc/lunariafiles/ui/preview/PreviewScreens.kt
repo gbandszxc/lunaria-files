@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -59,7 +58,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -72,7 +70,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,6 +78,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.isVisible
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -973,12 +971,13 @@ private fun VideoPlayer(
     val attempt = currentAttempt
     val decoder = decoders[attempt.index]
     val externalAudio = remember(media, attempt.audioFile) { attempt.audioFile?.let { StreamingMedia(media.source, it) } }
+    val trackBitrates = remember(media, decoderPreference, attempt) { VideoTrackBitrates() }
     val readVlcSubtitles = decoder == VideoDecoder.Vlc &&
         media.item.name.substringAfterLast('.').lowercase(Locale.ROOT) in setOf("mkv", "webm")
     val player: Player = remember(media, decoderPreference, attempt) {
         when (decoder) {
             VideoDecoder.Vlc -> VlcVideoPlayer(context, media, subtitle != null || readVlcSubtitles, externalAudio)
-            else -> createMediaCodecVideoPlayer(context, media, decoder, assSubtitles, externalAudio)
+            else -> createMediaCodecVideoPlayer(context, media, decoder, assSubtitles, externalAudio, trackBitrates)
         }
     }
     var playing by remember { mutableStateOf(false) }
@@ -1383,7 +1382,7 @@ private fun VideoPlayer(
                             ),
                         )
                         .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
-                    verticalAlignment = Alignment.Top,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TvActionButton(
                         icon = TvIcons.ArrowLeft,
@@ -1400,55 +1399,36 @@ private fun VideoPlayer(
                     Spacer(Modifier.width(TvSpacing.lg))
                     Text(
                         text = name,
-                        modifier = Modifier.weight(1f).padding(top = TvSpacing.sm),
+                        modifier = Modifier.weight(1f),
                         color = TvColors.TextPrimary,
                         style = TvType.sectionTitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val embeddedAudio = audioChoices.firstOrNull { it.id == actualAudioId }
-                    val audioStatus = when {
-                        externalAudioSelected && externalAudio != null -> availableAudioFiles.trackStatus(externalAudio.item)
-                        externalAudio != null -> "加载中"
-                        embeddedAudio != null -> embeddedAudio.trackStatus(audioChoices)
-                        audioChoices.isEmpty() && ready -> "无音轨"
-                        else -> "自动"
-                    }
-                    val embeddedSubtitleChoice = embeddedChoices.firstOrNull { it.id == actualEmbeddedId }
-                    val subtitleStatus = when {
-                        activeSubtitle != null && hasExternalSubtitle -> subtitleMatches.trackStatus(activeSubtitle.file)
-                        activeSubtitle != null -> "加载中"
-                        embeddedSubtitleChoice != null -> embeddedSubtitleChoice.trackStatus(embeddedChoices)
-                        embeddedChoices.isNotEmpty() -> "未启用"
-                        else -> "无字幕"
-                    }
                     Spacer(Modifier.width(TvSpacing.md))
-                    Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.xs)) {
-                        VideoTrackButton(
-                            icon = TvIcons.Music,
-                            label = "音轨",
-                            status = audioStatus,
-                            onClick = { trackPicker = VideoTrackKind.Audio },
-                            modifier = Modifier.focusRequester(audioFocus).focusProperties {
-                                left = backFocus
-                                right = subtitleFocus
-                                up = FocusRequester.Cancel
-                                down = playFocus
-                            },
-                        )
-                        VideoTrackButton(
-                            icon = TvIcons.FileText,
-                            label = "字幕",
-                            status = subtitleStatus,
-                            onClick = { trackPicker = VideoTrackKind.Subtitle },
-                            modifier = Modifier.focusRequester(subtitleFocus).focusProperties {
-                                left = audioFocus
-                                right = infoFocus
-                                up = FocusRequester.Cancel
-                                down = playFocus
-                            },
-                        )
-                    }
+                    TvActionButton(
+                        icon = TvIcons.Music,
+                        label = "音轨",
+                        onClick = { trackPicker = VideoTrackKind.Audio },
+                        modifier = Modifier.focusRequester(audioFocus).focusProperties {
+                            left = backFocus
+                            right = subtitleFocus
+                            up = FocusRequester.Cancel
+                            down = playFocus
+                        },
+                    )
+                    Spacer(Modifier.width(TvSpacing.sm))
+                    TvActionButton(
+                        icon = TvIcons.FileText,
+                        label = "字幕",
+                        onClick = { trackPicker = VideoTrackKind.Subtitle },
+                        modifier = Modifier.focusRequester(subtitleFocus).focusProperties {
+                            left = audioFocus
+                            right = infoFocus
+                            up = FocusRequester.Cancel
+                            down = playFocus
+                        },
+                    )
                     Spacer(Modifier.width(TvSpacing.sm))
                     TvActionButton(
                         icon = TvIcons.Info,
@@ -1536,6 +1516,58 @@ private fun VideoPlayer(
         )
     }
     if (showInfoDialog) {
+        val videoFormat = when (player) {
+            is ExoPlayer -> player.videoFormat
+            is VlcVideoPlayer -> player.videoFormat
+            else -> null
+        }
+        val audioFormat = when (player) {
+            is ExoPlayer -> player.audioFormat
+            is VlcVideoPlayer -> player.audioFormat
+            else -> null
+        }
+        val selectedVideo = mediaTracks.videoTracks(C.TRACK_TYPE_VIDEO, mergedAudio).firstOrNull { it.selected }
+        val currentPosition by rememberUpdatedState(position)
+        val measuredRates by produceState<Pair<Long?, Long?>>(null to null, trackBitrates, selectedVideo, playbackAudioTrack) {
+            if (selectedVideo == null && playbackAudioTrack == null) {
+                value = null to null
+                return@produceState
+            }
+            while (true) {
+                val positionMs = currentPosition
+                val video = selectedVideo?.let { trackBitrates.estimate(0, C.TRACK_TYPE_VIDEO, it.sourceFormatId, positionMs) }
+                val audio = playbackAudioTrack?.let {
+                    trackBitrates.estimate(if (it.isSidecar) 1 else 0, C.TRACK_TYPE_AUDIO, it.sourceFormatId, positionMs)
+                }
+                value = video to audio
+                delay(500)
+            }
+        }
+        val embeddedAudio = audioChoices.firstOrNull { it.id == actualAudioId }
+        val audioStatus = when {
+            externalAudio != null && externalAudioSelected -> availableAudioFiles.sidecarInfo(externalAudio.item)
+            embeddedAudio != null -> formatTrackInfo(embeddedAudio.title, "内嵌", embeddedAudio.language)
+            error != null -> "不可用"
+            externalAudio != null || !ready -> "加载中"
+            audioChoices.isNotEmpty() -> "未启用"
+            else -> "无音轨"
+        }
+        val embeddedSubtitle = embeddedChoices.firstOrNull { it.id == actualEmbeddedId }
+        val subtitleStatus = when {
+            activeSubtitle != null && hasExternalSubtitle -> subtitleMatches.sidecarInfo(activeSubtitle.file)
+            embeddedSubtitle != null -> formatTrackInfo(embeddedSubtitle.title, "内嵌", embeddedSubtitle.language)
+            error != null -> "不可用"
+            activeSubtitle != null || !ready || readerPending -> "加载中"
+            embeddedChoices.isNotEmpty() -> "未启用"
+            else -> "无字幕"
+        }
+        val currentProps = buildList {
+            if (renderedFrame) add(FileProperty("解码方式", decoder.label))
+            add(FileProperty("视频码率", formatBitrateInfo(measuredRates.first, selectedVideo?.format ?: videoFormat)))
+            add(FileProperty("音频码率", formatBitrateInfo(measuredRates.second, playbackAudioTrack?.format ?: audioFormat)))
+            add(FileProperty("音轨", audioStatus))
+            add(FileProperty("字幕", subtitleStatus))
+        }
         val videoItem = FileItem(
             name = name,
             handle = FileHandle(media.source.key, SourceKind.Local, media.item.handle.path),
@@ -1550,26 +1582,12 @@ private fun VideoPlayer(
             if (duration > 0) {
                 add(FileProperty("时长", format(duration)))
             }
-            val videoFormat = when (player) {
-                is ExoPlayer -> player.videoFormat
-                is VlcVideoPlayer -> player.videoFormat
-                else -> null
-            }
             videoFormat?.sampleMimeType?.let { mime ->
                 val codec = mime.substringAfterLast('/').uppercase(Locale.ROOT)
                 add(FileProperty("视频编码", if (codec == "AV01") "AV1" else codec))
             }
-            if (renderedFrame) add(FileProperty("解码方式", decoder.label))
             videoFormat?.frameRate?.takeIf { it > 0 }?.let { fps ->
                 add(FileProperty("帧率", "%.2f fps".format(fps)))
-            }
-            videoFormat?.bitrate?.takeIf { it > 0 }?.let { bps ->
-                add(FileProperty("码率", "${bps / 1000} kbps"))
-            }
-            val audioFormat = when (player) {
-                is ExoPlayer -> player.audioFormat
-                is VlcVideoPlayer -> player.audioFormat
-                else -> null
             }
             audioFormat?.sampleMimeType?.let { mime ->
                 add(FileProperty("音频编码", mime.substringAfterLast('/').uppercase(Locale.ROOT)))
@@ -1588,37 +1606,24 @@ private fun VideoPlayer(
                 extraMediaProperties = extraProps,
             ),
             onDismissRequest = { showInfoDialog = false },
+            currentProperties = currentProps,
         )
     }
 }
 
-private fun EmbeddedVideoTrack.trackStatus(choices: List<EmbeddedVideoTrack>): String =
-    language?.takeUnless { value -> choices.count { it.language == value } > 1 } ?: title
+private fun List<VideoSidecarMatch>.sidecarInfo(file: FileItem): String =
+    formatTrackInfo(file.name, "外挂", firstOrNull { it.file.handle == file.handle }?.language)
 
-private fun List<VideoSidecarMatch>.trackStatus(file: FileItem): String =
-    firstOrNull { it.file.handle == file.handle }?.language
-        ?.takeUnless { value -> count { it.language == value } > 1 }
-        ?: file.name.substringBeforeLast('.')
+private fun formatTrackInfo(title: String, source: String, language: String?): String {
+    val details = language?.takeUnless { it == title }?.let { "$source · $it" } ?: source
+    return "$title（$details）"
+}
 
-@Composable
-private fun VideoTrackButton(icon: ImageVector, label: String, status: String, onClick: () -> Unit, modifier: Modifier) {
-    Column(Modifier.widthIn(max = 112.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        TvActionButton(
-            icon = icon,
-            label = label,
-            labelMode = TvLabelMode.Always,
-            onClick = onClick,
-            modifier = modifier.semantics { stateDescription = status },
-        )
-        Text(
-            text = status,
-            color = TvColors.TextSecondary,
-            style = TvType.caption,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = TvSpacing.xs, top = TvSpacing.xs, end = TvSpacing.xs),
-        )
-    }
+private fun formatBitrateInfo(estimated: Long?, format: Format?): String {
+    val bitrate = estimated ?: format?.averageBitrate?.takeIf { it > 0 }?.toLong() ?: return "未提供"
+    val value = if (bitrate >= 1_000_000) String.format(Locale.ROOT, "%.1f Mb/s", bitrate / 1_000_000.0)
+        else String.format(Locale.ROOT, "%.1f kb/s", bitrate / 1000.0)
+    return if (estimated != null) "约 $value" else "$value（平均）"
 }
 
 @Composable

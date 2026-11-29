@@ -45,6 +45,7 @@ internal fun createMediaCodecVideoPlayer(
     decoder: VideoDecoder,
     assSubtitles: AssSubtitles,
     externalAudio: StreamingMedia?,
+    trackBitrates: VideoTrackBitrates,
 ): ExoPlayer {
     val renderers = DefaultRenderersFactory(context)
         .setEnableDecoderFallback(true)
@@ -56,12 +57,12 @@ internal fun createMediaCodecVideoPlayer(
                 codecs
             }
         }
-    val video = DefaultMediaSourceFactory(FileSourceDataSource.Factory(media), assSubtitles.extractorsFactory())
+    val video = DefaultMediaSourceFactory(FileSourceDataSource.Factory(media), trackBitrates.observe(assSubtitles.extractorsFactory(), source = 0))
         .createMediaSource(MediaItem.fromUri(media.uri))
     val source = if (externalAudio == null) video else {
         val audio = DefaultMediaSourceFactory(
             FileSourceDataSource.Factory(externalAudio),
-            DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true),
+            trackBitrates.observe(DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true), source = 1),
         ).createMediaSource(MediaItem.fromUri(externalAudio.uri))
         MergingMediaSource(true, video, FilteringMediaSource(audio, C.TRACK_TYPE_AUDIO))
     }

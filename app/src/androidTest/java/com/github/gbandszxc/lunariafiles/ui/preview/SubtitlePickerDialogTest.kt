@@ -2,13 +2,11 @@ package com.github.gbandszxc.lunariafiles.ui.preview
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -162,11 +160,11 @@ class SubtitlePickerDialogTest {
             composeRule.onNodeWithContentDescription("CHS")
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "内嵌 / 简体中文"))
                 .performClick()
-            waitForText("简体中文")
+            checkCurrentInfo("CHS（内嵌 · 简体中文）")
             clickWhenVisible("字幕")
             composeRule.onNodeWithContentDescription("CHS").assertIsSelected().assertIsFocused()
             clickWhenVisible("Dialogue")
-            waitForText("英语")
+            checkCurrentInfo("Dialogue（内嵌 · 英语）")
             clickWhenVisible("字幕")
             composeRule.onNodeWithContentDescription("Dialogue").assertIsSelected().assertIsFocused()
             clickWhenVisible(sidecar)
@@ -209,33 +207,37 @@ class SubtitlePickerDialogTest {
             waitForText("00:10")
             clickWhenVisible("字幕")
             clickWhenVisible("CHT")
-            waitForTrackStatus("字幕", "繁体中文")
-            waitForTrackStatus("音轨", "日语")
+            checkCurrentInfo("CHT（内嵌 · 繁体中文）", "日语原声（内嵌 · 日语）")
             clickWhenVisible("音轨")
             clickWhenVisible("普通话")
-            waitForTrackStatus("音轨", "中文")
+            checkCurrentInfo("普通话（内嵌 · 中文）")
             clickWhenVisible("音轨")
             clickWhenVisible(sidecar.name)
-            waitForTrackStatus("音轨", "英语")
-            waitForTrackStatus("字幕", "繁体中文")
+            checkCurrentInfo("${sidecar.name}（外挂 · 英语）", "CHT（内嵌 · 繁体中文）", expectBitrates = true)
             waitForText("00:10")
             waitForText("播放")
             clickWhenVisible("音轨")
             composeRule.onNodeWithContentDescription(sidecar.name).assertIsSelected().assertIsFocused()
             clickWhenVisible("普通话")
-            waitForTrackStatus("音轨", "中文")
+            checkCurrentInfo("普通话（内嵌 · 中文）")
             waitForText("00:10")
         } finally {
             root.deleteRecursively()
         }
     }
 
-    private fun waitForTrackStatus(action: String, status: String) {
-        composeRule.waitUntil(8_000) {
-            composeRule.onAllNodesWithContentDescription(action).fetchSemanticsNodes().any {
-                it.config.getOrNull(SemanticsProperties.StateDescription) == status
+    private fun checkCurrentInfo(vararg values: String, expectBitrates: Boolean = false) {
+        clickWhenVisible("信息")
+        waitForText("当前信息")
+        values.forEach(::waitForText)
+        if (expectBitrates) {
+            waitForText("视频码率")
+            waitForText("音频码率")
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText(" kb/s", substring = true).fetchSemanticsNodes().size >= 2
             }
         }
+        clickWhenVisible("关闭")
     }
 
     private fun waitForText(text: String) {

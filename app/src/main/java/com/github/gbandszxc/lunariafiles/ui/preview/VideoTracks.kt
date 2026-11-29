@@ -15,6 +15,9 @@ internal data class EmbeddedVideoTrack(val id: String, val title: String, val la
 internal data class Media3VideoTrack(val group: Tracks.Group, val index: Int, private val merged: Boolean) {
     val format: Format get() = group.getTrackFormat(index)
     val isSidecar: Boolean get() = merged && group.mediaTrackGroup.id.startsWith("1:")
+    val sourceFormatId: String? get() = format.id
+        ?.let { if (merged) it.removePrefix(if (isSidecar) "1:" else "0:") else it }
+        ?.takeIf(String::isNotEmpty)
     val id: String get() {
         val groupId = group.mediaTrackGroup.id
         return "media3:${if (merged) groupId.removePrefix("0:") else groupId}:$index"
