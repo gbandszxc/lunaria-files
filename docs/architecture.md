@@ -146,7 +146,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 | 音频 | Media3 ExoPlayer 播放，`MainViewModel` 持有会话级播放器；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
 | 文本 | `readPrefix` 读取前 1MB，UTF-8 解码，显示行号、自动换行和遥控器翻页 |
 
-`FileSourceDataSource` 将 Media3 的读取请求映射为 `FileSource.readRange`，用 256 KiB 内存窗口合并解析器的小范围顺序读取，单次最多读取 1 MiB。SMB 播放和进度跳转不完整缓存媒体文件。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，支持 UTF-8 和带 BOM 的 UTF-16。手动选择优先于自动匹配与内封字幕，作用域为当前视频会话。自动匹配依次查找同名 ASS、SSA、SRT。Android 11 及以上可从字幕选择器打开本机共享存储的授权设置。
+`FileSourceDataSource` 将 Media3 的读取请求映射为 `FileSource.readRange`，用 256 KiB 内存窗口合并解析器的小范围顺序读取，单次最多读取 1 MiB。SMB 播放和进度跳转不完整缓存媒体文件。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制。优先读取 UTF-8 和带 BOM 的 UTF-16，带 Big5 或 GB 系列编码标记时支持相应旧编码。自动匹配使用同目录列表，支持完全同名和点号分隔的多段后缀，较长的同目录视频名优先拥有其字幕。完全同名优先，同组内按 ASS、SSA、SRT 与文件名排序，仅读取第一条可用字幕。用户可在当前视频会话切换到同名候选或手动选择文件。Android 11 及以上可从字幕选择器打开本机共享存储的授权设置。
 
 - 默认按系统硬解、系统软解、LibVLC 软解顺序尝试。优先软解时，将两种软解放在硬解之前。当前解码路径缺失、解析失败或解码出错时会尝试后续路径，保留进度、播放状态和倍速。
 - LibVLC 使用本机只读文件描述符或 Android 8.0 起可用的 SMB 代理文件描述符。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。Android 6.0–7.1 的 SMB 视频使用设备自带的解码器。

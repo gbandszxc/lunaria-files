@@ -1,6 +1,11 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,6 +20,8 @@ import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
 import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
+import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
+import com.github.gbandszxc.lunariafiles.domain.matchVideoSubtitles
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -22,6 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.nio.charset.Charset
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -47,7 +55,7 @@ class SubtitlePickerDialogTest {
                 size = null,
                 modifiedAtMillis = null,
             )
-            var selected: ExternalVideoSubtitle? = null
+            var selected: LoadedVideoSubtitle? = null
             composeRule.setContent {
                 TvTheme {
                     SubtitlePickerDialog(StreamingMedia(source, video), onSelect = { selected = it }, onDismiss = {})
@@ -62,7 +70,52 @@ class SubtitlePickerDialogTest {
             clickWhenVisible("中文.SRT")
             composeRule.waitUntil(5_000) { composeRule.runOnUiThread { selected != null } }
             composeRule.runOnIdle {
-                assertEquals(ExternalVideoSubtitle.Plain(listOf(TimedTextCue(1_000, 3_000, "测试字幕"))), selected)
+                assertEquals(ExternalVideoSubtitle.Plain(listOf(TimedTextCue(1_000, 3_000, "测试字幕"))), selected?.content)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun matchedTracksShowNormalizedLanguageAndSwitchToBig5Subtitle() {
+        val root = File(composeRule.activity.cacheDir, "subtitle-picker-${UUID.randomUUID()}")
+        try {
+            root.mkdirs()
+            val source = object : FileSource by LocalFileSource(root) {
+                override val kind = SourceKind.Smb
+            }
+            fun file(name: String, kind: FileKind) = FileItem(
+                name, FileHandle(source.key, source.kind, name), kind, null, null,
+            )
+            val video = file("a.mkv", FileKind.Video)
+            val active = file("a.cht.srt", FileKind.Other)
+            val next = file("a.big5.srt", FileKind.Other)
+            File(root, next.name).writeBytes("1\n00:00:01,000 --> 00:00:03,000\n繁體字幕".toByteArray(Charset.forName("Big5")))
+            val matches = matchVideoSubtitles(video, listOf(active, next))
+            var selected: LoadedVideoSubtitle? = null
+
+            composeRule.setContent {
+                TvTheme {
+                    SubtitlePickerDialog(
+                        media = StreamingMedia(source, video),
+                        onSelect = { selected = it },
+                        onDismiss = {},
+                        matches = matches,
+                        active = active.handle,
+                    )
+                }
+            }
+
+            waitForText(active.name)
+            composeRule.onNodeWithContentDescription(active.name).assertIsSelected().assertIsFocused()
+            composeRule.onNodeWithContentDescription(next.name)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "繁体中文"))
+                .performClick()
+            composeRule.waitUntil(5_000) { composeRule.runOnUiThread { selected != null } }
+            composeRule.runOnIdle {
+                assertEquals(next.handle, selected?.file?.handle)
+                assertEquals(ExternalVideoSubtitle.Plain(listOf(TimedTextCue(1_000, 3_000, "繁體字幕"))), selected?.content)
             }
         } finally {
             root.deleteRecursively()

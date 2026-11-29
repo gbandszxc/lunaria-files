@@ -70,6 +70,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
@@ -556,6 +557,7 @@ fun TvMenuItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
+    labelOverflow: TextOverflow = TextOverflow.Clip,
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
     var focused by remember { mutableStateOf(false) }
@@ -606,6 +608,7 @@ fun TvMenuItem(
             color = contentColor,
             style = TvType.label,
             maxLines = 1,
+            overflow = labelOverflow,
         )
         if (!trailing.isNullOrEmpty()) {
             Spacer(Modifier.width(TvSpacing.sm))

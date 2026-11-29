@@ -101,7 +101,9 @@ import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
+import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
+import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleMatch
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
@@ -131,6 +133,8 @@ import io.github.peerless2012.ass.AssTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -797,7 +801,10 @@ fun VideoPreview(
         TvSpinner(size = PreviewSpinnerSize)
     }
     state.error != null -> VideoErrorPanel(message = state.error, onBack = onBack, onRetry = onRetry)
-    state.media != null -> VideoPlayer(name, state.media, state.videoSubtitle, onPrevious, onNext, onBack, seekStepSeconds, decoderPreference)
+    state.media != null -> VideoPlayer(
+        name, state.media, state.videoSubtitle, state.videoSubtitleMatches,
+        onPrevious, onNext, onBack, seekStepSeconds, decoderPreference,
+    )
     else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier
@@ -910,7 +917,8 @@ private data class VideoAttempt(
 private fun VideoPlayer(
     name: String,
     media: StreamingMedia,
-    automaticSubtitle: ExternalVideoSubtitle?,
+    automaticSubtitle: LoadedVideoSubtitle?,
+    subtitleMatches: List<VideoSubtitleMatch>,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onBack: () -> Unit,
@@ -926,15 +934,22 @@ private fun VideoPlayer(
         onDispose { blurController?.suspendBlur = false }
     }
 
-    var selectedSubtitle by remember(media) { mutableStateOf<ExternalVideoSubtitle?>(null) }
+    var selectedSubtitle by remember(media) { mutableStateOf<LoadedVideoSubtitle?>(null) }
     var showSubtitlePicker by remember(media) { mutableStateOf(false) }
-    val subtitle = selectedSubtitle ?: automaticSubtitle
+    val activeSubtitle = selectedSubtitle ?: automaticSubtitle
+    val subtitle = activeSubtitle?.content
     val plainCues = (subtitle as? ExternalVideoSubtitle.Plain)?.cues.orEmpty()
     val styledScript = (subtitle as? ExternalVideoSubtitle.Styled)?.script
     val assSubtitles = remember(media) { AssSubtitles(context.resources) }
+    val sidecarLoadMutex = remember(assSubtitles) { Mutex() }
     DisposableEffect(assSubtitles) { onDispose { assSubtitles.release() } }
-    val sidecarTrack by produceState<AssTrack?>(null, assSubtitles, styledScript) {
-        value = styledScript?.let { withContext(Dispatchers.IO) { assSubtitles.sidecar(it) } }
+    val sidecarTrack = key(assSubtitles, styledScript) {
+        val loaded by produceState<AssTrack?>(null) {
+            if (styledScript != null) value = sidecarLoadMutex.withLock {
+                withContext(Dispatchers.IO) { assSubtitles.sidecar(styledScript) }
+            }
+        }
+        loaded
     }
     val decoders = remember(media, decoderPreference) { decoderPreference.decoderOrder(media) }
     var currentAttempt by remember(media, decoderPreference) { mutableStateOf(VideoAttempt()) }
@@ -1243,9 +1258,10 @@ private fun VideoPlayer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (noSubtitles || selectedSubtitle != null) {
+                    if (noSubtitles || activeSubtitle != null) {
                         Spacer(Modifier.width(TvSpacing.md))
-                        TvChip(if (selectedSubtitle != null) "已加载字幕" else "未检测到字幕")
+                        val language = subtitleMatches.firstOrNull { it.file.handle == activeSubtitle?.file?.handle }?.language
+                        TvChip(language ?: if (activeSubtitle != null) "已加载字幕" else "未检测到字幕")
                     }
                     Spacer(Modifier.width(TvSpacing.md))
                     TvActionButton(
@@ -1306,6 +1322,8 @@ private fun VideoPlayer(
     if (showSubtitlePicker) {
         SubtitlePickerDialog(
             media = media,
+            matches = subtitleMatches,
+            active = activeSubtitle?.file?.handle,
             onSelect = { subtitle ->
                 selectedSubtitle = subtitle
                 showSubtitlePicker = false

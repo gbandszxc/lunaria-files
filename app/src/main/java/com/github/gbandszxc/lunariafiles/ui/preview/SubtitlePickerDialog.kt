@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,15 +27,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
-import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
+import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleFormat
+import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleMatch
 import com.github.gbandszxc.lunariafiles.domain.readVideoSubtitle
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
@@ -50,23 +56,30 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun SubtitlePickerDialog(
     media: StreamingMedia,
-    onSelect: (ExternalVideoSubtitle) -> Unit,
+    onSelect: (LoadedVideoSubtitle) -> Unit,
     onDismiss: () -> Unit,
+    matches: List<VideoSubtitleMatch> = emptyList(),
+    active: FileHandle? = null,
 ) {
     val source = media.source
     val context = LocalContext.current
+    var browsing by remember { mutableStateOf(false) }
+    val showMatches = matches.isNotEmpty() && !browsing
+    val matchedFiles = remember(matches) { matches.map(VideoSubtitleMatch::file) }
+    val languages = remember(matches) { matches.associate { it.file.handle to it.language } }
     var path by remember { mutableStateOf(media.item.handle.path.substringBeforeLast('/', "")) }
-    var selected by remember(path) { mutableStateOf<FileItem?>(null) }
-    var selectionError by remember(path) { mutableStateOf<String?>(null) }
+    var selected by remember(path, showMatches) { mutableStateOf<FileItem?>(null) }
+    var selectionError by remember(path, showMatches) { mutableStateOf<String?>(null) }
     var needsLocalAccess by remember {
         mutableStateOf(source.kind == SourceKind.Local && Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager())
     }
     val localAccess = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (Build.VERSION.SDK_INT >= 30) needsLocalAccess = !Environment.isExternalStorageManager()
     }
-    var entries by remember(path, needsLocalAccess) { mutableStateOf<List<FileItem>?>(null) }
-    var directoryError by remember(path, needsLocalAccess) { mutableStateOf(false) }
-    LaunchedEffect(path, needsLocalAccess) {
+    var entries by remember(path, needsLocalAccess, showMatches) { mutableStateOf<List<FileItem>?>(null) }
+    var directoryError by remember(path, needsLocalAccess, showMatches) { mutableStateOf(false) }
+    LaunchedEffect(path, needsLocalAccess, showMatches) {
+        if (showMatches) return@LaunchedEffect
         try {
             entries = source.list(path).filter {
                 it.kind == FileKind.Directory || VideoSubtitleFormat.fromName(it.name) != null
@@ -91,7 +104,7 @@ internal fun SubtitlePickerDialog(
             null
         }
         selected = null
-        if (cues != null) onSelect(cues)
+        if (cues != null) onSelect(LoadedVideoSubtitle(item, cues))
     }
 
     val firstEntryFocus = remember { FocusRequester() }
@@ -100,20 +113,22 @@ internal fun SubtitlePickerDialog(
     val cancelFocus = remember { FocusRequester() }
     TvDialog(
         visible = true,
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (browsing && matches.isNotEmpty()) browsing = false else onDismiss()
+        },
         title = "选择字幕",
         icon = TvIcons.FileText,
         width = 520.dp,
         content = {
             Text(
-                text = "${source.title} / $path",
+                text = if (showMatches) "同名字幕" else "${source.title} / $path",
                 modifier = Modifier.padding(bottom = TvSpacing.xs),
                 style = TvType.meta,
                 color = TvColors.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
             )
-            if (path.isNotEmpty()) {
+            if (!showMatches && path.isNotEmpty()) {
                 TvMenuItem(
                     icon = TvIcons.FolderUp,
                     label = "上一级",
@@ -122,25 +137,45 @@ internal fun SubtitlePickerDialog(
                     onClick = { path = path.substringBeforeLast('/', "") },
                 )
             }
-            val files = entries
+            val files = if (showMatches) matchedFiles else entries
+            val initialIndex = if (showMatches) matchedFiles.indexOfFirst { it.handle == active }.coerceAtLeast(0) else 0
             when {
                 directoryError -> PickerMessage("无法读取此目录", error = true)
                 files == null -> Box(Modifier.fillMaxWidth().padding(TvSpacing.sm), contentAlignment = Alignment.Center) {
                     TvSpinner(size = 24.dp)
                 }
                 files.isEmpty() -> PickerMessage("此目录没有子目录或 ASS、SSA、SRT 字幕")
-                else -> key(path, needsLocalAccess) {
-                    LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                else -> key(path, needsLocalAccess, showMatches) {
+                    LazyColumn(
+                        Modifier.fillMaxWidth().weight(1f, fill = false),
+                        state = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex),
+                    ) {
                         itemsIndexed(files, key = { _, item -> item.handle.path }) { index, item ->
                             val isDirectory = item.kind == FileKind.Directory
+                            val isActive = !isDirectory && item.handle == active
+                            val language = languages[item.handle] ?: "未标注语言".takeIf { showMatches }
                             TvMenuItem(
-                                icon = if (isDirectory) TvIcons.Folder else TvIcons.FileText,
+                                icon = when {
+                                    isDirectory -> TvIcons.Folder
+                                    isActive -> TvIcons.Check
+                                    else -> TvIcons.FileText
+                                },
                                 label = item.name,
-                                modifier = Modifier.fillMaxWidth(),
-                                focusRequester = if (index == 0) firstEntryFocus else null,
+                                selected = isActive,
+                                trailing = language,
+                                modifier = Modifier.fillMaxWidth().semantics {
+                                    if (!isDirectory) {
+                                        this.selected = isActive
+                                        if (language != null) stateDescription = language
+                                    }
+                                },
+                                labelOverflow = TextOverflow.MiddleEllipsis,
+                                focusRequester = if (index == initialIndex) firstEntryFocus else null,
                                 onClick = {
                                     if (isDirectory) {
                                         path = item.handle.path
+                                    } else if (isActive) {
+                                        onDismiss()
                                     } else if (selected == null) {
                                         selectionError = null
                                         selected = item
@@ -153,7 +188,7 @@ internal fun SubtitlePickerDialog(
             }
             selectionError?.let { PickerMessage(it, error = true) }
             if (selected != null) PickerMessage("正在加载字幕…")
-            LaunchedEffect(path, files, directoryError, needsLocalAccess) {
+            LaunchedEffect(path, files, directoryError, needsLocalAccess, showMatches) {
                 val target = when {
                     !files.isNullOrEmpty() -> firstEntryFocus
                     files == null && !directoryError && path.isNotEmpty() -> parentFocus
@@ -166,7 +201,7 @@ internal fun SubtitlePickerDialog(
             }
         },
         actions = {
-            if (needsLocalAccess) {
+            if (!showMatches && needsLocalAccess) {
                 TvActionButton(
                     icon = null,
                     label = "授权访问所有文件",
@@ -182,6 +217,14 @@ internal fun SubtitlePickerDialog(
                             selectionError = "此设备无法打开文件访问授权设置"
                         }
                     },
+                )
+            }
+            if (matches.isNotEmpty()) {
+                TvActionButton(
+                    icon = null,
+                    label = if (showMatches) "浏览文件" else "同名字幕",
+                    labelMode = TvLabelMode.Always,
+                    onClick = { browsing = showMatches },
                 )
             }
             TvActionButton(

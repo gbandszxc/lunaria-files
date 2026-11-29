@@ -13,6 +13,9 @@ import com.github.gbandszxc.lunariafiles.data.FileSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
 
 data class StreamingMedia(val source: FileSource, val item: FileItem) {
     val uri: Uri = "lunariafiles://media/${Uri.encode(item.name)}".toUri()
@@ -134,9 +137,7 @@ internal suspend fun readVideoSubtitle(source: FileSource, path: String): Extern
     val format = requireNotNull(VideoSubtitleFormat.fromName(path)) { "字幕格式无效" }
     val bytes = source.readPrefix(path, MAX_SUBTITLE_BYTES + 1)
     require(bytes.size <= MAX_SUBTITLE_BYTES) { "字幕文件超过 1 MiB" }
-    val bom = if (bytes.size >= 2) ((bytes[0].toInt() and 0xff) shl 8) or (bytes[1].toInt() and 0xff) else 0
-    val charset = if (bom == 0xfffe || bom == 0xfeff) Charsets.UTF_16 else Charsets.UTF_8
-    val script = bytes.toString(charset).removePrefix("\uFEFF")
+    val script = decodeVideoSubtitle(bytes, path.substringAfterLast('/')).removePrefix("\uFEFF")
     if (format == VideoSubtitleFormat.Srt) {
         val cues = parseSrt(script).filter { it.startMs >= 0 && it.endMs > it.startMs && it.text.isNotBlank() }
             .sortedBy { it.startMs }
@@ -149,6 +150,26 @@ internal suspend fun readVideoSubtitle(source: FileSource, path: String): Extern
         ExternalVideoSubtitle.Styled(script)
     }
 }
+
+private fun decodeVideoSubtitle(bytes: ByteArray, fileName: String): String {
+    val bom = if (bytes.size >= 2) ((bytes[0].toInt() and 0xff) shl 8) or (bytes[1].toInt() and 0xff) else 0
+    if (bom == 0xfffe || bom == 0xfeff) return bytes.toString(Charsets.UTF_16)
+    val tags = subtitleTags(fileName.substringBeforeLast('.'))
+    val legacyEncoding = when {
+        "big5hkscs" in tags || ("big5" in tags && "hkscs" in tags) -> "Big5-HKSCS"
+        "big5" in tags -> "Big5"
+        tags.any { it in legacySimplifiedChineseEncodings } -> "GB18030"
+        else -> return bytes.toString(Charsets.UTF_8)
+    }
+    // 编码标记也常用于区分语言，内容为 UTF-8 时继续按 UTF-8 读取。
+    return try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (_: CharacterCodingException) {
+        bytes.toString(Charset.forName(legacyEncoding))
+    }
+}
+
+private val legacySimplifiedChineseEncodings = setOf("gb", "gb2312", "gbk", "gb18030")
 
 fun parseSrt(text: String): List<TimedTextCue> = text.replace("\r\n", "\n").trim().split(Regex("\n{2,}")).mapNotNull { block ->
     val lines = block.lines()

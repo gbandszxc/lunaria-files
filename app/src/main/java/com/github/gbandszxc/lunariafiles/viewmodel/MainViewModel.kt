@@ -19,10 +19,11 @@ import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryReposit
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
-import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
+import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
-import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleFormat
+import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleMatch
+import com.github.gbandszxc.lunariafiles.domain.matchVideoSubtitles
 import com.github.gbandszxc.lunariafiles.domain.readVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.ImageModel
 import com.github.gbandszxc.lunariafiles.domain.PreviewMetadata
@@ -95,7 +96,8 @@ data class PreviewState(
     val truncated: Boolean = false,
     val media: StreamingMedia? = null,
     val timedText: List<TimedTextCue> = emptyList(),
-    val videoSubtitle: ExternalVideoSubtitle? = null,
+    val videoSubtitle: LoadedVideoSubtitle? = null,
+    val videoSubtitleMatches: List<VideoSubtitleMatch> = emptyList(),
     val cover: File? = null,
     val lyricsLoading: Boolean = false,
     val lyricsSource: String? = null,
@@ -816,10 +818,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         previewJob?.cancel()
         _state.update { it.copy(screen = screen, previewItems = items, preview = PreviewState(loading = true)) }
         previewJob = viewModelScope.launch {
-            val subtitle = VideoSubtitleFormat.entries.firstNotNullOfOrNull { format ->
-                val file = companionFile(item, format.extension) ?: return@firstNotNullOfOrNull null
+            val matches = matchVideoSubtitles(item, _state.value.browser.items)
+            val subtitle = matches.firstNotNullOfOrNull { (file) ->
                 try {
-                    readVideoSubtitle(source, file.handle.path)
+                    LoadedVideoSubtitle(file, readVideoSubtitle(source, file.handle.path))
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -827,7 +829,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (_state.value.screen == screen) _state.update {
-                it.copy(preview = PreviewState(media = StreamingMedia(source, item), videoSubtitle = subtitle))
+                it.copy(preview = PreviewState(
+                    media = StreamingMedia(source, item),
+                    videoSubtitle = subtitle,
+                    videoSubtitleMatches = matches,
+                ))
             }
         }
     }
