@@ -331,6 +331,7 @@ private fun TopNavigationIsland(
             TvActionButton(
                 icon = viewIcon,
                 label = viewLabel,
+                labelMode = TvLabelMode.Never,
                 onClick = {
                     onToggleView()
                     navigation.view.requestFocus()
@@ -348,6 +349,7 @@ private fun TopNavigationIsland(
             TvActionButton(
                 icon = TvIcons.RefreshCw,
                 label = "刷新",
+                labelMode = TvLabelMode.Never,
                 onClick = {
                     onRefresh()
                     navigation.refresh.requestFocus()
@@ -437,7 +439,7 @@ private fun TopSortMenuButton(
         icon = TvIcons.ArrowUpDown,
         label = "排序：${sort.fieldLabel()} ${sort.directionArrow()}",
         onClick = { expanded = true },
-        labelMode = TvLabelMode.OnFocus,
+        labelMode = TvLabelMode.Never,
         contentDescription = "排序",
         modifier = Modifier
             .focusRequester(navigation.sort)
