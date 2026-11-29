@@ -107,6 +107,7 @@ import com.github.gbandszxc.lunariafiles.ui.main.MainFocusNavigation
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvControlShape
+import com.github.gbandszxc.lunariafiles.ui.theme.TvFileKindColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvFocusStyle
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvInputShape
@@ -1716,23 +1717,23 @@ private fun MediaThumb(
 
 private fun kindBackgroundBrush(kind: FileKind): Brush {
     val (top, bottom) = when (kind) {
-        FileKind.Directory -> Color(0xFF1A2538) to Color(0xFF101622)
-        FileKind.Audio -> Color(0xFF211C36) to Color(0xFF131120)
-        FileKind.Video -> Color(0xFF2B1F26) to Color(0xFF171117)
-        FileKind.Text -> Color(0xFF17272C) to Color(0xFF0E171B)
-        FileKind.Image -> Color(0xFF192434) to Color(0xFF101620)
-        FileKind.Other -> Color(0xFF1D212B) to Color(0xFF12151C)
+        FileKind.Directory -> TvFileKindColors.DirectoryGradient
+        FileKind.Audio -> TvFileKindColors.AudioGradient
+        FileKind.Video -> TvFileKindColors.VideoGradient
+        FileKind.Text -> TvFileKindColors.TextGradient
+        FileKind.Image -> TvFileKindColors.ImageGradient
+        FileKind.Other -> TvFileKindColors.OtherGradient
     }
     return Brush.linearGradient(listOf(top, bottom))
 }
 
 private fun kindAccentTint(kind: FileKind): Color = when (kind) {
-    FileKind.Directory -> Color(0xFF7CB8FF)
-    FileKind.Audio -> Color(0xFFA799FF)
-    FileKind.Video -> Color(0xFFF39EA8)
-    FileKind.Text -> Color(0xFF7AD3C8)
-    FileKind.Image -> Color(0xFF8CC5FF)
-    FileKind.Other -> TvColors.TextSecondary
+    FileKind.Directory -> TvFileKindColors.DirectoryIcon
+    FileKind.Audio -> TvFileKindColors.AudioIcon
+    FileKind.Video -> TvFileKindColors.VideoIcon
+    FileKind.Text -> TvFileKindColors.TextIcon
+    FileKind.Image -> TvFileKindColors.ImageIcon
+    FileKind.Other -> TvFileKindColors.OtherIcon
 }
 
 @Composable

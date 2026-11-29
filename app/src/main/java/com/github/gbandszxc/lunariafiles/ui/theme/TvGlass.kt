@@ -29,13 +29,13 @@ import androidx.compose.ui.unit.dp
 
 /** 焦点光学表现风格。 */
 enum class TvFocusStyle {
-    /** 离散控制/列表行：冰白液态玻璃胶囊 + 深石墨内容。 */
+    /** 离散控制/列表行：月白银辉液态玻璃胶囊 + 深紫墨内容。 */
     LuminousPill,
 
-    /** 媒体/缩略图主体：画面保持纯净，弹簧放大 + 冰白高光棱环与柔和投影。 */
+    /** 媒体/缩略图主体：画面保持纯净，弹簧放大 + 月白高光棱环与柔和投影。 */
     OpticalFrame,
 
-    /** 危险动作：珊瑚红液态胶囊 + 白色内容。 */
+    /** 危险动作：绯红玫瑰液态胶囊 + 白色内容。 */
     DangerPill,
 }
 
@@ -319,7 +319,7 @@ private fun Modifier.cachedLuminousFocus(
     }
 }
 
-/** 深邃夜空石墨底色与极柔和冷灰双光斑氛围。 */
+/** 深邃月夜紫曜底色与极柔和双光斑氛围。 */
 internal fun Modifier.tvBackdrop(): Modifier = drawWithCache {
     val span = maxOf(size.width, size.height)
     if (span <= 0f) return@drawWithCache onDrawBehind {}

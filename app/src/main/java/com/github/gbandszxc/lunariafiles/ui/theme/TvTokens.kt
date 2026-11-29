@@ -15,61 +15,82 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * TV 端统一光学液态玻璃色彩 token。所有页面必须从这里取色，禁止硬编码颜色值。
+ * TV 端统一光学液态玻璃色彩 token（月夜紫曜深色方案）。所有页面必须从这里取色，禁止硬编码颜色值。
  */
 object TvColors {
-    val Background = Color(0xFF080A0F)
-    val Panel = Color(0xFF131720)
-    val Surface = Color(0xFF1C212E)
-    val SurfaceRaised = Color(0xFF283042)
-    val SurfaceSunken = Color(0xFF0D1017)
+    val Background = Color(0xFF0A0812)
+    val Panel = Color(0xFF151221)
+    val Surface = Color(0xFF1E1A2E)
+    val SurfaceRaised = Color(0xFF2B2540)
+    val SurfaceSunken = Color(0xFF0F0C1A)
 
-    val GlassPill = Color(0x66171C28)
-    val GlassPanel = Color(0x8C141822)
-    val GlassStrong = Color(0xCC131722)
-    val GlassFallbackOpaque = Color(0xEB121620)
-    val GlassOverlay = Color(0xC40E121B)
-    val GlassItem = Color(0x291E2534)
-    val GlassSunken = Color(0x7A0B0E15)
-    val GlassSelected = Color(0x2EFFFFFF)
-    val GlassSelectedRim = Color(0x33FFFFFF)
+    val GlassPill = Color(0x661B172C)
+    val GlassPanel = Color(0x8C171326)
+    val GlassStrong = Color(0xCC151224)
+    val GlassFallbackOpaque = Color(0xEB141122)
+    val GlassOverlay = Color(0xC4100D1C)
+    val GlassItem = Color(0x29231E38)
+    val GlassSunken = Color(0x7A0D0A18)
+    val GlassSelected = Color(0x2EECE6FF)
+    val GlassSelectedRim = Color(0x38E8DEFF)
 
-    val GlassRed = Color(0x2EE5484D)
-    val GlassRedRim = Color(0x4DFF7B80)
+    val GlassRed = Color(0x2ED43D63)
+    val GlassRedRim = Color(0x4DFF85A2)
 
-    internal val RimTopLeft = Color(0x42FFFFFF)
-    internal val RimMid = Color(0x0CFFFFFF)
-    internal val RimBottomRight = Color(0x1EFFFFFF)
-    internal val VolumetricTop = Color(0x0DFFFFFF)
-    internal val VolumetricBottom = Color(0x0A000000)
-    internal val BackdropLight = Color(0x1A4E6E9E)
-    internal val BackdropLightSecondary = Color(0x10334155)
-    internal val ShadowColor = Color(0x66000000)
+    internal val RimTopLeft = Color(0x45F2ECFF)
+    internal val RimMid = Color(0x0EF0E8FF)
+    internal val RimBottomRight = Color(0x22DDD2FF)
+    internal val VolumetricTop = Color(0x0FF4EEFF)
+    internal val VolumetricBottom = Color(0x0C04020A)
+    internal val BackdropLight = Color(0x225A4499)
+    internal val BackdropLightSecondary = Color(0x164A2956)
+    internal val ShadowColor = Color(0x6B030208)
 
-    val Focus = Color(0xFFF4F7FC)
-    val FocusBottom = Color(0xFFDCE6F5)
+    val Focus = Color(0xFFF6F3FD)
+    val FocusBottom = Color(0xFFE2DAF7)
     val FocusRing = Color(0xFFFFFFFF)
-    val FocusGlow = Color(0x38E6F0FF)
-    val OnFocus = Color(0xFF0B0E14)
-    val OnFocusMuted = Color(0xFF3B4659)
+    val FocusGlow = Color(0x3CE0D4FF)
+    val OnFocus = Color(0xFF0D0A18)
+    val OnFocusMuted = Color(0xFF433C5C)
 
-    val TextPrimary = Color(0xFFF2F5FA)
-    val TextSecondary = Color(0xFFB4C0D2)
-    val TextMuted = Color(0xFF7A879C)
-    val Accent = Color(0xFF64B5FF)
-    val AccentSoft = Color(0x2464B5FF)
+    val TextPrimary = Color(0xFFF4F1FA)
+    val TextSecondary = Color(0xFFBCB4D0)
+    val TextMuted = Color(0xFF847B9E)
+    val Accent = Color(0xFFA689FA)
+    val AccentSoft = Color(0x26A689FA)
 
-    val Error = Color(0xFFFF8A8E)
+    val Error = Color(0xFFFF8CA6)
     val OnError = Color(0xFFFFFFFF)
-    val DangerFocus = Color(0xFFDC3E42)
-    val DangerFocusBottom = Color(0xFFB92B30)
+    val DangerFocus = Color(0xFFC83254)
+    val DangerFocusBottom = Color(0xFFA32242)
 
-    val Outline = Color(0x3DFFFFFF)
-    val OutlineVariant = Color(0x1AFFFFFF)
-    val Divider = Color(0x14FFFFFF)
+    val Outline = Color(0x3DF0E8FF)
+    val OutlineVariant = Color(0x1CF0E8FF)
+    val Divider = Color(0x14F0E8FF)
 
-    val Scrim = Color(0x9904060A)
-    val ScrimFallback = Color(0xD905070B)
+    val Scrim = Color(0x9905030C)
+    val ScrimFallback = Color(0xD906040D)
+}
+
+/** 文件类型默认封面与图标着色 token，避免业务页面分散硬编码。 */
+object TvFileKindColors {
+    val DirectoryGradient = Color(0xFF231B3A) to Color(0xFF141024)
+    val DirectoryIcon = Color(0xFFB096FF)
+
+    val AudioGradient = Color(0xFF2A1936) to Color(0xFF170E21)
+    val AudioIcon = Color(0xFFD69BFF)
+
+    val VideoGradient = Color(0xFF2F1925) to Color(0xFF1A0E15)
+    val VideoIcon = Color(0xFFF28BA4)
+
+    val TextGradient = Color(0xFF26201C) to Color(0xFF151212)
+    val TextIcon = Color(0xFFE0C38C)
+
+    val ImageGradient = Color(0xFF1B1F36) to Color(0xFF101222)
+    val ImageIcon = Color(0xFF9EB5FF)
+
+    val OtherGradient = Color(0xFF1F1C2C) to Color(0xFF13111C)
+    val OtherIcon = TvColors.TextSecondary
 }
 
 /** 间距 token，单位 dp。 */

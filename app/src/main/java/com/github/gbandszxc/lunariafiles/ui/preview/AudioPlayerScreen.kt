@@ -78,6 +78,7 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvSeekBar
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
+import com.github.gbandszxc.lunariafiles.ui.theme.TvFileKindColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvFocusStyle
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvPanelShape
@@ -586,14 +587,19 @@ private fun CoverPane(
                 Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.linearGradient(listOf(Color(0xFF211C36), Color(0xFF11131D))),
+                        Brush.linearGradient(
+                            listOf(
+                                TvFileKindColors.AudioGradient.first,
+                                TvFileKindColors.AudioGradient.second,
+                            ),
+                        ),
                     ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = TvIcons.Disc,
                     contentDescription = "暂无音频封面",
-                    tint = Color(0xFFA799FF),
+                    tint = TvFileKindColors.AudioIcon,
                     modifier = Modifier.size(80.dp),
                 )
             }

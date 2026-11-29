@@ -18,8 +18,8 @@
 Lunaria Files 是客厅电视上的媒体文件工具，采用**光学液态玻璃（Optical Liquid Glass）**视觉语言：**内容无框、浮层成镜、光随焦动**。交互以遥控器为主路径、触屏为兜底。
 
 1. **遥控优先**：所有页面必须可用方向键完整遍历，跨区域跳转使用显式焦点目标，禁止依赖几何距离猜测跨区域落点。
-2. **冰白光学焦点**：离散动作、列表行与菜单项聚焦后平滑过渡为冰白光学胶囊（`Focus` → `FocusBottom` 微渐变 + 深石墨反色内容 + 柔和外辉光）；视觉主体（网格海报卡、胶卷缩略图、音频封面）保持画面纯净，聚焦时仅弹簧放大并亮起冰白高光棱环与环境投影，绝不染色盖图。
-3. **三层材质纪律**：L0 氛围画布（夜空石墨底 + 大半径冷灰氛围光）、L1 内容舞台（网格、列表、媒体内容静止态无外框、无顶部塑料反光带）、L2 悬浮玻璃（分段导航岛、设置侧板、快速预览、弹窗、菜单使用真光学玻璃：全高连续微弱体积光 + `0.75dp` 45° 菲涅尔棱线 + 外侧柔和投影；API 31+ 弹窗/菜单触发底层 `RenderEffect` 实时高斯模糊，老系统降级高不透明磨砂）。
+2. **月白光学焦点**：离散动作、列表行与菜单项聚焦后平滑过渡为月白银辉光学胶囊（`Focus` → `FocusBottom` 微渐变 + 深紫墨反色内容 + 柔和外辉光）；视觉主体（网格海报卡、胶卷缩略图、音频封面）保持画面纯净，聚焦时仅弹簧放大并亮起月白高光棱环与环境投影，绝不染色盖图。
+3. **三层材质纪律**：L0 氛围画布（月夜紫曜底 + 大半径深鸢尾紫与暗梅紫双氛围光）、L1 内容舞台（网格、列表、媒体内容静止态无外框、无顶部塑料反光带）、L2 悬浮玻璃（分段导航岛、设置侧板、快速预览、弹窗、菜单使用真光学玻璃：全高连续微弱体积光 + `0.75dp` 45° 菲涅尔棱线 + 外侧柔和投影；API 31+ 弹窗/菜单触发底层 `RenderEffect` 实时高斯模糊，老系统降级高不透明磨砂）。
 4. **同心圆角定律**：严格遵守 `内圆角 = 外圆角 - 内边距`，消除内圈套外圈与底部杂线；分段胶囊外层 `TvPillShape`（50%）、内边距 `4dp`、内部滑块同为 `TvPillShape`。
 5. **非线性物理动效**：焦点抬升、微压回弹、分段滑块、弹窗景深均采用 `TvMotion` 弹簧曲线；仍 100% 遵循 `LocalTvMotionEnabled` 无障碍降级，禁止弹跳/花哨交错入场。
 6. **无原生样式窗体**：不得出现 Toast、Material 下拉菜单、Checkbox、OutlinedTextField、Material 按钮/卡片/进度指示器或系统默认弹窗外观；统一使用本文件定义的 TV 组件。
@@ -28,44 +28,52 @@ Lunaria Files 是客厅电视上的媒体文件工具，采用**光学液态玻�
 
 ### 启动器品牌素材
 
-Lunaria 取自银扇草属，半透银白的圆形果荚呼应夜空石墨和冰白光学焦点。启动图标和 TV 横幅沿用红框眼镜、深蓝发色和金色文件夹发夹的看板娘。图标以面部为主，适配启动器掩膜；横幅采用左侧角色、右侧高对比品牌字标的构图，便于远距离识别。原图存放在 `docs/raw/icon/` 和 `docs/raw/banner/`。
+Lunaria 取自银扇草属，半透银白的圆形果荚呼应月夜紫曜底色与月白银辉光学焦点。启动图标和 TV 横幅采用银紫长发、红框眼镜与红宝石瞳色、深紫缎带搭配银扇草半透果荚发饰的看板娘形象。图标以面部为主并自带圆角轮廓，自适应前景居中 `86dp` 适配各类启动器掩膜，配合深暮紫对角渐变背景；横幅采用左侧深紫 `lunaria-files` 品牌字标与银扇草枝叶、右侧角色与笔记本电脑的构图，兼顾客厅远距离识别。原图存放在 `docs/raw/icon/` 和 `docs/raw/banner/`。
 
 ## 3. 色彩
 
 ### 3.1 Token 表
 
-所有业务 UI 颜色必须从 `ui/theme/TvTokens.kt` 的 `TvColors` 取用，禁止其他硬编码。例外仅限：媒体画面底色、视频字幕底、渐隐暗幕使用 `Color.Black`；结构透明使用 `Color.Transparent`。窗口级颜色（状态栏、导航栏、窗口背景）在 `res/values/colors.xml` 中与 `TvColors` 保持同值。
+所有业务 UI 颜色必须从 `ui/theme/TvTokens.kt` 的 `TvColors` 与 `TvFileKindColors` 取用，禁止其他硬编码。例外仅限：媒体画面底色、视频字幕底、渐隐暗幕使用 `Color.Black`；结构透明使用 `Color.Transparent`。窗口级颜色（状态栏、导航栏、窗口背景）在 `res/values/colors.xml` 中与 `TvColors` 保持同值。
 
 `TvTheme` 在所有页面根部提供 `LocalTvMotionEnabled`、`LocalTvModalBlurController` 与 TV 配色 `MaterialTheme`。
 
 | Token | Hex | 用途 |
 | --- | --- | --- |
-| `Background` | `#080A0F` | 夜空石墨页面底与窗口底 |
-| `Panel` | `#131720` | 实色面板基底 |
-| `Surface` | `#1C212E` | 实色结构面、聚焦输入框底 |
-| `SurfaceRaised` | `#283042` | 骨架微光高光位 |
-| `SurfaceSunken` | `#0D1017` | 深槽结构底 |
-| `GlassPill` | `#66171C28` | 顶栏分段胶囊与轻浮动作按钮底 |
-| `GlassPanel` | `#8C141822` | 设置侧板、快速预览、阅读容器、连接行 |
-| `GlassStrong` / `GlassFallbackOpaque` | `#CC131722` / `#EB121620` | API 31+ 真模糊弹窗底 / API 23~30 高不透明降级底 |
-| `GlassOverlay` | `#C40E121B` | 媒体控制浮层、提示药丸 |
-| `GlassItem` | `#291E2534` | 轻玻璃提示面 |
-| `GlassSunken` | `#7A0B0E15` | 输入框沉入式低噪深槽 |
-| `GlassSelected` / `GlassSelectedRim` | `#2EFFFFFF` / `#33FFFFFF` | 分段胶囊 / 设置菜单静止选中滑块与微棱 |
-| `GlassRed` / `GlassRedRim` | `#2EE5484D` / `#4DFF7B80` | 危险动作玻璃与边缘 |
-| `Focus` / `FocusBottom` | `#F4F7FC` / `#DCE6F5` | 冰白光学胶囊垂直柔渐变 |
-| `FocusRing` / `FocusGlow` | `#FFFFFFFF` / `#38E6F0FF` | 冰白高光棱环与外侧柔和辉光 |
-| `OnFocus` / `OnFocusMuted` | `#0B0E14` / `#3B4659` | 冰白焦点上的深石墨主字与次级字 |
-| `TextPrimary` / `TextSecondary` / `TextMuted` | `#F2F5FA` / `#B4C0D2` / `#7A879C` | 主内容、次级元信息、弱提示与占位符 |
-| `Accent` / `AccentSoft` | `#64B5FF` / `#2464B5FF` | 强调图标、主 CTA 底色、进度、光标、加载弧线 |
-| `Error` / `OnError` / `DangerFocus` | `#FF8A8E` / `#FFFFFF` / `#DC3E42` | 错误语义、危险聚焦文字、珊瑚红危险焦点底 |
-| `Outline` / `OutlineVariant` / `Divider` | `#3DFFFFFF` / `#1AFFFFFF` / `#14FFFFFF` | 棱线、静止微框与极淡分隔线 |
-| `Scrim` / `ScrimFallback` | `#9904060A` / `#D905070B` | API 31+ 模糊暗幕 / API 23~30 深暗幕 |
+| `Background` | `#0A0812` | 月夜紫曜页面底与窗口底 |
+| `Panel` | `#151221` | 实色面板基底 |
+| `Surface` | `#1E1A2E` | 实色结构面、聚焦输入框底 |
+| `SurfaceRaised` | `#2B2540` | 骨架微光高光位 |
+| `SurfaceSunken` | `#0F0C1A` | 深槽结构底 |
+| `GlassPill` | `#661B172C` | 顶栏分段胶囊与轻浮动作按钮底 |
+| `GlassPanel` | `#8C171326` | 设置侧板、快速预览、阅读容器、连接行 |
+| `GlassStrong` / `GlassFallbackOpaque` | `#CC151224` / `#EB141122` | API 31+ 真模糊弹窗底 / API 23~30 高不透明降级底 |
+| `GlassOverlay` | `#C4100D1C` | 媒体控制浮层、提示药丸 |
+| `GlassItem` | `#29231E38` | 轻玻璃提示面 |
+| `GlassSunken` | `#7A0D0A18` | 输入框沉入式低噪深槽 |
+| `GlassSelected` / `GlassSelectedRim` | `#2EECE6FF` / `#38E8DEFF` | 分段胶囊 / 设置菜单静止选中滑块与微棱 |
+| `GlassRed` / `GlassRedRim` | `#2ED43D63` / `#4DFF85A2` | 危险动作玻璃与边缘 |
+| `Focus` / `FocusBottom` | `#F6F3FD` / `#E2DAF7` | 月白银辉光学胶囊垂直柔渐变 |
+| `FocusRing` / `FocusGlow` | `#FFFFFFFF` / `#3CE0D4FF` | 高光棱环与外侧柔和月白紫辉光 |
+| `OnFocus` / `OnFocusMuted` | `#0D0A18` / `#433C5C` | 月白焦点上的深紫墨主字与次级字 |
+| `TextPrimary` / `TextSecondary` / `TextMuted` | `#F4F1FA` / `#BCB4D0` / `#847B9E` | 主内容、次级元信息、弱提示与占位符 |
+| `Accent` / `AccentSoft` | `#A689FA` / `#26A689FA` | 深润鸢尾紫强调图标、主 CTA 底色、进度、光标、加载弧线 |
+| `Error` / `OnError` / `DangerFocus` / `DangerFocusBottom` | `#FF8CA6` / `#FFFFFF` / `#C83254` / `#A32242` | 错误语义、绯红玫瑰危险聚焦渐变与白字 |
+| `Outline` / `OutlineVariant` / `Divider` | `#3DF0E8FF` / `#1CF0E8FF` / `#14F0E8FF` | 棱线、静止微框与极淡分隔线 |
+| `Scrim` / `ScrimFallback` | `#9905030C` / `#D906040D` | API 31+ 模糊暗幕 / API 23~30 深暗幕 |
+
+文件类型默认封面色统一收拢于 `TvFileKindColors`：
+- 文件夹：`#231B3A → #141024`，图标 `#B096FF`
+- 音频：`#2A1936 → #170E21`，图标 `#D69BFF`（兼作音频页默认封面底）
+- 视频：`#2F1925 → #1A0E15`，图标 `#F28BA4`（兼作设置样张图标底）
+- 文本：`#26201C → #151212`，图标 `#E0C38C`
+- 图片：`#1B1F36 → #101222`，图标 `#9EB5FF`
+- 其他：`#1F1C2C → #13111C`，图标 `TextSecondary`
 
 光学绘制规则：
-- `tvBackdrop` 在 `#080A0F` 底上绘制左上 `#1A4E6E9E`、右下 `#10334155` 两处大半径柔和氛围光。
-- `tvLiquidGlass` 组合外侧柔和环境投影（`clipPath(Difference)` 只画在轮廓外）、半透明色面、全高连续体积渐变（`#0DFFFFFF → 透明 → #0A000000`，禁止任何高度硬切反光带）、以及 `0.75dp` 45° 菲涅尔内缩棱边（`#42FFFFFF → #0CFFFFFF → #1EFFFFFF`）。
-- `tvLuminousFocus` 提供三种风格：`LuminousPill`（冰白渐变底 + 深石墨文字 + 柔和外辉光 + `1.025x` 抬升）、`OpticalFrame`（内容纯净不染底 + 弹簧放大 + `2dp` 冰白高光棱环 + 环境投影）、`DangerPill`（珊瑚红渐变 + 白字）。
+- `tvBackdrop` 在 `#0A0812` 底上绘制左上 `#225A4499`、右下 `#164A2956` 两处大半径柔和氛围光。
+- `tvLiquidGlass` 组合外侧柔和环境投影（`clipPath(Difference)` 只画在轮廓外，投影色 `#6B030208`）、半透明色面、全高连续体积渐变（`#0FF4EEFF → 透明 → #0C04020A`，禁止任何高度硬切反光带）、以及 `0.75dp` 45° 菲涅尔内缩棱边（`#45F2ECFF → #0EF0E8FF → #22DDD2FF`）。
+- `tvLuminousFocus` 提供三种风格：`LuminousPill`（月白银辉渐变底 + 深紫墨文字 + 柔和外辉光 + `1.025x` 抬升）、`OpticalFrame`（内容纯净不染底 + 弹簧放大 + `2dp` 月白高光棱环 + 环境投影）、`DangerPill`（深绯红渐变 + 白字）。
 
 ### 3.2 焦点、选中与禁用
 
@@ -189,7 +197,7 @@ Lunaria 取自银扇草属，半透银白的圆形果荚呼应夜空石墨和冰
 
 ## 8. 布局总览
 
-所有 Activity 隐藏状态栏；浏览、设置、连接管理保留系统导航栏；图片与视频预览沉浸隐藏全部系统栏。窗口背景与系统栏均使用 `#080A0F`。
+所有 Activity 隐藏状态栏；浏览、设置、连接管理保留系统导航栏；图片与视频预览沉浸隐藏全部系统栏。窗口背景与系统栏均使用 `#0A0812`。
 
 ### 8.1 浏览主页（顶部悬浮液态玻璃岛）
 

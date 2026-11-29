@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- 与 TvColors 保持一致的窗口级颜色，仅用于主题/窗口装饰。 -->
-    <color name="tv_background">#080A0F</color>
-    <color name="tv_focus">#F4F7FC</color>
-    <color name="tv_accent">#64B5FF</color>
-    <color name="tv_panel">#131720</color>
+    <color name="tv_background">#0A0812</color>
+    <color name="tv_focus">#F6F3FD</color>
+    <color name="tv_accent">#A689FA</color>
+    <color name="tv_panel">#151221</color>
 </resources>

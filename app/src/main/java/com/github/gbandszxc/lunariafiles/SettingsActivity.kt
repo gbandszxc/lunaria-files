@@ -73,6 +73,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvControlShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvDisplayScale
+import com.github.gbandszxc.lunariafiles.ui.theme.TvFileKindColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvFocusStyle
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvInputShape
@@ -473,13 +474,13 @@ private fun DisplaySettingsContent(
                     Box(
                         Modifier
                             .size(36.dp)
-                            .background(Color(0xFF1A2538), TvThumbShape),
+                            .background(TvFileKindColors.VideoGradient.first, TvThumbShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = TvIcons.Film,
                             contentDescription = null,
-                            tint = Color(0xFFF39EA8),
+                            tint = TvFileKindColors.VideoIcon,
                             modifier = Modifier.size(TvSizes.iconLarge),
                         )
                     }
