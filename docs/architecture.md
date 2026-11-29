@@ -205,14 +205,14 @@ java.home=C\:\\path\\to\\jdk-17
 Release 使用 `com.github.gbandszxc.lunariafiles` application ID，Debug 使用 `com.github.gbandszxc.lunariafiles.debug`，可与 Release 同时安装。Debug APK 位于 `app/build/outputs/apk/debug/`。
 设备测试脚本只使用 `adb install -r` 覆盖安装并直接调用 instrumentation，不执行 uninstall。
 
-Release 默认启用 R8 代码压缩、混淆和资源压缩，并按 ARM / x86 ABI 输出独立 APK：
+Release 默认启用 R8 代码压缩、混淆和资源压缩，输出独立 ABI APK 和包含 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 的通用 APK。
 
 ```powershell
 .\gradlew.bat :app:assembleRelease
 .\gradlew.bat :app:bundleRelease
 ```
 
-版本号与 versionCode 可通过 Gradle 属性注入，不传时使用 `app/build.gradle.kts` 中的默认值：
+版本号与 versionCode 可通过 Gradle 属性注入。留空时，版本号取自 `gradle.properties`，versionCode 使用 `app/build.gradle.kts` 中的本地默认值。
 
 ```powershell
 .\gradlew.bat :app:assembleRelease -PappVersionName=0.1.2 -PappVersionCode=1002
@@ -224,10 +224,10 @@ Release 默认启用 R8 代码压缩、混淆和资源压缩，并按 ARM / x86 
 
 `.github/workflows/release.yml` 提供手动触发的发布流水线（Actions → Release → Run workflow）：
 
-- 输入版本号（三段数字，如 `0.1.2`）和可选的 Release 说明，打包 `arm64-v8a`、`armeabi-v7a`、`x86` 三个签名 Release APK。
-- APK 命名与本地一致：`lunaria-files-release-<版本号>-<abi>.apk`；对外版本名、tag 与 Release 标题均为输入的版本号。
-- versionCode 自动推导：`（主 * 1000000 + 次 * 1000 + 修订） * 1000 + 构建号`（构建号取 run_number 低三位）。同一版本随构建递增，重打的包可覆盖安装，跨版本亦严格递增。
-- 以版本号作为 tag 创建 Release，标题为版本号；同一版本号重新执行时仅覆盖同名附件，不修改已有的 Release 说明。
+- `version` 和 `release_body` 均可留空。`version` 留空时，比较 `gradle.properties` 的项目版本和仓库中的 `x.y.z` 版本标签，取最高版本的补丁号加一。
+- 以解析出的版本号作为 APK 版本名、Git tag 与 Release 标题。Release 上传 `lunaria-files-release-<版本号>-arm64-v8a.apk` 和 `lunaria-files-release-<版本号>-universal.apk` 两个签名附件。
+- versionCode 按 `（主 × 1000000 + 次 × 1000 + 修订）× 1000 + 构建号` 计算，构建号取 `run_number` 低三位。
+- 同版本重新运行时覆盖两个同名附件。填写 `release_body` 会更新发版说明，留空则沿用已有说明。
 - 签名信息通过仓库 secrets 注入（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`），不得提交密钥文件与口令。
 
 ### 项目结构

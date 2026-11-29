@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版本号（如 0.1.2）"
-        required: true
+        description: "版本号（如 0.2.1，留空时递增当前补丁号）"
+        required: false
         type: string
       release_body:
         description: "Release 说明（可留空）"
@@ -17,8 +17,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ inputs.version }}
-  cancel-in-progress: false
+  group: android-release
+  queue: max
 
 jobs:
   release:
@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 配置 JDK 17
         uses: actions/setup-java@v4
@@ -40,25 +42,27 @@ jobs:
       - name: 校验版本号并计算 versionCode
         env:
           VERSION_INPUT: ${{ inputs.version }}
+        shell: pwsh
         run: |
-          VERSION="$VERSION_INPUT"
-          if ! [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            echo "::error::版本号必须为三段数字格式（如 0.1.2），实际输入：$VERSION"
-            exit 1
-          fi
-          # versionCode = 语义化版本基准 * 1000 + 构建号（run_number 低 3 位）：
-          # 同一版本随构建递增，重打的包可覆盖安装；对外版本名与 Release 标识不受影响
-          VERSION_BASE=$(( BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
-          VERSION_CODE=$(( VERSION_BASE * 1000 + GITHUB_RUN_NUMBER % 1000 ))
-          if [ "$VERSION_CODE" -gt 2100000000 ]; then
-            echo "::error::版本号过大导致 versionCode 超出 int32 上限，请使用更小的主版本号"
-            exit 1
-          fi
-          {
-            echo "APP_VERSION_NAME=$VERSION"
-            echo "APP_VERSION_CODE=$VERSION_CODE"
-            echo "RELEASE_TAG=$VERSION"
-          } >> "$GITHUB_ENV"
+          $format = '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$'
+          $version = "$env:VERSION_INPUT".Trim()
+          if (!$version) {
+            [string]$projectVersion = (Get-Content -LiteralPath gradle.properties | Where-Object { $_ -clike 'appVersionName=*' }) -creplace '^appVersionName=', ''
+            if ($projectVersion -cnotmatch $format) { throw 'gradle.properties 中的 appVersionName 必须为 x.y.z。' }
+            $tags = git tag --list
+            if ($LASTEXITCODE -ne 0) { throw '无法读取版本标签。' }
+            $current = (@($projectVersion) + @($tags)) | Where-Object { $_ -cmatch $format } |
+              ForEach-Object { [version]$_ } | Sort-Object -Descending | Select-Object -First 1
+            $version = '{0}.{1}.{2}' -f $current.Major, $current.Minor, ($current.Build + 1)
+          }
+          if ($version -cnotmatch $format) { throw '版本号必须为 x.y.z，每段最多三位且无前导零。' }
+          $parts = [version]$version
+          $versionBase = $parts.Major * 1000000 + $parts.Minor * 1000 + $parts.Build
+          $versionCode = [long]$versionBase * 1000 + ([int]$env:GITHUB_RUN_NUMBER % 1000)
+          if ($versionCode -gt 2100000000) { throw 'versionCode 超过 Android 发布上限。' }
+          Write-Host "发布版本 $version（versionCode $versionCode）"
+          @("APP_VERSION_NAME=$version", "APP_VERSION_CODE=$versionCode", "RELEASE_TAG=$version") |
+            Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
 
       - name: 还原签名密钥
         env:
@@ -85,32 +89,29 @@ jobs:
           -PappVersionName="$APP_VERSION_NAME"
           -PappVersionCode="$APP_VERSION_CODE"
 
-      - name: 校验产物
-        run: |
-          APK_DIR="app/build/outputs/apk/release"
-          for abi in arm64-v8a armeabi-v7a x86; do
-            APK="$APK_DIR/lunaria-files-release-$APP_VERSION_NAME-$abi.apk"
-            if [ ! -f "$APK" ]; then
-              echo "::error::缺少产物 $APK"
-              exit 1
-            fi
-          done
-          ls -l "$APK_DIR"
-
       - name: 创建或更新 Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_BODY: ${{ inputs.release_body }}
         run: |
-          APK_DIR="app/build/outputs/apk/release"
+          APK_PREFIX="app/build/outputs/apk/release/lunaria-files-release-$APP_VERSION_NAME"
+          APKS=("$APK_PREFIX-arm64-v8a.apk" "$APK_PREFIX-universal.apk")
+          for APK in "${APKS[@]}"; do
+            if [ ! -s "$APK" ]; then
+              echo "::error::缺少产物 $APK"
+              exit 1
+            fi
+          done
           if gh release view "$RELEASE_TAG" --json id > /dev/null 2>&1; then
-            echo "Release $RELEASE_TAG 已存在：覆盖同名附件，不修改标题与说明"
-            gh release upload "$RELEASE_TAG" "$APK_DIR"/*.apk --clobber
+            gh release upload "$RELEASE_TAG" "${APKS[@]}" --clobber
+            if [ -n "$RELEASE_BODY" ]; then
+              gh release edit "$RELEASE_TAG" --notes="$RELEASE_BODY"
+            fi
           else
             gh release create "$RELEASE_TAG" \
               --target "$GITHUB_SHA" \
               --title "$APP_VERSION_NAME" \
-              --notes "$RELEASE_BODY" \
-              "$APK_DIR"/*.apk
+              --notes="$RELEASE_BODY" \
+              "${APKS[@]}"
           fi

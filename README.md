@@ -26,13 +26,13 @@ Lunaria Files 让你在电视上用同一套操作浏览本机文件和 SMB / NA
 
 - Android TV、电视盒子或投影设备
 - Android 6.0（API 23）及以上
-- `armeabi-v7a` 或 `arm64-v8a` 设备
+- `arm64-v8a`、`armeabi-v7a`、`x86` 或 `x86_64` 设备
 - 遥控器或 D-pad
 - 如需访问 NAS：准备好 SMB 地址、共享名称和登录信息
 
 ## 安装与上手
 
-从 [GitHub Releases](https://github.com/gbandszxc/lunaria-files/releases) 下载与设备架构匹配的 APK（`arm64-v8a` / `armeabi-v7a` / `x86`）安装；开发调试可按[构建说明](docs/architecture.md#构建与验证)自行打包。
+从 [GitHub Releases](https://github.com/gbandszxc/lunaria-files/releases) 下载 APK。ARM 64 位设备可选 `arm64-v8a`，通用包 `universal` 覆盖所有支持的架构。开发调试可按[构建说明](docs/architecture.md#构建与验证)自行打包。
 
 采用新应用 ID `com.github.gbandszxc.lunariafiles` 的版本会作为独立应用安装。旧版的 SMB 连接、显示设置和浏览记录仍保存在旧应用里，新版首次启动使用默认设置。
 
