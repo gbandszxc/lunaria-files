@@ -1,0 +1,290 @@
+package com.github.gbandszxc.lunariafiles.ui.preview
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.SimpleBasePlayer
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
+import com.github.gbandszxc.lunariafiles.domain.openFileDescriptor
+import com.google.common.util.concurrent.Futures
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.interfaces.IMedia
+import org.videolan.libvlc.util.VLCVideoLayout
+
+@UnstableApi
+internal class VlcVideoPlayer(
+    private val context: Context,
+    private val stream: StreamingMedia,
+    private val useExternalSubtitles: Boolean,
+) : SimpleBasePlayer(Looper.getMainLooper()) {
+    private val mediaItem = MediaItem.fromUri(stream.uri)
+    private var library: LibVLC? = null
+    private var player: MediaPlayer? = null
+    private var descriptor: ParcelFileDescriptor? = null
+    private var layout: VLCVideoLayout? = null
+    private var scaleMode = VideoScaleMode.Fit
+
+    private var state = Player.STATE_IDLE
+    private var shouldPlay = false
+    private var parameters = PlaybackParameters.DEFAULT
+    private var failure: PlaybackException? = null
+    private var renderedFrame = false
+    private var notifyFirstFrame = false
+    private var pendingSeek: Long? = null
+    private var durationMs = C.TIME_UNSET
+    private val handler = Handler(Looper.getMainLooper())
+    private val checkFirstFrame = object : Runnable {
+        override fun run() {
+            val nativePlayer = player ?: return
+            val media = nativePlayer.media ?: return
+            val displayed = try {
+                (media.stats?.displayedPictures ?: 0) > 0
+            } finally {
+                media.release()
+            }
+            if (displayed) {
+                renderedFrame = true
+                if (!shouldPlay) nativePlayer.pause()
+                notifyFirstFrame = true
+                invalidateState()
+                notifyFirstFrame = false
+            } else {
+                handler.postDelayed(this, 50)
+            }
+        }
+    }
+
+    val hasEmbeddedSubtitles: Boolean get() = (player?.spuTracksCount ?: 0) > 1
+    val videoFormat: Format?
+        get() = player?.currentVideoTrack?.let { track ->
+            Format.Builder()
+                .setSampleMimeType(track.codec?.trim()?.let { "video/$it" })
+                .setAverageBitrate(track.bitrate)
+                .setFrameRate(if (track.frameRateDen > 0) track.frameRateNum.toFloat() / track.frameRateDen else Format.NO_VALUE.toFloat())
+                .build()
+        }
+
+    val audioFormat: Format?
+        get() {
+            val nativePlayer = player ?: return null
+            val selected = nativePlayer.audioTrack
+            val media = nativePlayer.media ?: return null
+            try {
+                for (index in 0 until media.trackCount) {
+                    val track = media.getTrack(index) as? IMedia.AudioTrack ?: continue
+                    if (track.id != selected) continue
+                    return Format.Builder()
+                        .setSampleMimeType(track.codec?.trim()?.let { "audio/$it" })
+                        .setChannelCount(track.channels)
+                        .setSampleRate(track.rate)
+                        .build()
+                }
+                return null
+            } finally {
+                media.release()
+            }
+        }
+
+    fun attach(view: VLCVideoLayout, mode: VideoScaleMode) {
+        if (layout !== view) {
+            layout = view
+            attachLayout()
+        }
+        if (mode != scaleMode) {
+            scaleMode = mode
+            updateScale()
+        }
+    }
+
+    override fun getState(): State {
+        val nativePlayer = player
+        val track = nativePlayer?.currentVideoTrack
+        val position = PositionSupplier {
+            if (state == Player.STATE_ENDED && durationMs > 0) durationMs
+            else (player?.time ?: 0L).coerceAtLeast(0L)
+        }
+        return State.Builder()
+            .setAvailableCommands(COMMANDS)
+            .setPlaylist(listOf(MediaItemData.Builder(stream.uri)
+                .setMediaItem(mediaItem)
+                .setDurationUs(if (durationMs > 0) durationMs * 1000 else C.TIME_UNSET)
+                .setIsSeekable(nativePlayer?.isSeekable == true)
+                .build()))
+            .setContentPositionMs(position)
+            .setContentBufferedPositionMs(position)
+            .setPlayWhenReady(shouldPlay, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaybackState(state)
+            .setVideoSize(if (track != null) VideoSize(track.width, track.height) else VideoSize.UNKNOWN)
+            .setPlaybackParameters(parameters)
+            .setPlayerError(failure)
+            .setNewlyRenderedFirstFrame(notifyFirstFrame)
+            .build()
+    }
+
+    override fun handlePrepare() = Futures.immediateVoidFuture().also {
+        try {
+            descriptor = stream.openFileDescriptor(context)
+            val vlc = LibVLC(context.applicationContext, arrayListOf("--no-video-title-show"))
+            library = vlc
+            val nativePlayer = MediaPlayer(vlc)
+            player = nativePlayer
+            val media = Media(vlc, checkNotNull(descriptor).fileDescriptor)
+            try {
+                media.setHWDecoderEnabled(false, false)
+                if (useExternalSubtitles) media.addOption(":no-spu")
+                nativePlayer.media = media
+            } finally {
+                media.release()
+            }
+            state = Player.STATE_BUFFERING
+            nativePlayer.setEventListener(::onVlcEvent)
+            attachLayout()
+        } catch (error: Exception) {
+            fail(error)
+        } catch (error: LinkageError) {
+            fail(error)
+        }
+    }
+
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean) = Futures.immediateVoidFuture().also {
+        shouldPlay = playWhenReady
+        val nativePlayer = player ?: return@also
+        if (playWhenReady) {
+            if (state == Player.STATE_ENDED) {
+                nativePlayer.stop()
+                try {
+                    // VLC reopens the input, but duplicated descriptors share the file offset.
+                    Os.lseek(checkNotNull(descriptor).fileDescriptor, 0, OsConstants.SEEK_SET)
+                } catch (error: ErrnoException) {
+                    fail(error)
+                    return@also
+                }
+                state = Player.STATE_BUFFERING
+            }
+            nativePlayer.volume = 100
+            nativePlayer.play()
+        } else if (renderedFrame) {
+            nativePlayer.pause()
+        } else {
+            nativePlayer.volume = 0
+        }
+    }
+
+    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int) = Futures.immediateVoidFuture().also {
+        pendingSeek = if (positionMs == C.TIME_UNSET) 0L else positionMs
+        if (state != Player.STATE_ENDED) applyPendingSeek()
+    }
+
+    override fun handleSetPlaybackParameters(playbackParameters: PlaybackParameters) = Futures.immediateVoidFuture().also {
+        parameters = playbackParameters
+        player?.setRate(parameters.speed)
+    }
+
+    override fun handleStop() = Futures.immediateVoidFuture().also {
+        handler.removeCallbacks(checkFirstFrame)
+        player?.stop()
+        state = Player.STATE_IDLE
+    }
+
+    override fun handleRelease() = Futures.immediateVoidFuture().also {
+        handler.removeCallbacks(checkFirstFrame)
+        try {
+            player?.let { nativePlayer ->
+                nativePlayer.setEventListener(null)
+                nativePlayer.detachViews()
+                nativePlayer.release()
+            }
+        } finally {
+            player = null
+            try {
+                library?.release()
+            } finally {
+                descriptor?.close()
+            }
+        }
+    }
+
+    private fun attachLayout() {
+        val view = layout ?: return
+        val nativePlayer = player ?: return
+        nativePlayer.setUseOrientationFromBounds(true)
+        nativePlayer.attachViews(view, null, false, false)
+        updateScale()
+        // LibVLC needs to run the decoder to display a frame in a paused preview.
+        if (!shouldPlay) nativePlayer.volume = 0
+        nativePlayer.play()
+        if (!renderedFrame) handler.post(checkFirstFrame)
+    }
+
+    private fun updateScale() {
+        player?.setVideoScale(when (scaleMode) {
+            VideoScaleMode.Fit -> MediaPlayer.ScaleType.SURFACE_BEST_FIT
+            VideoScaleMode.Fill -> MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
+            VideoScaleMode.Stretch -> MediaPlayer.ScaleType.SURFACE_FILL
+            VideoScaleMode.Original -> MediaPlayer.ScaleType.SURFACE_ORIGINAL
+            VideoScaleMode.Ratio16x9 -> MediaPlayer.ScaleType.SURFACE_16_9
+            VideoScaleMode.Ratio4x3 -> MediaPlayer.ScaleType.SURFACE_4_3
+        })
+    }
+
+    private fun onVlcEvent(event: MediaPlayer.Event) {
+        val nativePlayer = player ?: return
+        when (event.type) {
+            MediaPlayer.Event.Playing, MediaPlayer.Event.Paused -> {
+                state = Player.STATE_READY
+                if (parameters.speed != 1f) nativePlayer.setRate(parameters.speed)
+                if (event.type == MediaPlayer.Event.Playing && !shouldPlay && !renderedFrame) nativePlayer.volume = 0
+                applyPendingSeek()
+            }
+            MediaPlayer.Event.SeekableChanged -> applyPendingSeek()
+            MediaPlayer.Event.LengthChanged -> durationMs = event.lengthChanged
+            MediaPlayer.Event.Vout -> Unit
+            MediaPlayer.Event.EndReached -> state = Player.STATE_ENDED
+            MediaPlayer.Event.EncounteredError -> fail()
+            else -> return
+        }
+        invalidateState()
+    }
+
+    private fun applyPendingSeek() {
+        val position = pendingSeek ?: return
+        val nativePlayer = player ?: return
+        if (nativePlayer.isSeekable) {
+            pendingSeek = null
+            nativePlayer.setTime(position)
+        }
+    }
+
+    private fun fail(cause: Throwable? = null) {
+        handler.removeCallbacks(checkFirstFrame)
+        state = Player.STATE_IDLE
+        failure = PlaybackException("LibVLC playback failed", cause, PlaybackException.ERROR_CODE_DECODING_FAILED)
+    }
+
+    private companion object {
+        val COMMANDS = Player.Commands.Builder().addAll(
+            Player.COMMAND_PLAY_PAUSE,
+            Player.COMMAND_PREPARE,
+            Player.COMMAND_STOP,
+            Player.COMMAND_RELEASE,
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+            Player.COMMAND_SET_SPEED_AND_PITCH,
+            Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+            Player.COMMAND_GET_TIMELINE,
+        ).build()
+    }
+}

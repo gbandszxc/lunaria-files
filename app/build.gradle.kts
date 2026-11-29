@@ -112,6 +112,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     implementation("androidx.media3:media3-exoplayer:1.9.0")
     implementation("androidx.media3:media3-ui:1.9.0")
+    implementation("org.videolan.android:libvlc-all:3.7.8") {
+        exclude(group = "androidx.legacy", module = "legacy-support-v4")
+    }
+    implementation("androidx.lifecycle:lifecycle-livedata-core:2.10.0")
     implementation("io.coil-kt.coil3:coil-compose:3.4.0")
     implementation("com.hierynomus:smbj:0.14.0")
     implementation("com.rapid7.client:dcerpc:0.12.13")

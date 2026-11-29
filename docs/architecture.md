@@ -88,7 +88,7 @@ interface FileSource {
 - 图片：JPG / JPEG / PNG / WebP / GIF
 - 文本：TXT / LOG / MD / JSON / XML / YML / YAML / INI / CONF
 - 音频：MP3 / FLAC / WAV / M4A / AAC / OGG
-- 视频：MP4 / MKV / WebM / AVI / MOV / M4V / TS
+- 视频：MP4 / MKV / WebM / AVI / MOV / M4V / TS / RMVB
 
 ## SMB 实现
 
@@ -135,11 +135,15 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 | 类型 | 实现方式 |
 |------|----------|
 | 图片 | Coil3 加载 `ImageModel`，加载期间显示当前照片的共享缩略图。最终失败时提供遥控器可操作的重试按钮 |
-| 视频 | Media3 ExoPlayer + `PlayerView`，支持沉浸控制层、内嵌/SRT 字幕、倍速、seek 与六种画面模式；缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
+| 视频 | Media3 ExoPlayer 系统解码与 LibVLC 软件回退，共用沉浸控制层，支持内嵌/SRT 字幕、倍速、seek 与六种画面模式；缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
 | 音频 | Media3 ExoPlayer 播放，`MainViewModel` 持有会话级播放器；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
 | 文本 | `readPrefix` 读取前 1MB，UTF-8 解码，显示行号、自动换行和遥控器翻页 |
 
 `FileSourceDataSource` 将 Media3 的读取请求映射为 `FileSource.readRange`，用 256 KiB 内存窗口合并解析器的小范围顺序读取，单次最多读取 1 MiB。SMB 播放和进度跳转不完整缓存媒体文件；歌词与字幕仅加载同目录同名的小文件。
+
+- 默认按系统硬解、系统软解、LibVLC 软解顺序尝试。优先软解时，将两种软解放在硬解之前。当前解码路径缺失、解析失败或解码出错时会尝试后续路径，保留进度、播放状态和倍速。
+- LibVLC 使用本机只读文件描述符或 Android 8.0 起可用的 SMB 代理文件描述符。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。Android 6.0–7.1 的 SMB 视频使用设备自带的解码器。
+- LibVLC 3.7.8 以 VideoLAN 发布的独立原生动态库随 APK 打包，授权文本位于 `assets/licenses/libvlc-lgpl-2.1.txt`。源码与构建来源参见 [libvlcjni](https://code.videolan.org/videolan/libvlcjni) 和 [VLC](https://code.videolan.org/videolan/vlc)。授权信息参见 [Maven 发布记录](https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.8/libvlc-all-3.7.8.pom)。
 
 ### 音频播放
 

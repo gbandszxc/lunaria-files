@@ -74,13 +74,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
@@ -93,9 +95,9 @@ import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
-import com.github.gbandszxc.lunariafiles.domain.FileSourceDataSource
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
@@ -127,6 +129,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import org.videolan.libvlc.util.VLCVideoLayout
 
 private const val PreviewControlsFadeMs = 200
 private val FilmstripHeight = 96.dp
@@ -783,12 +786,13 @@ fun VideoPreview(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     seekStepSeconds: Int = 10,
+    decoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
 ) = when {
     state.loading -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         TvSpinner(size = PreviewSpinnerSize)
     }
     state.error != null -> VideoErrorPanel(message = state.error, onBack = onBack, onRetry = onRetry)
-    state.media != null -> VideoPlayer(name, state.media, state.timedText, onPrevious, onNext, onBack, seekStepSeconds)
+    state.media != null -> VideoPlayer(name, state.media, state.timedText, onPrevious, onNext, onBack, seekStepSeconds, decoderPreference)
     else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier
@@ -890,7 +894,14 @@ internal enum class VideoScaleMode(
 internal fun effectiveVideoScaleMode(mode: VideoScaleMode, size: VideoSize): VideoScaleMode =
     if (mode == VideoScaleMode.Original && (size.width <= 0 || size.height <= 0)) VideoScaleMode.Fit else mode
 
+private data class VideoAttempt(
+    val index: Int = 0,
+    val positionMs: Long = 0,
+    val playWhenReady: Boolean = false,
+)
+
 @Composable
+@OptIn(UnstableApi::class)
 private fun VideoPlayer(
     name: String,
     media: StreamingMedia,
@@ -898,7 +909,8 @@ private fun VideoPlayer(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onBack: () -> Unit,
-    seekStepSeconds: Int = 10,
+    seekStepSeconds: Int,
+    decoderPreference: VideoDecoderPreference,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -909,16 +921,24 @@ private fun VideoPlayer(
         onDispose { blurController?.suspendBlur = false }
     }
 
-    val player = remember(media) {
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(FileSourceDataSource.Factory(media)))
-            .build().apply { setMediaItem(MediaItem.fromUri(media.uri)); prepare() }
+    val decoders = remember(media, decoderPreference) { decoderPreference.decoderOrder(media) }
+    var currentAttempt by remember(media, decoderPreference) { mutableStateOf(VideoAttempt()) }
+    val attempt = currentAttempt
+    val decoder = decoders[attempt.index]
+    val player: Player = remember(media, decoderPreference, attempt) {
+        when (decoder) {
+            VideoDecoder.Vlc -> VlcVideoPlayer(context, media, useExternalSubtitles = subtitles.isNotEmpty())
+            else -> createMediaCodecVideoPlayer(context, media, decoder).apply { setMediaItem(MediaItem.fromUri(media.uri)) }
+        }
     }
     var playing by remember { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var speed by remember { mutableFloatStateOf(1f) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var error by remember(media, decoderPreference) { mutableStateOf<String?>(null) }
+    var ready by remember(player) { mutableStateOf(false) }
+    var renderedFrame by remember(player) { mutableStateOf(false) }
+    var hasEmbeddedSubtitles by remember(player) { mutableStateOf(false) }
     var embeddedSubtitle by remember { mutableStateOf("") }
     var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
     var controlsVisible by remember { mutableStateOf(false) }
@@ -938,6 +958,18 @@ private fun VideoPlayer(
     val infoFocus = remember { FocusRequester() }
     val lastControlsButton = remember { mutableStateOf(playFocus) }
 
+    fun retryOrShowError(message: String) {
+        if (currentAttempt != attempt) return
+        val next = attempt.index + 1
+        if (next in decoders.indices) {
+            currentAttempt = VideoAttempt(next, player.currentPosition, player.playWhenReady)
+            player.pause()
+        } else {
+            error = message
+            player.stop()
+        }
+    }
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onCues(cueGroup: CueGroup) {
@@ -947,13 +979,51 @@ private fun VideoPlayer(
             override fun onVideoSizeChanged(newVideoSize: VideoSize) {
                 videoSize = newVideoSize
             }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                hasEmbeddedSubtitles = tracks.isTypeSelected(C.TRACK_TYPE_TEXT)
+                if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+                    retryOrShowError("当前设备无法解码此视频")
+                }
+            }
+
+            override fun onRenderedFirstFrame() {
+                renderedFrame = true
+            }
+
+            override fun onPlayerError(playbackError: PlaybackException) {
+                if (currentAttempt != attempt) return
+                when {
+                    player is VlcVideoPlayer -> retryOrShowError("无法播放此视频，请检查文件或网络连接")
+                    player is ExoPlayer && player.canRetryVideoWithAnotherDecoder(playbackError) ->
+                        retryOrShowError(playbackErrorMessage(playbackError))
+                    else -> error = playbackErrorMessage(playbackError)
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
+                ready = playbackState == Player.STATE_READY
                 val ended = playbackState == Player.STATE_ENDED
                 isEnded = ended
                 if (ended) controlsVisible = true
             }
         }
+        embeddedSubtitle = ""
+        videoSize = VideoSize.UNKNOWN
+        player.addListener(listener)
+        player.playWhenReady = attempt.playWhenReady
+        player.setPlaybackSpeed(speed)
+        if (attempt.positionMs > 0) player.seekTo(attempt.positionMs)
+        player.prepare()
         onDispose { player.removeListener(listener); player.release() }
+    }
+    LaunchedEffect(player, ready, renderedFrame, error) {
+        if (ready && !renderedFrame && error == null) {
+            delay(8_000)
+            if (!renderedFrame && player.playbackState == Player.STATE_READY) {
+                retryOrShowError("未能显示视频画面")
+            }
+        }
     }
     LaunchedEffect(player, controlsVisible, isEnded) {
         if (isEnded) {
@@ -978,12 +1048,12 @@ private fun VideoPlayer(
                     runCatching { playFocus.requestFocus() }
                 }
             }
-            error = player.playerError?.let(::playbackErrorMessage)
             delay(250)
         }
     }
     val subtitle = subtitles.lastOrNull { position >= it.startMs }?.takeIf { position < it.endMs }?.text ?: embeddedSubtitle.takeIf(String::isNotBlank)
-    val noSubtitles = subtitles.isEmpty() && embeddedSubtitle.isBlank()
+    val noSubtitles = subtitles.isEmpty() && !hasEmbeddedSubtitles &&
+        (player !is VlcVideoPlayer || !player.hasEmbeddedSubtitles)
     val effectiveScaleMode = effectiveVideoScaleMode(scaleMode, videoSize)
     BackHandler(enabled = showInfoDialog || controlsVisible) {
         if (showInfoDialog) showInfoDialog = false else controlsVisible = false
@@ -1019,7 +1089,9 @@ private fun VideoPlayer(
                 }
             },
     ) {
-        VideoSurface(player, effectiveScaleMode, videoSize, density.density)
+        key(player) {
+            VideoSurface(player, effectiveScaleMode, videoSize, density.density)
+        }
         Box(
             Modifier.matchParentSize()
                 .horizontalSwipe(onPrevious, onNext)
@@ -1045,6 +1117,9 @@ private fun VideoPlayer(
             )
         }
         val notice = error ?: if (isEnded) "播放结束，按确认键重播" else null
+        if (notice == null && !renderedFrame) {
+            Box(Modifier.align(Alignment.Center)) { TvSpinner(size = PreviewSpinnerSize) }
+        }
         if (notice != null) {
             val failed = error != null
             Row(
@@ -1167,22 +1242,34 @@ private fun VideoPlayer(
             if (duration > 0) {
                 add(FileProperty("时长", format(duration)))
             }
-            player.videoFormat?.sampleMimeType?.let { mime ->
-                add(FileProperty("视频编码", mime.substringAfterLast('/').uppercase(Locale.ROOT)))
+            val videoFormat = when (player) {
+                is ExoPlayer -> player.videoFormat
+                is VlcVideoPlayer -> player.videoFormat
+                else -> null
             }
-            player.videoFormat?.frameRate?.takeIf { it > 0 }?.let { fps ->
+            videoFormat?.sampleMimeType?.let { mime ->
+                val codec = mime.substringAfterLast('/').uppercase(Locale.ROOT)
+                add(FileProperty("视频编码", if (codec == "AV01") "AV1" else codec))
+            }
+            if (renderedFrame) add(FileProperty("解码方式", decoder.label))
+            videoFormat?.frameRate?.takeIf { it > 0 }?.let { fps ->
                 add(FileProperty("帧率", "%.2f fps".format(fps)))
             }
-            player.videoFormat?.bitrate?.takeIf { it > 0 }?.let { bps ->
+            videoFormat?.bitrate?.takeIf { it > 0 }?.let { bps ->
                 add(FileProperty("码率", "${bps / 1000} kbps"))
             }
-            player.audioFormat?.sampleMimeType?.let { mime ->
+            val audioFormat = when (player) {
+                is ExoPlayer -> player.audioFormat
+                is VlcVideoPlayer -> player.audioFormat
+                else -> null
+            }
+            audioFormat?.sampleMimeType?.let { mime ->
                 add(FileProperty("音频编码", mime.substringAfterLast('/').uppercase(Locale.ROOT)))
             }
-            player.audioFormat?.channelCount?.let { ch ->
+            audioFormat?.channelCount?.takeIf { it > 0 }?.let { ch ->
                 add(FileProperty("声道", "$ch 声道"))
             }
-            player.audioFormat?.sampleRate?.takeIf { it > 0 }?.let { rate ->
+            audioFormat?.sampleRate?.takeIf { it > 0 }?.let { rate ->
                 add(FileProperty("采样率", "${rate / 1000.0} kHz"))
             }
         }
@@ -1199,8 +1286,16 @@ private fun VideoPlayer(
 
 @Composable
 @OptIn(UnstableApi::class)
-private fun VideoSurface(player: ExoPlayer, mode: VideoScaleMode, videoSize: VideoSize, density: Float) {
+private fun VideoSurface(player: Player, mode: VideoScaleMode, videoSize: VideoSize, density: Float) {
     Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
+        if (player is VlcVideoPlayer) {
+            AndroidView(
+                factory = { VLCVideoLayout(it) },
+                update = { view -> player.attach(view, mode) },
+                modifier = Modifier.fillMaxSize(),
+            )
+            return@Box
+        }
         val modifier = when {
             mode == VideoScaleMode.Original -> Modifier.requiredSize((videoSize.width / density).dp, (videoSize.height / density).dp)
             mode.targetRatio != null -> Modifier.fillMaxSize().aspectRatio(mode.targetRatio, matchHeightConstraintsFirst = true)
@@ -1222,7 +1317,7 @@ private fun VideoSurface(player: ExoPlayer, mode: VideoScaleMode, videoSize: Vid
  */
 @Composable
 private fun MediaControls(
-    player: ExoPlayer,
+    player: Player,
     playing: Boolean,
     isEnded: Boolean,
     seekStepSeconds: Int,
@@ -1417,8 +1512,10 @@ private fun format(ms: Long): String {
     return "%02d:%02d".format(total / 60, total % 60)
 }
 
-private fun playbackErrorMessage(error: androidx.media3.common.PlaybackException): String = when {
+private fun playbackErrorMessage(error: PlaybackException): String = when {
     error.message?.contains("MediaCodecVideoRenderer") == true -> "当前设备不支持此视频编码"
     error.message?.contains("MediaCodecAudioRenderer") == true -> "当前设备不支持此音频编码"
+    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "不支持此媒体容器"
+    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED -> "媒体文件结构异常"
     else -> "媒体加载失败，请检查文件或网络连接"
 }

@@ -1,6 +1,7 @@
 package com.github.gbandszxc.lunariafiles.data
 
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import com.github.gbandszxc.lunariafiles.domain.FileTypeDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,6 +49,9 @@ class LocalFileSource internal constructor(rootDirectory: File) : FileSource {
     override suspend fun openStream(path: String): InputStream = withContext(Dispatchers.IO) {
         resolve(path).inputStream()
     }
+
+    internal fun openReadOnlyDescriptor(path: String): ParcelFileDescriptor =
+        ParcelFileDescriptor.open(resolve(path), ParcelFileDescriptor.MODE_READ_ONLY)
 
     override suspend fun copyTo(path: String, target: File) = withContext(Dispatchers.IO) {
         if (target.exists() && target.length() > 0L) return@withContext

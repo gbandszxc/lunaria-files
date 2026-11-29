@@ -6,7 +6,7 @@ object FileTypeDetector {
     private val image = setOf("jpg", "jpeg", "png", "webp", "gif")
     private val text = setOf("txt", "log", "md", "json", "xml", "yml", "yaml", "ini", "conf")
     private val audio = setOf("mp3", "flac", "wav", "m4a", "aac", "ogg")
-    private val video = setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "ts")
+    private val video = setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "ts", "rmvb")
 
     fun detect(name: String, isDirectory: Boolean): FileKind {
         if (isDirectory) return FileKind.Directory
