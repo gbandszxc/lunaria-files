@@ -7,7 +7,9 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -27,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -122,7 +125,6 @@ internal fun SubtitlePickerDialog(
         },
         title = "选择字幕",
         icon = TvIcons.FileText,
-        width = 520.dp,
         content = {
             if (!showChoices) {
                 Text(
@@ -145,9 +147,11 @@ internal fun SubtitlePickerDialog(
             }
             val files = if (showChoices) matchedFiles else entries
             val tracks = if (showChoices) embeddedTracks else emptyList()
-            val initialIndex = tracks.indexOfFirst { it.id == activeEmbeddedId }.takeIf { it >= 0 }
-                ?: files?.indexOfFirst { it.handle == active }?.takeIf { showChoices && it >= 0 }?.let { tracks.size + it }
-                ?: 0
+            val trackStart = if (tracks.isEmpty()) 0 else 1
+            val fileStart = trackStart + tracks.size + if (showChoices && matchedFiles.isNotEmpty()) 1 else 0
+            val initialIndex = tracks.indexOfFirst { it.id == activeEmbeddedId }.takeIf { it >= 0 }?.let { trackStart + it }
+                ?: files?.indexOfFirst { it.handle == active }?.takeIf { showChoices && it >= 0 }?.let { fileStart + it }
+                ?: if (tracks.isEmpty()) fileStart else trackStart
             when {
                 directoryError -> PickerMessage("无法读取此目录", error = true)
                 files == null -> Box(Modifier.fillMaxWidth().padding(TvSpacing.sm), contentAlignment = Alignment.Center) {
@@ -157,25 +161,27 @@ internal fun SubtitlePickerDialog(
                 else -> key(path, needsLocalAccess, showChoices) {
                     LazyColumn(
                         Modifier.fillMaxWidth().weight(1f, fill = false),
-                        state = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex),
+                        state = rememberLazyListState(initialFirstVisibleItemIndex = (initialIndex - 1).coerceAtLeast(0)),
+                        contentPadding = PaddingValues(horizontal = TvSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
                     ) {
+                        if (tracks.isNotEmpty()) item(key = "embedded-group") { SubtitleGroupLabel("内嵌字幕") }
                         itemsIndexed(tracks, key = { _, track -> "track:${track.id}" }) { index, track ->
                             val isActive = track.id == activeEmbeddedId
-                            val description = track.language?.let { "内嵌 / $it" } ?: "内嵌"
                             TvMenuItem(
-                                icon = if (isActive) TvIcons.Check else TvIcons.FileText,
+                                icon = TvIcons.Check.takeIf { isActive },
                                 label = track.title,
-                                selected = isActive,
-                                trailing = description,
+                                trailing = track.language,
                                 modifier = Modifier.fillMaxWidth().semantics {
                                     this.selected = isActive
-                                    stateDescription = description
+                                    stateDescription = track.language?.let { "内嵌 / $it" } ?: "内嵌"
                                 },
                                 labelOverflow = TextOverflow.MiddleEllipsis,
-                                focusRequester = if (index == initialIndex) firstEntryFocus else null,
+                                focusRequester = if (trackStart + index == initialIndex) firstEntryFocus else null,
                                 onClick = { if (isActive) onDismiss() else onSelectEmbedded(track.id) },
                             )
                         }
+                        if (showChoices && files.isNotEmpty()) item(key = "sidecar-group") { SubtitleGroupLabel("外挂字幕") }
                         itemsIndexed(files, key = { _, item -> "file:${item.handle.path}" }) { index, item ->
                             val isDirectory = item.kind == FileKind.Directory
                             val isActive = !isDirectory && item.handle == active
@@ -184,10 +190,11 @@ internal fun SubtitlePickerDialog(
                                 icon = when {
                                     isDirectory -> TvIcons.Folder
                                     isActive -> TvIcons.Check
+                                    showChoices -> null
                                     else -> TvIcons.FileText
                                 },
                                 label = item.name,
-                                selected = isActive,
+                                selected = isActive && !showChoices,
                                 trailing = language,
                                 modifier = Modifier.fillMaxWidth().semantics {
                                     if (!isDirectory) {
@@ -196,7 +203,7 @@ internal fun SubtitlePickerDialog(
                                     }
                                 },
                                 labelOverflow = TextOverflow.MiddleEllipsis,
-                                focusRequester = if (tracks.size + index == initialIndex) firstEntryFocus else null,
+                                focusRequester = if (fileStart + index == initialIndex) firstEntryFocus else null,
                                 onClick = {
                                     if (isDirectory) {
                                         path = item.handle.path
@@ -261,6 +268,16 @@ internal fun SubtitlePickerDialog(
                 modifier = Modifier.focusRequester(cancelFocus),
             )
         },
+    )
+}
+
+@Composable
+private fun SubtitleGroupLabel(label: String) {
+    Text(
+        text = label,
+        modifier = Modifier.padding(start = TvSpacing.md, top = TvSpacing.xs).semantics { heading() },
+        color = TvColors.TextSecondary,
+        style = TvType.meta,
     )
 }
 

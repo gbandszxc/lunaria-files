@@ -550,7 +550,7 @@ fun TvHintHost(
  */
 @Composable
 fun TvMenuItem(
-    icon: ImageVector,
+    icon: ImageVector?,
     label: String,
     selected: Boolean = false,
     trailing: String? = null,
@@ -593,12 +593,16 @@ fun TvMenuItem(
             .padding(horizontal = TvSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(TvSizes.icon),
-        )
+        if (icon == null) {
+            Spacer(Modifier.size(TvSizes.icon))
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(TvSizes.icon),
+            )
+        }
         Spacer(Modifier.width(TvSpacing.md))
         Text(
             text = label,
