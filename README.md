@@ -71,3 +71,5 @@ Android 14 及以上可能要求你选择允许访问的照片和视频范围。
 ## License
 
 MIT License © 2026 Lunaria Files Contributors
+
+应用使用小米 MiSans 字体，适用 [MiSans 字体许可协议](https://hyperos.mi.com/font/download)。

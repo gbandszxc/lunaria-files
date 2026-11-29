@@ -1,11 +1,71 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.FileInputStream
+import java.net.URI
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+}
+
+@CacheableTask
+abstract class PrepareMiSansResources : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val localFonts: ConfigurableFileCollection
+
+    @get:Input
+    abstract val fontDigests: MapProperty<String, String>
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun prepare() {
+        val local = localFonts.files.associateBy(File::getName)
+        val archive = if (local.isEmpty()) {
+            val zip = temporaryDir.resolve("MiSans.zip")
+            URI("https://hyperos.mi.com/font-download/MiSans.zip").toURL().openConnection().apply {
+                connectTimeout = 15_000
+                readTimeout = 60_000
+            }.getInputStream().use { input ->
+                zip.outputStream().use { output -> input.copyTo(output) }
+            }
+            ZipFile(zip)
+        } else {
+            null
+        }
+        archive.use {
+            val output = outputDirectory.get().asFile.resolve("font").apply { mkdirs() }
+            for ((weight, expected) in fontDigests.get()) {
+                val name = "MiSans-$weight.otf"
+                val bytes = local[name]?.readBytes() ?: checkNotNull(archive).let { zip ->
+                    val entry = checkNotNull(zip.getEntry("MiSans/otf/$name")) { "MiSans 压缩包缺少 $name" }
+                    zip.getInputStream(entry).use { it.readBytes() }
+                }
+                val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+                check(digest == expected) { "$name 的 SHA-256 与 MiSans 4.009 不符" }
+                output.resolve("misans_${weight.lowercase()}.otf").writeBytes(bytes)
+            }
+        }
+    }
+}
+
+val miSansDigests = mapOf(
+    "Regular" to "8e9caa6f34f27c6baad1ecf0058cc13e1801efff698bc23e6e0b095d9a9ed9cb",
+    "Semibold" to "8a194c3e7f6813f73a2c68988bf77483296268416fb0c1d0870338a0b23b8c9a",
+    "Bold" to "575d0481f579785fab27754a337ad77118a17ba3353210ed84c8af4e96e86247",
+)
+val prepareMiSansResources by tasks.registering(PrepareMiSansResources::class) {
+    fontDigests.set(miSansDigests)
+    providers.gradleProperty("miSansDirectory").orNull?.let { directory ->
+        localFonts.from(miSansDigests.keys.map { rootProject.file("$directory/otf/MiSans-$it.otf") })
+    }
+    outputDirectory.set(layout.buildDirectory.dir("generated/misans/res"))
 }
 
 val keystorePropertiesFile = rootProject.file("key.properties")
@@ -81,6 +141,7 @@ android {
 
 androidComponents {
     onVariants(selector().all()) { variant ->
+        variant.sources.res?.addGeneratedSourceDirectory(prepareMiSansResources, PrepareMiSansResources::outputDirectory)
         variant.outputs.forEach { output ->
             val architecture = output.filters
                 .firstOrNull { it.filterType.name == "ABI" }

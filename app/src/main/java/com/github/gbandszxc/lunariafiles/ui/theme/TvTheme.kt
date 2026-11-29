@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -145,8 +146,10 @@ fun TvTheme(content: @Composable () -> Unit) {
     ) {
         MaterialTheme(colorScheme = TvColorScheme) {
             CompositionLocalProvider(LocalTextSelectionColors provides TvTextSelectionColors) {
-                Box(Modifier.fillMaxSize().then(blurModifier)) {
-                    content()
+                ProvideTextStyle(TvType.base) {
+                    Box(Modifier.fillMaxSize().then(blurModifier)) {
+                        content()
+                    }
                 }
             }
         }

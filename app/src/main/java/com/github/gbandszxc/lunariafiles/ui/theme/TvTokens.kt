@@ -10,9 +10,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.github.gbandszxc.lunariafiles.R
 
 /**
  * TV 端统一光学液态玻璃色彩 token（月夜紫曜深色方案）。所有页面必须从这里取色，禁止硬编码颜色值。
@@ -125,42 +128,50 @@ val TvPillShape = RoundedCornerShape(percent = 50)
 
 /** 字体角色 token。颜色由调用处决定，便于随焦点态继承。 */
 object TvType {
-    val pageTitle = TextStyle(
+    internal val base = TextStyle(
+        fontFamily = FontFamily(
+            Font(R.font.misans_regular, FontWeight.Normal),
+            Font(R.font.misans_semibold, FontWeight.SemiBold),
+            Font(R.font.misans_bold, FontWeight.Bold),
+        ),
+    )
+
+    val pageTitle = base.copy(
         fontSize = 24.sp,
         lineHeight = 30.sp,
         fontWeight = FontWeight.Bold,
     )
-    val sectionTitle = TextStyle(
+    val sectionTitle = base.copy(
         fontSize = 18.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.SemiBold,
     )
-    val rowTitle = TextStyle(
+    val rowTitle = base.copy(
         fontSize = 17.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.SemiBold,
     )
-    val gridTitle = TextStyle(
+    val gridTitle = base.copy(
         fontSize = 15.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.SemiBold,
     )
-    val body = TextStyle(
+    val body = base.copy(
         fontSize = 16.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.Normal,
     )
-    val label = TextStyle(
+    val label = base.copy(
         fontSize = 15.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.SemiBold,
     )
-    val meta = TextStyle(
+    val meta = base.copy(
         fontSize = 14.sp,
         lineHeight = 18.sp,
         fontWeight = FontWeight.Normal,
     )
-    val caption = TextStyle(
+    val caption = base.copy(
         fontSize = 13.sp,
         lineHeight = 17.sp,
         fontWeight = FontWeight.Normal,

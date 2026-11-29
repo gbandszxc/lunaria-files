@@ -188,6 +188,8 @@ java.home=C\:\\path\\to\\jdk-17
 
 ### 构建与验证
 
+构建会从[小米官方下载](https://hyperos.mi.com/font/download)获取 MiSans，并校验 4.009 版 Regular、Semibold 和 Bold 的 SHA-256。可用 `-PmiSansDirectory=C:/path/to/MiSans` 指向已解压且含 `otf/` 的同版字体目录。字体随 APK 内嵌，构建生成的字体资源位于 `app/build/`。
+
 ```powershell
 # Debug APK
 .\gradlew.bat :app:assembleDebug

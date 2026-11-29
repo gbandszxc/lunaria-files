@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 引用保留给 Media3 的布局，字体数据与应用共用。 -->
+    <item name="roboto_medium_numbers" type="font">@font/misans_semibold</item>
+</resources>

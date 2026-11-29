@@ -648,7 +648,7 @@ private fun AboutContent(
         SettingsRow(
             icon = TvIcons.Info,
             title = "项目信息",
-            description = "本地与 SMB / NAS 媒体文件管理器",
+            description = "本地与 SMB / NAS 媒体文件管理器 · 使用 MiSans 字体",
             detail = version,
         )
         SettingsGroupDivider()
