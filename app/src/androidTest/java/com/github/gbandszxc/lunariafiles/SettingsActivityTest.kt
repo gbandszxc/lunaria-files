@@ -4,6 +4,7 @@ import android.content.pm.PackageManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsEnabled
@@ -96,7 +97,7 @@ class SettingsActivityTest {
     }
 
     @Test
-    fun updatePreviewFollowsCheckUpdateAndSimulatesInstallInTheDialog() {
+    fun updatePreviewShowsDownloadProgressAndRestoresFocusWhenClosed() {
         waitForDisplayMenuFocused()
         composeRule.onNode(hasText("关于") and hasClickAction()).performClick()
         sendKey(Key.DirectionRight)
@@ -109,9 +110,24 @@ class SettingsActivityTest {
         val cancel = composeRule.onNodeWithContentDescription("取消")
         cancel.assertIsFocused()
         cancel.performKeyInput { pressKey(Key.DirectionRight) }
-        composeRule.onNodeWithContentDescription("下载并安装").assertIsFocused().performClick()
-        composeRule.onNodeWithText("预览模式，不会下载或安装更新。").assertExists()
+        val progressBar = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+        progressBar.assertDoesNotExist()
 
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.onNodeWithContentDescription("下载并安装").assertIsFocused().performClick()
+            composeRule.mainClock.advanceTimeBy(2_400)
+            composeRule.onNodeWithText("正在模拟下载…").assertExists()
+            val progress = progressBar.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+            assertTrue(progress > 0f && progress < 1f)
+
+            composeRule.mainClock.advanceTimeBy(4_200)
+            composeRule.onNodeWithText("模拟下载完成").assertExists()
+            composeRule.onNodeWithText("100%").assertExists()
+            composeRule.onNodeWithContentDescription("重新预览").assertHasClickAction()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
         cancel.performClick()
         preview.assertIsFocused()
     }

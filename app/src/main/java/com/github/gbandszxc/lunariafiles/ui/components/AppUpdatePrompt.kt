@@ -6,6 +6,11 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -14,11 +19,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.github.gbandszxc.lunariafiles.BuildConfig
@@ -27,10 +34,14 @@ import com.github.gbandszxc.lunariafiles.data.ReleaseApk
 import com.github.gbandszxc.lunariafiles.data.deviceReleaseAbi
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
+import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun rememberUpdateCheck(hint: TvHintState, checkOnLaunch: Boolean = false): () -> Unit {
@@ -39,6 +50,7 @@ internal fun rememberUpdateCheck(hint: TvHintState, checkOnLaunch: Boolean = fal
     var checking by remember { mutableStateOf(false) }
     var update by remember { mutableStateOf<ReleaseApk?>(null) }
     var download by remember { mutableStateOf<Job?>(null) }
+    var downloadPercent by remember { mutableStateOf<Int?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
 
     fun check(manual: Boolean) {
@@ -64,7 +76,9 @@ internal fun rememberUpdateCheck(hint: TvHintState, checkOnLaunch: Boolean = fal
         message = null
         download = scope.launch {
             try {
-                val apk = GitHubReleases.download(context, release)
+                val apk = GitHubReleases.download(context, release) { percent ->
+                    withContext(Dispatchers.Main.immediate) { downloadPercent = percent }
+                }
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
                 context.startActivity(Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, "application/vnd.android.package-archive")
@@ -77,6 +91,7 @@ internal fun rememberUpdateCheck(hint: TvHintState, checkOnLaunch: Boolean = fal
                 message = "无法下载或打开安装包，请重试"
             } finally {
                 download = null
+                downloadPercent = null
             }
         }
     }
@@ -112,12 +127,14 @@ internal fun rememberUpdateCheck(hint: TvHintState, checkOnLaunch: Boolean = fal
         val description = when {
             BuildConfig.DEBUG -> "调试版无法使用正式版安装包覆盖安装。"
             message != null -> message.orEmpty()
+            downloadPercent == 100 -> "正在校验安装包…"
             download != null -> "正在下载更新…"
             else -> "当前 v${BuildConfig.VERSION_NAME} · ${release.abi} 安装包"
         }
         AppUpdateDialog(
             version = release.version,
             description = description,
+            progressPercent = downloadPercent,
             isDownloading = download != null,
             isError = message != null,
             onDismiss = {
@@ -133,14 +150,31 @@ internal fun rememberUpdateCheck(hint: TvHintState, checkOnLaunch: Boolean = fal
 
 @Composable
 internal fun AppUpdatePreview(onDismiss: () -> Unit) {
-    var installClicked by remember { mutableStateOf(false) }
+    var progressPercent by remember { mutableStateOf<Int?>(null) }
+    val isDownloading = progressPercent?.let { it < 100 } == true
+    LaunchedEffect(isDownloading) {
+        if (isDownloading) {
+            for (percent in 1..100) {
+                delay(60)
+                progressPercent = percent
+            }
+        }
+    }
+
     val currentVersion = BuildConfig.VERSION_NAME.removeSuffix("-debug")
     val abi = deviceReleaseAbi.ifEmpty { "universal" }
     AppUpdateDialog(
         version = "9.9.9",
-        description = if (installClicked) "预览模式，不会下载或安装更新。" else "当前 v$currentVersion · $abi 安装包（预览）",
+        description = when {
+            isDownloading -> "正在模拟下载…"
+            progressPercent == 100 -> "模拟下载完成"
+            else -> "当前 v$currentVersion · $abi 安装包（预览）"
+        },
+        progressPercent = progressPercent,
+        isDownloading = isDownloading,
         onDismiss = onDismiss,
-        onInstall = { installClicked = true },
+        onInstall = { if (!isDownloading) progressPercent = 0 },
+        installLabel = if (progressPercent == 100) "重新预览" else "下载并安装",
     )
 }
 
@@ -150,8 +184,10 @@ private fun AppUpdateDialog(
     description: String,
     onDismiss: () -> Unit,
     onInstall: (() -> Unit)?,
+    progressPercent: Int? = null,
     isDownloading: Boolean = false,
     isError: Boolean = false,
+    installLabel: String = "下载并安装",
 ) {
     val cancelFocus = remember { FocusRequester() }
     val installFocus = remember { FocusRequester() }
@@ -161,7 +197,30 @@ private fun AppUpdateDialog(
         title = "发现新版本 v$version",
         icon = TvIcons.RefreshCw,
         content = {
-            Text(description, style = TvType.body, color = if (isError) TvColors.Error else TvColors.TextSecondary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    description,
+                    modifier = Modifier.weight(1f),
+                    style = TvType.body,
+                    color = if (isError) TvColors.Error else TvColors.TextSecondary,
+                )
+                if (progressPercent != null) {
+                    Text("$progressPercent%", style = TvType.meta, color = TvColors.TextSecondary)
+                } else if (isDownloading) {
+                    TvSpinner(modifier = Modifier.progressSemantics(), size = 16.dp)
+                }
+            }
+            if (progressPercent != null) {
+                val fraction = progressPercent / 100f
+                TvProgressBar(
+                    progress = fraction,
+                    modifier = Modifier.padding(top = TvSpacing.sm).progressSemantics(fraction),
+                )
+            }
         },
         actions = {
             LaunchedEffect(version) { cancelFocus.requestFocus() }
@@ -177,7 +236,7 @@ private fun AppUpdateDialog(
             if (onInstall != null) {
                 TvActionButton(
                     icon = null,
-                    label = if (isDownloading) "正在下载" else "下载并安装",
+                    label = if (isDownloading) "正在下载" else installLabel,
                     onClick = onInstall,
                     tone = TvActionTone.Primary,
                     labelMode = TvLabelMode.Always,

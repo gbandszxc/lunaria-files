@@ -41,25 +41,40 @@ internal object GitHubReleases {
     suspend fun check(abi: String): ReleaseApk? = withContext(Dispatchers.IO) {
         findNewerRelease(BuildConfig.VERSION_NAME, abi) { path ->
             ensureActive()
-            read(path) { it.bufferedReader().readText() }
+            read(path) { input, _ -> input.bufferedReader().readText() }
         }
     }
 
-    suspend fun download(context: Context, release: ReleaseApk): File = withContext(Dispatchers.IO) {
+    suspend fun download(
+        context: Context,
+        release: ReleaseApk,
+        onProgress: suspend (Int) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
         downloadLock.withLock {
             val directory = File(context.cacheDir, "app-updates").apply { mkdirs() }
             val apk = File(directory, release.fileName)
             if (!isUpdate(context, release, apk)) {
                 val partial = File.createTempFile("download-", ".apk", directory)
                 try {
-                    read(release.path) { input ->
+                    read(release.path) { input, contentLength ->
                         partial.outputStream().buffered().use { output ->
                             val buffer = ByteArray(64 * 1024)
+                            var downloaded = 0L
+                            var lastPercent = 0
+                            if (contentLength != null) onProgress(lastPercent)
                             while (true) {
                                 ensureActive()
                                 val count = input.read(buffer)
                                 if (count == -1) break
                                 output.write(buffer, 0, count)
+                                if (contentLength != null) {
+                                    downloaded += count
+                                    val percent = (100.0 * downloaded / contentLength).toInt().coerceAtMost(100)
+                                    if (percent != lastPercent) {
+                                        lastPercent = percent
+                                        onProgress(percent)
+                                    }
+                                }
                             }
                         }
                     }
@@ -82,13 +97,14 @@ internal object GitHubReleases {
             PackageInfoCompat.getLongVersionCode(info) > BuildConfig.VERSION_CODE
     }
 
-    private fun <T> read(path: String, consume: (InputStream) -> T): T {
+    private inline fun <T> read(path: String, consume: (InputStream, Long?) -> T): T {
         val connection = URL("$GITHUB$path").openConnection() as HttpsURLConnection
         try {
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
             check(connection.responseCode == 200) { "GitHub HTTP ${connection.responseCode}" }
-            return connection.inputStream.use(consume)
+            val contentLength = connection.getHeaderField("Content-Length")?.toLongOrNull()?.takeIf { it > 0 }
+            return connection.inputStream.use { consume(it, contentLength) }
         } finally {
             connection.disconnect()
         }
