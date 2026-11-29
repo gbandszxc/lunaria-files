@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -97,10 +98,10 @@ import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
+import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
-import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
@@ -126,8 +127,11 @@ import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLuminousFocus
 import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
 import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
+import io.github.peerless2012.ass.AssTrack
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import org.videolan.libvlc.util.VLCVideoLayout
@@ -793,7 +797,7 @@ fun VideoPreview(
         TvSpinner(size = PreviewSpinnerSize)
     }
     state.error != null -> VideoErrorPanel(message = state.error, onBack = onBack, onRetry = onRetry)
-    state.media != null -> VideoPlayer(name, state.media, state.timedText, onPrevious, onNext, onBack, seekStepSeconds, decoderPreference)
+    state.media != null -> VideoPlayer(name, state.media, state.videoSubtitle, onPrevious, onNext, onBack, seekStepSeconds, decoderPreference)
     else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier
@@ -906,7 +910,7 @@ private data class VideoAttempt(
 private fun VideoPlayer(
     name: String,
     media: StreamingMedia,
-    automaticSubtitles: List<TimedTextCue>,
+    automaticSubtitle: ExternalVideoSubtitle?,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onBack: () -> Unit,
@@ -922,21 +926,26 @@ private fun VideoPlayer(
         onDispose { blurController?.suspendBlur = false }
     }
 
-    var selectedSubtitles by remember(media) { mutableStateOf<List<TimedTextCue>?>(null) }
+    var selectedSubtitle by remember(media) { mutableStateOf<ExternalVideoSubtitle?>(null) }
     var showSubtitlePicker by remember(media) { mutableStateOf(false) }
-    val subtitles = selectedSubtitles ?: automaticSubtitles
+    val subtitle = selectedSubtitle ?: automaticSubtitle
+    val plainCues = (subtitle as? ExternalVideoSubtitle.Plain)?.cues.orEmpty()
+    val styledScript = (subtitle as? ExternalVideoSubtitle.Styled)?.script
+    val assSubtitles = remember(media) { AssSubtitles(context.resources) }
+    DisposableEffect(assSubtitles) { onDispose { assSubtitles.release() } }
+    val sidecarTrack by produceState<AssTrack?>(null, assSubtitles, styledScript) {
+        value = styledScript?.let { withContext(Dispatchers.IO) { assSubtitles.sidecar(it) } }
+    }
     val decoders = remember(media, decoderPreference) { decoderPreference.decoderOrder(media) }
     var currentAttempt by remember(media, decoderPreference) { mutableStateOf(VideoAttempt()) }
     val attempt = currentAttempt
     val decoder = decoders[attempt.index]
     val player: Player = remember(media, decoderPreference, attempt) {
         when (decoder) {
-            VideoDecoder.Vlc -> VlcVideoPlayer(context, media, useExternalSubtitles = subtitles.isNotEmpty())
-            else -> createMediaCodecVideoPlayer(context, media, decoder).apply { setMediaItem(MediaItem.fromUri(media.uri)) }
+            VideoDecoder.Vlc -> VlcVideoPlayer(context, media, useExternalSubtitles = subtitle != null || assSubtitles.hasEmbeddedTracks())
+            else -> createMediaCodecVideoPlayer(context, media, decoder, assSubtitles)
+                .apply { setMediaItem(MediaItem.fromUri(media.uri)) }
         }
-    }
-    LaunchedEffect(player, subtitles.isNotEmpty()) {
-        if (subtitles.isNotEmpty() && player is VlcVideoPlayer) player.hideEmbeddedSubtitles()
     }
     var playing by remember { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0L) }
@@ -946,6 +955,7 @@ private fun VideoPlayer(
     var ready by remember(player) { mutableStateOf(false) }
     var renderedFrame by remember(player) { mutableStateOf(false) }
     var hasEmbeddedSubtitles by remember(player) { mutableStateOf(false) }
+    var embeddedAssTrack by remember(player) { mutableStateOf<AssTrack?>(null) }
     var embeddedSubtitle by remember { mutableStateOf("") }
     var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
     var controlsVisible by remember { mutableStateOf(false) }
@@ -990,6 +1000,7 @@ private fun VideoPlayer(
 
             override fun onTracksChanged(tracks: Tracks) {
                 hasEmbeddedSubtitles = tracks.isTypeSelected(C.TRACK_TYPE_TEXT)
+                embeddedAssTrack = assSubtitles.selectEmbedded(tracks.selectedAssFormat())
                 if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
                     retryOrShowError("当前设备无法解码此视频")
                 }
@@ -1025,6 +1036,42 @@ private fun VideoPlayer(
         player.prepare()
         onDispose { player.removeListener(listener); player.release() }
     }
+    val hasExternalSubtitle = plainCues.isNotEmpty() || (styledScript != null && sidecarTrack != null)
+    if (player is VlcVideoPlayer) {
+        var waitingForAss by remember(player) { mutableStateOf(assSubtitles.hasEmbeddedTracks()) }
+        LaunchedEffect(player, ready, hasExternalSubtitle) {
+            if (!ready || hasExternalSubtitle || !assSubtitles.hasEmbeddedTracks()) return@LaunchedEffect
+            val reader = createAssSubtitleReader(context, media, assSubtitles)
+            try {
+                reader.seekTo(player.currentPosition)
+                reader.prepare()
+                while (true) {
+                    val track = assSubtitles.selectEmbedded(reader.currentTracks.selectedAssFormat())
+                    if (track != null) {
+                        embeddedAssTrack = track
+                        waitingForAss = false
+                    }
+                    if (reader.playerError != null || reader.playbackState == Player.STATE_ENDED && track == null) {
+                        embeddedAssTrack = null
+                        waitingForAss = false
+                        break
+                    }
+                    val clock = player.currentPosition
+                    if (reader.isCurrentMediaItemSeekable && kotlin.math.abs(reader.currentPosition - clock) > 500) {
+                        reader.seekTo(clock)
+                    }
+                    reader.setPlaybackSpeed(player.playbackParameters.speed)
+                    reader.playWhenReady = player.isPlaying
+                    delay(100)
+                }
+            } finally {
+                reader.release()
+            }
+        }
+        LaunchedEffect(player, hasExternalSubtitle, embeddedAssTrack, waitingForAss) {
+            player.setEmbeddedSubtitlesEnabled(!hasExternalSubtitle && embeddedAssTrack == null && !waitingForAss)
+        }
+    }
     LaunchedEffect(player, ready, renderedFrame, error) {
         if (ready && !renderedFrame && error == null) {
             delay(8_000)
@@ -1059,12 +1106,14 @@ private fun VideoPlayer(
             delay(250)
         }
     }
-    val subtitle = if (subtitles.isEmpty()) {
-        embeddedSubtitle.takeIf(String::isNotBlank)
-    } else {
-        subtitles.lastOrNull { position >= it.startMs && position < it.endMs }?.text
+    val assTrack = (if (styledScript != null) sidecarTrack else null)
+        ?: embeddedAssTrack.takeUnless { plainCues.isNotEmpty() }
+    val subtitleText = when {
+        plainCues.isNotEmpty() -> plainCues.lastOrNull { position >= it.startMs && position < it.endMs }?.text
+        assTrack == null -> embeddedSubtitle.takeIf(String::isNotBlank)
+        else -> null
     }
-    val noSubtitles = subtitles.isEmpty() && !hasEmbeddedSubtitles &&
+    val noSubtitles = !hasExternalSubtitle && !hasEmbeddedSubtitles && assTrack == null &&
         (player !is VlcVideoPlayer || !player.hasEmbeddedSubtitles)
     val effectiveScaleMode = effectiveVideoScaleMode(scaleMode, videoSize)
     BackHandler(enabled = showInfoDialog || controlsVisible) {
@@ -1102,7 +1151,10 @@ private fun VideoPlayer(
             },
     ) {
         key(player) {
-            VideoSurface(player, effectiveScaleMode, videoSize, density.density, showEmbeddedSubtitles = subtitles.isEmpty())
+            VideoSurface(player, effectiveScaleMode, videoSize, density.density, showEmbeddedSubtitles = !hasExternalSubtitle)
+        }
+        if (assTrack != null && renderedFrame) {
+            AssSubtitleLayer(assSubtitles, assTrack, player, videoSize, effectiveScaleMode)
         }
         Box(
             Modifier.matchParentSize()
@@ -1116,7 +1168,7 @@ private fun VideoPlayer(
                     }
                 },
         )
-        subtitle?.let {
+        subtitleText?.let {
             Text(
                 it,
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -1191,9 +1243,9 @@ private fun VideoPlayer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (noSubtitles || selectedSubtitles != null) {
+                    if (noSubtitles || selectedSubtitle != null) {
                         Spacer(Modifier.width(TvSpacing.md))
-                        TvChip(if (selectedSubtitles != null) "已加载字幕" else "未检测到字幕")
+                        TvChip(if (selectedSubtitle != null) "已加载字幕" else "未检测到字幕")
                     }
                     Spacer(Modifier.width(TvSpacing.md))
                     TvActionButton(
@@ -1254,8 +1306,8 @@ private fun VideoPlayer(
     if (showSubtitlePicker) {
         SubtitlePickerDialog(
             media = media,
-            onSelect = { cues ->
-                selectedSubtitles = cues
+            onSelect = { subtitle ->
+                selectedSubtitle = subtitle
                 showSubtitlePicker = false
             },
             onDismiss = { showSubtitlePicker = false },

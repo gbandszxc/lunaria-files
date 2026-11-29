@@ -129,6 +129,11 @@ android {
         buildConfig = true
     }
 
+    packaging {
+        // VLC 和 libass 使用同一份 NDK C++ 运行库。
+        jniLibs.pickFirsts += "**/libc++_shared.so"
+    }
+
     sourceSets {
         getByName("androidTest").assets.directories.add("$projectDir/schemas")
     }
@@ -176,6 +181,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     implementation("androidx.media3:media3-exoplayer:1.9.0")
     implementation("androidx.media3:media3-ui:1.9.0")
+    implementation("androidx.media3:media3-effect:1.9.0")
+    implementation("io.github.peerless2012:ass-media:0.5.1")
+    implementation("io.github.peerless2012:ass-kt:0.5.1")
     implementation("org.videolan.android:libvlc-all:3.7.8") {
         exclude(group = "androidx.legacy", module = "legacy-support-v4")
     }

@@ -1,0 +1,285 @@
+package com.github.gbandszxc.lunariafiles.ui.preview
+
+import android.content.res.Resources
+import android.util.Log
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.ForwardingTrackOutput
+import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.text.CueEncoder
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.text.SubtitleParser
+import androidx.media3.extractor.text.SubtitleTranscodingExtractorOutput
+import com.github.gbandszxc.lunariafiles.R
+import io.github.peerless2012.ass.AssTrack
+import io.github.peerless2012.ass.media.AssHandler
+import io.github.peerless2012.ass.media.AssHandlerConfig
+import io.github.peerless2012.ass.media.type.AssRenderType
+import io.github.peerless2012.ass.media.widget.AssSubtitleView
+import kotlinx.coroutines.delay
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.max
+import kotlin.math.min
+
+@UnstableApi
+internal class AssSubtitles(private val resources: Resources) {
+    val handler = AssHandler(AssRenderType.OVERLAY_OPEN_GL, AssHandlerConfig(cacheSize = 32, maxRenderPixels = 1920 * 1080))
+    private val embeddedTracks = mutableMapOf<String, AssTrack>()
+    val sampleRevision = AtomicInteger()
+    private var loadedSidecar: AssTrack? = null
+    private var fontsLoaded = false
+    private var released = false
+
+    @Synchronized
+    fun embeddedTrack(format: Format): AssTrack? {
+        if (released) return null
+        val id = format.id ?: return null
+        return embeddedTracks[id] ?: loadTrack {
+            val header = format.initializationData.getOrNull(1) ?: return@loadTrack null
+            val bytes = useMiSansInAss(header.decodeToString()).encodeToByteArray()
+            handler.createTrack(Format.Builder().setId("embedded-${embeddedTracks.size}").build()).also {
+                it.readBuffer(bytes)
+                embeddedTracks[id] = it
+            }
+        }
+    }
+
+    @Synchronized
+    fun selectEmbedded(format: Format?): AssTrack? = embeddedTracks[format?.id]
+
+    @Synchronized
+    fun hasEmbeddedTracks(): Boolean = embeddedTracks.isNotEmpty()
+
+    @Synchronized
+    fun sidecar(script: String): AssTrack? {
+        if (released) return null
+        return loadTrack {
+            val bytes = useMiSansInAss(script).encodeToByteArray()
+            handler.createTrack(Format.Builder().setId("sidecar").build()).also {
+                it.readBuffer(bytes)
+                loadedSidecar?.release()
+                loadedSidecar = it
+            }
+        }
+    }
+
+    private inline fun loadTrack(load: () -> AssTrack?): AssTrack? = try {
+        if (!fontsLoaded) {
+            val fonts = mapOf("MiSans-Regular.otf" to R.font.misans_regular, "MiSans-Bold.otf" to R.font.misans_bold)
+            fonts.forEach { (name, id) ->
+                resources.openRawResource(id).use { handler.ass.addFont(name, it.readBytes()) }
+            }
+            fontsLoaded = true
+        }
+        load()
+    } catch (error: Exception) {
+        Log.w("AssSubtitles", "Cannot load ASS subtitle", error)
+        null
+    } catch (error: LinkageError) {
+        Log.w("AssSubtitles", "Cannot load libass", error)
+        null
+    }
+
+    @Synchronized
+    fun release() {
+        released = true
+        handler.release()
+        embeddedTracks.clear()
+    }
+}
+
+private val assOverride = Regex("""\{[^{}]*\}""")
+private val assFontTag = Regex("""\\fn([^\\(){}]*)""")
+
+private fun useMiSansInAss(script: String): String {
+    var section = ""
+    var fontColumn = 1
+    return script.lineSequence().mapNotNull { line ->
+        val trimmed = line.trim()
+        if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+            section = trimmed.lowercase()
+            fontColumn = 1
+        }
+        if (section == "[fonts]") return@mapNotNull null
+        if (section == "[v4+ styles]" || section == "[v4 styles]" || section == "[v4++ styles]") {
+            val key = trimmed.substringBefore(':')
+            val values = trimmed.substringAfter(':').split(',')
+            if (key.equals("Format", ignoreCase = true)) {
+                fontColumn = values.indexOfFirst { it.trim().equals("Fontname", ignoreCase = true) }
+            } else if (key.equals("Style", ignoreCase = true) && fontColumn in values.indices) {
+                return@mapNotNull "$key:" + values.mapIndexed { i, value ->
+                    if (i == fontColumn) miSansFamily(value) else value
+                }.joinToString(",")
+            }
+        }
+        if (section == "[events]" && trimmed.startsWith("Dialogue:", ignoreCase = true)) useMiSansInAssDialogue(line) else line
+    }.joinToString("\n")
+}
+
+private fun miSansFamily(font: String) = if (font.trimStart().startsWith('@')) "@MiSans" else "MiSans"
+
+private fun useMiSansInAssDialogue(dialogue: String): String = assOverride.replace(dialogue) { block ->
+    assFontTag.replace(block.value) { tag -> "\\fn${miSansFamily(tag.groupValues[1])}" }
+}
+
+@UnstableApi
+internal fun Tracks.selectedAssFormat(): Format? = groups.firstNotNullOfOrNull { group ->
+    (0 until group.length).firstNotNullOfOrNull { index ->
+        group.getTrackFormat(index).takeIf { group.isTrackSelected(index) && it.codecs == MimeTypes.TEXT_SSA }
+    }
+}
+
+@UnstableApi
+internal fun AssSubtitles.extractorsFactory(): ExtractorsFactory {
+    val default = DefaultExtractorsFactory()
+    val defaultSubtitles = DefaultSubtitleParserFactory()
+    val allButStyledAss = object : SubtitleParser.Factory by defaultSubtitles {
+        override fun supportsFormat(format: Format): Boolean =
+            format.sampleMimeType != MimeTypes.TEXT_SSA && defaultSubtitles.supportsFormat(format)
+    }
+    return ExtractorsFactory {
+        default.createExtractors().map { extractor ->
+            if (extractor !is MatroskaExtractor) return@map extractor
+            val matroska = MatroskaExtractor(allButStyledAss)
+            object : Extractor by matroska {
+                override fun init(output: ExtractorOutput) {
+                    val fallback = SubtitleTranscodingExtractorOutput(output, defaultSubtitles)
+                    matroska.init(object : ExtractorOutput by output {
+                        override fun track(id: Int, type: Int): TrackOutput {
+                            val delegate = output.track(id, type)
+                            return if (type == C.TRACK_TYPE_TEXT) {
+                                AssTrackOutput(delegate, this@extractorsFactory) { fallback.track(id, type) }
+                            } else delegate
+                        }
+                    })
+                }
+            }
+        }.toTypedArray()
+    }
+}
+
+@UnstableApi
+private class AssTrackOutput(
+    private val output: TrackOutput,
+    private val subtitles: AssSubtitles,
+    private val createFallback: () -> TrackOutput,
+) : ForwardingTrackOutput(output) {
+    private var ass: AssTrack? = null
+    private var fallback: TrackOutput = output
+    private var sample: String? = null
+    private val encoder = CueEncoder()
+
+    override fun format(format: Format) {
+        if (format.sampleMimeType != MimeTypes.TEXT_SSA) {
+            output.format(format)
+            return
+        }
+        ass = subtitles.embeddedTrack(format)
+        if (ass == null) {
+            fallback = createFallback()
+            fallback.format(format)
+        } else {
+            output.format(format.buildUpon()
+                .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
+                .setCodecs(MimeTypes.TEXT_SSA)
+                .setSelectionFlags(format.selectionFlags or C.SELECTION_FLAG_DEFAULT)
+                .setCueReplacementBehavior(Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE)
+                .build())
+        }
+    }
+
+    override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
+        if (ass == null) fallback.sampleData(data, length, sampleDataPart)
+        else if (sampleDataPart == TrackOutput.SAMPLE_DATA_PART_MAIN) sample = data.readString(length)
+        else data.skipBytes(length)
+    }
+
+    override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+        val track = ass
+        if (track == null) {
+            fallback.sampleMetadata(timeUs, flags, size, offset, cryptoData)
+            return
+        }
+        val raw = sample ?: return
+        sample = null
+        // Media3 adds an SSA start/end prefix to each Matroska packet before forwarding it here.
+        val fields = raw.split(',', limit = 3)
+        if (fields.size < 3) return
+        val durationMs = assDurationMs(fields[1]) ?: return
+        track.readChunk(timeUs / 1000, durationMs, useMiSansInAssDialogue(fields[2]).encodeToByteArray())
+        subtitles.sampleRevision.incrementAndGet()
+        val emptyCue = encoder.encode(emptyList(), durationMs * 1000)
+        output.sampleData(ParsableByteArray(emptyCue), emptyCue.size)
+        output.sampleMetadata(timeUs, flags, emptyCue.size, 0, null)
+    }
+}
+
+private fun assDurationMs(timecode: String): Long? {
+    val parts = timecode.split(':', '.')
+    if (parts.size != 4) return null
+    val (hours, minutes, seconds, centiseconds) = parts.map { it.toLongOrNull() ?: return null }
+    return ((hours * 60 + minutes) * 60 + seconds) * 1000 + centiseconds * 10
+}
+
+@Composable
+@UnstableApi
+internal fun AssSubtitleLayer(subtitles: AssSubtitles, track: AssTrack, player: Player, size: VideoSize, mode: VideoScaleMode) {
+    val handler = subtitles.handler
+    LaunchedEffect(handler, track, player, size) {
+        val render = handler.render ?: return@LaunchedEffect
+        if (size.width > 0 && size.height > 0) render.setStorageSize(size.width, size.height)
+        render.setTrack(track)
+        var lastPosition = -1L
+        var lastRevision = -1
+        while (true) {
+            if (!player.isPlaying && lastPosition >= 0) delay(50)
+            withFrameNanos {
+                val position = player.currentPosition
+                val revision = subtitles.sampleRevision.get()
+                val draw = handler.videoTimeCallback
+                if ((position != lastPosition || revision != lastRevision) && draw != null) {
+                    draw(position * 1000)
+                    lastPosition = position
+                    lastRevision = revision
+                }
+            }
+        }
+    }
+    val density = LocalDensity.current.density
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
+        val ratio = mode.targetRatio ?: (size.width * size.pixelWidthHeightRatio / size.height).takeIf {
+            it.isFinite() && it > 0f
+        } ?: (maxWidth / maxHeight)
+        val width = when (mode) {
+            VideoScaleMode.Stretch -> maxWidth
+            VideoScaleMode.Original -> (size.width / density).dp
+            VideoScaleMode.Fill -> max(maxWidth.value, maxHeight.value * ratio).dp
+            else -> min(maxWidth.value, maxHeight.value * ratio).dp
+        }
+        val height = if (mode == VideoScaleMode.Stretch) maxHeight else width / ratio
+        AndroidView(factory = { AssSubtitleView(it, handler) }, modifier = Modifier.requiredSize(width, height))
+    }
+}

@@ -14,6 +14,7 @@ import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
+import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -46,7 +47,7 @@ class SubtitlePickerDialogTest {
                 size = null,
                 modifiedAtMillis = null,
             )
-            var selected: List<TimedTextCue>? = null
+            var selected: ExternalVideoSubtitle? = null
             composeRule.setContent {
                 TvTheme {
                     SubtitlePickerDialog(StreamingMedia(source, video), onSelect = { selected = it }, onDismiss = {})
@@ -60,7 +61,9 @@ class SubtitlePickerDialogTest {
             composeRule.runOnIdle { assertNull(selected) }
             clickWhenVisible("中文.SRT")
             composeRule.waitUntil(5_000) { composeRule.runOnUiThread { selected != null } }
-            composeRule.runOnIdle { assertEquals(listOf(TimedTextCue(1_000, 3_000, "测试字幕")), selected) }
+            composeRule.runOnIdle {
+                assertEquals(ExternalVideoSubtitle.Plain(listOf(TimedTextCue(1_000, 3_000, "测试字幕"))), selected)
+            }
         } finally {
             root.deleteRecursively()
         }

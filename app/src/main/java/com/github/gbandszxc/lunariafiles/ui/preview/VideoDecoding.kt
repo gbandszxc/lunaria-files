@@ -3,8 +3,12 @@ package com.github.gbandszxc.lunariafiles.ui.preview
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
@@ -35,7 +39,12 @@ internal fun VideoDecoderPreference.decoderOrder(media: StreamingMedia): List<Vi
 }
 
 @OptIn(UnstableApi::class)
-internal fun createMediaCodecVideoPlayer(context: Context, media: StreamingMedia, decoder: VideoDecoder): ExoPlayer {
+internal fun createMediaCodecVideoPlayer(
+    context: Context,
+    media: StreamingMedia,
+    decoder: VideoDecoder,
+    assSubtitles: AssSubtitles,
+): ExoPlayer {
     val renderers = DefaultRenderersFactory(context)
         .setEnableDecoderFallback(true)
         .setMediaCodecSelector { mimeType, secure, tunneling ->
@@ -47,9 +56,33 @@ internal fun createMediaCodecVideoPlayer(context: Context, media: StreamingMedia
             }
         }
     return ExoPlayer.Builder(context, renderers)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(FileSourceDataSource.Factory(media)))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(FileSourceDataSource.Factory(media), assSubtitles.extractorsFactory()))
         .build()
 }
+
+/** VLC owns video and audio; the same Matroska extractor still supplies ASS packets. */
+@OptIn(UnstableApi::class)
+internal fun createAssSubtitleReader(context: Context, media: StreamingMedia, subtitles: AssSubtitles): ExoPlayer =
+    ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(FileSourceDataSource.Factory(media), subtitles.extractorsFactory()))
+        .build().apply {
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                .build()
+            addListener(object : Player.Listener {
+                override fun onTracksChanged(tracks: Tracks) {
+                    if (tracks.selectedAssFormat() != null) return
+                    val group = tracks.groups.firstOrNull {
+                        it.type == C.TRACK_TYPE_TEXT && it.getTrackFormat(0).codecs == MimeTypes.TEXT_SSA
+                    } ?: return
+                    trackSelectionParameters = trackSelectionParameters.buildUpon()
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                        .build()
+                }
+            })
+            setMediaItem(MediaItem.fromUri(media.uri))
+        }
 
 @OptIn(UnstableApi::class)
 internal fun ExoPlayer.canRetryVideoWithAnotherDecoder(error: PlaybackException): Boolean {

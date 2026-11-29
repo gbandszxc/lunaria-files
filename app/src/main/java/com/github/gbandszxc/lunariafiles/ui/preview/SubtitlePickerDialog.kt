@@ -33,8 +33,9 @@ import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
-import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
-import com.github.gbandszxc.lunariafiles.domain.readSrt
+import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
+import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleFormat
+import com.github.gbandszxc.lunariafiles.domain.readVideoSubtitle
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
@@ -49,7 +50,7 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun SubtitlePickerDialog(
     media: StreamingMedia,
-    onSelect: (List<TimedTextCue>) -> Unit,
+    onSelect: (ExternalVideoSubtitle) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val source = media.source
@@ -68,7 +69,7 @@ internal fun SubtitlePickerDialog(
     LaunchedEffect(path, needsLocalAccess) {
         try {
             entries = source.list(path).filter {
-                it.kind == FileKind.Directory || it.name.endsWith(".srt", ignoreCase = true)
+                it.kind == FileKind.Directory || VideoSubtitleFormat.fromName(it.name) != null
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -79,7 +80,7 @@ internal fun SubtitlePickerDialog(
     LaunchedEffect(selected) {
         val item = selected ?: return@LaunchedEffect
         val cues = try {
-            readSrt(source, item.handle.path)
+            readVideoSubtitle(source, item.handle.path)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (invalid: IllegalArgumentException) {
@@ -100,7 +101,7 @@ internal fun SubtitlePickerDialog(
     TvDialog(
         visible = true,
         onDismissRequest = onDismiss,
-        title = "选择 SRT 字幕",
+        title = "选择字幕",
         icon = TvIcons.FileText,
         width = 520.dp,
         content = {
@@ -127,7 +128,7 @@ internal fun SubtitlePickerDialog(
                 files == null -> Box(Modifier.fillMaxWidth().padding(TvSpacing.sm), contentAlignment = Alignment.Center) {
                     TvSpinner(size = 24.dp)
                 }
-                files.isEmpty() -> PickerMessage("此目录没有子目录或 SRT 字幕")
+                files.isEmpty() -> PickerMessage("此目录没有子目录或 ASS、SSA、SRT 字幕")
                 else -> key(path, needsLocalAccess) {
                     LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
                         itemsIndexed(files, key = { _, item -> item.handle.path }) { index, item ->

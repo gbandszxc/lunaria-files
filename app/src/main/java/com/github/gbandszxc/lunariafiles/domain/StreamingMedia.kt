@@ -115,13 +115,39 @@ internal fun currentCueIndex(cues: List<TimedTextCue>, positionMs: Long): Int {
 
 private const val MAX_SUBTITLE_BYTES = 1024 * 1024
 
-internal suspend fun readSrt(source: FileSource, path: String): List<TimedTextCue> = withContext(Dispatchers.IO) {
+enum class VideoSubtitleFormat(val extension: String) {
+    Ass("ass"), Ssa("ssa"), Srt("srt");
+
+    companion object {
+        fun fromName(name: String): VideoSubtitleFormat? = entries.firstOrNull {
+            name.substringAfterLast('.', "").equals(it.extension, ignoreCase = true)
+        }
+    }
+}
+
+sealed interface ExternalVideoSubtitle {
+    data class Plain(val cues: List<TimedTextCue>) : ExternalVideoSubtitle
+    data class Styled(val script: String) : ExternalVideoSubtitle
+}
+
+internal suspend fun readVideoSubtitle(source: FileSource, path: String): ExternalVideoSubtitle = withContext(Dispatchers.IO) {
+    val format = requireNotNull(VideoSubtitleFormat.fromName(path)) { "字幕格式无效" }
     val bytes = source.readPrefix(path, MAX_SUBTITLE_BYTES + 1)
     require(bytes.size <= MAX_SUBTITLE_BYTES) { "字幕文件超过 1 MiB" }
-    parseSrt(bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"))
-        .filter { it.startMs >= 0 && it.endMs > it.startMs && it.text.isNotBlank() }
-        .sortedBy { it.startMs }
-        .also { require(it.isNotEmpty()) { "字幕文件中没有可播放的内容" } }
+    val bom = if (bytes.size >= 2) ((bytes[0].toInt() and 0xff) shl 8) or (bytes[1].toInt() and 0xff) else 0
+    val charset = if (bom == 0xfffe || bom == 0xfeff) Charsets.UTF_16 else Charsets.UTF_8
+    val script = bytes.toString(charset).removePrefix("\uFEFF")
+    if (format == VideoSubtitleFormat.Srt) {
+        val cues = parseSrt(script).filter { it.startMs >= 0 && it.endMs > it.startMs && it.text.isNotBlank() }
+            .sortedBy { it.startMs }
+        require(cues.isNotEmpty()) { "字幕文件中没有可播放的内容" }
+        ExternalVideoSubtitle.Plain(cues)
+    } else {
+        require(script.lineSequence().any { it.trim().startsWith("Dialogue:", ignoreCase = true) }) {
+            "字幕文件中没有可播放的内容"
+        }
+        ExternalVideoSubtitle.Styled(script)
+    }
 }
 
 fun parseSrt(text: String): List<TimedTextCue> = text.replace("\r\n", "\n").trim().split(Regex("\n{2,}")).mapNotNull { block ->

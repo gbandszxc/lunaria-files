@@ -18,9 +18,11 @@ import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
+import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
-import com.github.gbandszxc.lunariafiles.domain.readSrt
+import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleFormat
+import com.github.gbandszxc.lunariafiles.domain.readVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.ImageModel
 import com.github.gbandszxc.lunariafiles.domain.PreviewMetadata
 import com.github.gbandszxc.lunariafiles.domain.PreviewMetadataRepository
@@ -92,6 +94,7 @@ data class PreviewState(
     val truncated: Boolean = false,
     val media: StreamingMedia? = null,
     val timedText: List<TimedTextCue> = emptyList(),
+    val videoSubtitle: ExternalVideoSubtitle? = null,
     val cover: File? = null,
     val lyricsLoading: Boolean = false,
     val lyricsSource: String? = null,
@@ -792,15 +795,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         previewJob?.cancel()
         _state.update { it.copy(screen = screen, previewItems = items, preview = PreviewState(loading = true)) }
         previewJob = viewModelScope.launch {
-            val timedText = try {
-                companionFile(item, "srt")?.let { readSrt(source, it.handle.path) }.orEmpty()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                emptyList()
+            val subtitle = VideoSubtitleFormat.entries.firstNotNullOfOrNull { format ->
+                val file = companionFile(item, format.extension) ?: return@firstNotNullOfOrNull null
+                try {
+                    readVideoSubtitle(source, file.handle.path)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
             }
             if (_state.value.screen == screen) _state.update {
-                it.copy(preview = PreviewState(media = StreamingMedia(source, item), timedText = timedText))
+                it.copy(preview = PreviewState(media = StreamingMedia(source, item), videoSubtitle = subtitle))
             }
         }
     }

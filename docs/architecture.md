@@ -137,15 +137,17 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 | 类型 | 实现方式 |
 |------|----------|
 | 图片 | Coil3 加载 `ImageModel`，加载期间显示当前照片的共享缩略图。最终失败时提供遥控器可操作的重试按钮 |
-| 视频 | Media3 ExoPlayer 系统解码与 LibVLC 软件回退，共用沉浸控制层，支持内嵌/SRT 字幕、倍速、seek 与六种画面模式；缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
+| 视频 | Media3 ExoPlayer 系统解码与 LibVLC 软件回退，共用沉浸控制层，支持内封与外挂字幕、ASS/SSA 特效、倍速、seek 与六种画面模式；缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
 | 音频 | Media3 ExoPlayer 播放，`MainViewModel` 持有会话级播放器；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
 | 文本 | `readPrefix` 读取前 1MB，UTF-8 解码，显示行号、自动换行和遥控器翻页 |
 
-`FileSourceDataSource` 将 Media3 的读取请求映射为 `FileSource.readRange`，用 256 KiB 内存窗口合并解析器的小范围顺序读取，单次最多读取 1 MiB。SMB 播放和进度跳转不完整缓存媒体文件。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的 UTF-8 SRT 读取限制。手动选择优先于自动匹配与内嵌字幕，作用域为当前视频会话。Android 11 及以上可从字幕选择器打开本机共享存储的授权设置。
+`FileSourceDataSource` 将 Media3 的读取请求映射为 `FileSource.readRange`，用 256 KiB 内存窗口合并解析器的小范围顺序读取，单次最多读取 1 MiB。SMB 播放和进度跳转不完整缓存媒体文件。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，支持 UTF-8 和带 BOM 的 UTF-16。手动选择优先于自动匹配与内封字幕，作用域为当前视频会话。自动匹配依次查找同名 ASS、SSA、SRT。Android 11 及以上可从字幕选择器打开本机共享存储的授权设置。
 
 - 默认按系统硬解、系统软解、LibVLC 软解顺序尝试。优先软解时，将两种软解放在硬解之前。当前解码路径缺失、解析失败或解码出错时会尝试后续路径，保留进度、播放状态和倍速。
 - LibVLC 使用本机只读文件描述符或 Android 8.0 起可用的 SMB 代理文件描述符。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。Android 6.0–7.1 的 SMB 视频使用设备自带的解码器。
 - LibVLC 3.7.8 以 VideoLAN 发布的独立原生动态库随 APK 打包，授权文本位于 `assets/licenses/libvlc-lgpl-2.1.txt`。源码与构建来源参见 [libvlcjni](https://code.videolan.org/videolan/libvlcjni) 和 [VLC](https://code.videolan.org/videolan/vlc)。授权信息参见 [Maven 发布记录](https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.8/libvlc-all-3.7.8.pom)。
+- Matroska 解复用保留 ASS/SSA 轨的样式和时间戳，并交给 libass 生成独立字幕层。视频仍可使用硬解。回退到 LibVLC 时，已识别的内封 ASS 继续由独立字幕读取器推进，渲染跟随视频时钟。外挂 ASS/SSA 直接交给同一渲染层。样式字体与行内 `\fn` 统一为 APK 内嵌 MiSans，渲染分辨率上限为 1080p。渲染器来源为 [libass-android 0.5.1](https://github.com/peerless2012/libass-android/tree/v0.5.1)，原生依赖及授权见 `assets/licenses/ass-third-party.txt`。
+- 编码支持弹窗查询与 Media3 播放器相同的系统解码器列表，分别回显硬解、软解的设备报告。
 
 ### 音频播放
 
@@ -265,7 +267,7 @@ app/src/main/java/com/github/gbandszxc/lunariafiles/
 - 文件查找：递归搜索当前目录树，支持按名称、大小或修改时间排序及直接输入路径。
 - 状态反馈：加载中、空目录、错误提示、刷新。
 - 图片：本地/SMB 图片预览、同类型媒体切换和胶卷缩略图懒加载。
-- 视频：本地/SMB 流式播放、自动匹配同名 SRT、手动选择 SRT、内嵌字幕、倍速、进度控制与六种画面模式；缩略图通过范围读取取帧。
+- 视频：本地/SMB 流式播放、自动匹配同名字幕、手动选择 ASS/SSA/SRT、内封 ASS/SSA 特效、倍速、进度控制与六种画面模式；缩略图通过范围读取取帧。
 - 文本：UTF-8 预览，最多读取前 1MB，显示行号、自动换行和翻页。
 - 音频：本地/SMB 流式播放、同目录或内嵌封面、同名 LRC 或内嵌歌词、滚动/全屏歌词、四种播放模式与定时退出。
 

@@ -45,6 +45,7 @@ internal class VlcVideoPlayer(
     private var renderedFrame = false
     private var notifyFirstFrame = false
     private var pendingSeek: Long? = null
+    private var lastSpuTrack = -1
     private var durationMs = C.TIME_UNSET
     private val handler = Handler(Looper.getMainLooper())
     private val checkFirstFrame = object : Runnable {
@@ -70,10 +71,24 @@ internal class VlcVideoPlayer(
 
     val hasEmbeddedSubtitles: Boolean get() = (player?.spuTracksCount ?: 0) > 1
 
-    fun hideEmbeddedSubtitles() {
-        if (useExternalSubtitles) return
-        useExternalSubtitles = true
-        player?.setSpuTrack(-1)
+    fun setEmbeddedSubtitlesEnabled(enabled: Boolean) {
+        if (useExternalSubtitles == !enabled) return
+        useExternalSubtitles = !enabled
+        val nativePlayer = player ?: return
+        if (enabled) {
+            val track = lastSpuTrack.takeIf { it != -1 } ?: nativePlayer.spuTracks?.firstOrNull { it.id != -1 }?.id
+            if (track != null) nativePlayer.setSpuTrack(track)
+        } else {
+            hideEmbeddedSubtitles(nativePlayer)
+        }
+    }
+
+    private fun hideEmbeddedSubtitles(nativePlayer: MediaPlayer) {
+        val track = nativePlayer.spuTrack
+        if (track != -1) {
+            lastSpuTrack = track
+            nativePlayer.setSpuTrack(-1)
+        }
     }
 
     val videoFormat: Format?
@@ -152,7 +167,6 @@ internal class VlcVideoPlayer(
             val media = Media(vlc, checkNotNull(descriptor).fileDescriptor)
             try {
                 media.setHWDecoderEnabled(false, false)
-                if (useExternalSubtitles) media.addOption(":no-spu")
                 nativePlayer.media = media
             } finally {
                 media.release()
@@ -253,13 +267,13 @@ internal class VlcVideoPlayer(
         when (event.type) {
             MediaPlayer.Event.Playing, MediaPlayer.Event.Paused -> {
                 state = Player.STATE_READY
-                if (useExternalSubtitles && nativePlayer.spuTrack != -1) nativePlayer.setSpuTrack(-1)
+                if (useExternalSubtitles) hideEmbeddedSubtitles(nativePlayer)
                 if (parameters.speed != 1f) nativePlayer.setRate(parameters.speed)
                 if (event.type == MediaPlayer.Event.Playing && !shouldPlay && !renderedFrame) nativePlayer.volume = 0
                 applyPendingSeek()
             }
             MediaPlayer.Event.SeekableChanged -> applyPendingSeek()
-            MediaPlayer.Event.ESAdded -> if (useExternalSubtitles && nativePlayer.spuTrack != -1) nativePlayer.setSpuTrack(-1)
+            MediaPlayer.Event.ESAdded -> if (useExternalSubtitles) hideEmbeddedSubtitles(nativePlayer)
             MediaPlayer.Event.LengthChanged -> durationMs = event.lengthChanged
             MediaPlayer.Event.Vout -> Unit
             MediaPlayer.Event.EndReached -> state = Player.STATE_ENDED
