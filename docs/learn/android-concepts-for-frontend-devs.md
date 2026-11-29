@@ -182,7 +182,7 @@ app/src/main/java/.../
 
 ## 八、心智模型
 
-把 Good TVplorer 想成 **React + TypeScript 的 TV 端文件管理器 SPA**：
+把 Lunaria Files 想成 **React + TypeScript 的 TV 端文件管理器 SPA**：
 
 ```
 ┌─────────────────────────────────────────────┐

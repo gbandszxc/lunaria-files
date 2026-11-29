@@ -89,7 +89,7 @@ jobs:
         run: |
           APK_DIR="app/build/outputs/apk/release"
           for abi in arm64-v8a armeabi-v7a x86; do
-            APK="$APK_DIR/good-tvplorer-release-$APP_VERSION_NAME-$abi.apk"
+            APK="$APK_DIR/lunaria-files-release-$APP_VERSION_NAME-$abi.apk"
             if [ ! -f "$APK" ]; then
               echo "::error::缺少产物 $APK"
               exit 1

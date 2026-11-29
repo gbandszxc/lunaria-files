@@ -86,7 +86,7 @@ androidComponents {
                 .firstOrNull { it.filterType.name == "ABI" }
                 ?.identifier
                 ?: "universal"
-            output.outputFileName.set("good-tvplorer-${variant.name}-$appVersionName-$architecture.apk")
+            output.outputFileName.set("lunaria-files-${variant.name}-$appVersionName-$architecture.apk")
         }
     }
 }

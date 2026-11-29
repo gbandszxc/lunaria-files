@@ -1,16 +1,16 @@
-# Good TVplorer
+# Lunaria Files
 
 <p align="center">
-  <img src="docs/raw/icon/raw_icon.png" width="200" alt="Good TVplorer">
+  <img src="docs/raw/banner/app_banner.png" width="760" alt="Lunaria Files 电视文件浏览器">
 </p>
 
 <p align="center">
   为 Android TV、电视盒子和投影设备设计的遥控器文件浏览器
 </p>
 
-Good TVplorer 让你在电视上用同一套操作浏览本机文件和 SMB / NAS 媒体库，无需鼠标，也无需在多个应用之间切换。
+Lunaria Files 让你在电视上用同一套操作浏览本机文件和 SMB / NAS 媒体库，无需鼠标，也无需在多个应用之间切换。
 
-![Good TVplorer 文件浏览页](docs/pics/file-browser.png)
+![Lunaria Files 文件浏览页](docs/pics/file-browser.png)
 
 ## 你可以用它做什么
 
@@ -71,4 +71,4 @@ Android 14 及以上可能要求你选择允许访问的照片和视频范围。
 
 ## License
 
-MIT License © 2026 Good TVplorer Contributors
+MIT License © 2026 Lunaria Files Contributors

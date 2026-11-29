@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "GoodTVplorer"
+rootProject.name = "LunariaFiles"
 include(":app")
 
 // Load project-local overrides (gitignored local.properties)

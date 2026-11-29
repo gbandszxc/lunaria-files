@@ -16,7 +16,7 @@
 
 - `mipmap-*/ic_launcher.png`：Android 6–7 的旧式图标，原图铺满，不加留白。
 - `drawable-*/ic_launcher_foreground.png`：Android 8+ 自适应前景，透明 `108dp` 画布内放置 `80dp` 原图。
-- `drawable/ic_launcher_background.xml`：`#6E84A7 → #04142A` 对角渐变，用于前景周围的可见区域。
+- `drawable/ic_launcher_background.xml`：`#06101E → #040D1D` 对角渐变，衔接原图边缘的深蓝黑色。
 - `mipmap-anydpi-v26/ic_launcher.xml`：组合上述背景与前景。
 
 ## 后续更换原图
