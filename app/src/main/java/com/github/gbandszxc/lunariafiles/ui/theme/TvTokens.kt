@@ -137,42 +137,42 @@ object TvType {
     )
 
     val pageTitle = base.copy(
-        fontSize = 24.sp,
+        fontSize = 25.sp,
         lineHeight = 30.sp,
         fontWeight = FontWeight.Bold,
     )
     val sectionTitle = base.copy(
-        fontSize = 18.sp,
+        fontSize = 19.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.SemiBold,
     )
     val rowTitle = base.copy(
-        fontSize = 17.sp,
+        fontSize = 18.sp,
         lineHeight = 22.sp,
         fontWeight = FontWeight.SemiBold,
     )
     val gridTitle = base.copy(
-        fontSize = 15.sp,
+        fontSize = 16.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.SemiBold,
     )
     val body = base.copy(
-        fontSize = 16.sp,
+        fontSize = 17.sp,
         lineHeight = 24.sp,
         fontWeight = FontWeight.Normal,
     )
     val label = base.copy(
-        fontSize = 15.sp,
+        fontSize = 16.sp,
         lineHeight = 20.sp,
         fontWeight = FontWeight.SemiBold,
     )
     val meta = base.copy(
-        fontSize = 14.sp,
+        fontSize = 15.sp,
         lineHeight = 18.sp,
         fontWeight = FontWeight.Normal,
     )
     val caption = base.copy(
-        fontSize = 13.sp,
+        fontSize = 14.sp,
         lineHeight = 17.sp,
         fontWeight = FontWeight.Normal,
     )

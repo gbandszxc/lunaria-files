@@ -160,7 +160,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 private const val PreviewControlsFadeMs = 200
 private val FilmstripHeight = 96.dp
 private val FilmstripItemWidth = 112.dp
-private val PreviewErrorFontSize = 26.sp
+private val PreviewErrorFontSize = 27.sp
 private val PreviewSpinnerSize = 36.dp
 private val FilmstripFallbackIconSize = 32.dp
 private const val DefaultTextLinesPerPage = 14
@@ -549,7 +549,7 @@ private fun ImageFilmstripItem(
                 Text(
                     text = "当前",
                     color = TvColors.Accent,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                 )
             }
         }

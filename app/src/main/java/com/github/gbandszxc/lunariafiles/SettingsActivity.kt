@@ -491,7 +491,7 @@ private fun DisplaySettingsContent(
                         Text(
                             text = "$percentage%",
                             color = TvColors.TextPrimary,
-                            style = TvType.sectionTitle.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+                            style = TvType.sectionTitle.copy(fontSize = 23.sp, fontWeight = FontWeight.Bold),
                             maxLines = 1,
                         )
                     }

@@ -266,7 +266,7 @@ fun TvTextField(
                             Text(
                                 text = label,
                                 color = if (focused) TvColors.Accent else TvColors.TextMuted,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                             )
                             Box(

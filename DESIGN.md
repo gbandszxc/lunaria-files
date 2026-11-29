@@ -147,14 +147,18 @@ Compose 页面、输入框和应用绘制的字幕统一使用内嵌的 MiSans�
 
 | 角色 | 字号 / 行高 | 字重 | 用途 |
 | --- | --- | --- | --- |
-| `TvType.pageTitle` | `24sp / 30sp` | Bold | 页面标题：设置、设置区块、连接管理 |
-| `TvType.sectionTitle` | `18sp / 24sp` | SemiBold | 区块标题、预览页标题、弹窗标题 |
-| `TvType.rowTitle` | `17sp / 22sp` | SemiBold | 列表文件名、设置行标题、连接名称 |
-| `TvType.gridTitle` | `15sp / 20sp` | SemiBold | 网格卡片标题 |
-| `TvType.body` | `16sp / 24sp` | Normal | 正文、文本预览、输入文字、文件信息键值 |
-| `TvType.label` | `15sp / 20sp` | SemiBold | 动作标签、路径当前段、搜索、设置侧栏、菜单项 |
-| `TvType.meta` | `14sp / 18sp` | Normal | 元信息、设置说明、媒体时间、项数统计 |
-| `TvType.caption` | `13sp / 17sp` | Normal | 弱说明、表单说明、Chip、字段外部标签 |
+| `TvType.pageTitle` | `25sp / 30sp` | Bold | 页面标题（设置、设置区块、连接管理、打开历史） |
+| `TvType.sectionTitle` | `19sp / 24sp` | SemiBold | 区块标题、预览页标题、弹窗标题 |
+| `TvType.rowTitle` | `18sp / 22sp` | SemiBold | 列表文件名、设置行标题、连接名称 |
+| `TvType.gridTitle` | `16sp / 20sp` | SemiBold | 网格卡片标题 |
+| `TvType.body` | `17sp / 24sp` | Normal | 正文、文本预览、输入文字、文件信息键值 |
+| `TvType.label` | `16sp / 20sp` | SemiBold | 动作标签、路径当前段、搜索、设置侧栏、菜单项 |
+| `TvType.meta` | `15sp / 18sp` | Normal | 元信息、设置说明、媒体时间、项数统计 |
+| `TvType.caption` | `14sp / 17sp` | Normal | 弱说明、表单说明、Chip、字段外部标签 |
+
+网格格式角标使用 `11sp`，输入框内标签和图片胶卷「当前」标记使用 `12sp`，缩放百分比使用 `23sp`，图片和文本预览的错误提示使用 `27sp`。音频面板歌词的当前行和其他行分别为 `31sp` 和 `23sp`，全屏歌词分别为 `37sp` 和 `27sp`。
+
+视频外挂纯文本字幕使用 `24sp / 32sp`，内嵌普通字幕由 Media3 排版，ASS/SSA 字幕由脚本指定字号与行内样式。
 
 ### 5.2 字号校准与显示缩放
 

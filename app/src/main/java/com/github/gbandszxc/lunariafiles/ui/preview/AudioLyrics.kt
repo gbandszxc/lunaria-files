@@ -64,22 +64,22 @@ private const val FOLLOW_RESUME_DELAY_MS = 4_000L
 private const val NEARBY_CUE_COUNT = 3
 
 private val PanelCurrentStyle = TvType.body.copy(
-    fontSize = 30.sp,
+    fontSize = 31.sp,
     lineHeight = 42.sp,
     fontWeight = FontWeight.Bold,
 )
 private val PanelOtherStyle = TvType.body.copy(
-    fontSize = 22.sp,
+    fontSize = 23.sp,
     lineHeight = 34.sp,
 )
 
 private val FullscreenCurrentStyle = TvType.body.copy(
-    fontSize = 36.sp,
+    fontSize = 37.sp,
     lineHeight = 50.sp,
     fontWeight = FontWeight.Bold,
 )
 private val FullscreenOtherStyle = TvType.body.copy(
-    fontSize = 26.sp,
+    fontSize = 27.sp,
     lineHeight = 40.sp,
 )
 

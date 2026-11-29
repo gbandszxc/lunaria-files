@@ -1715,7 +1715,7 @@ private fun MediaThumb(
                         Text(
                             text = ext,
                             color = TvColors.TextSecondary,
-                            fontSize = 10.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
