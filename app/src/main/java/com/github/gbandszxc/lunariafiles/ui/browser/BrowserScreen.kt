@@ -482,7 +482,7 @@ private fun BrowserPathBar(
                 label = "返回上级",
                 onClick = onNavigateUp,
                 compact = true,
-                labelMode = TvLabelMode.OnFocus,
+                labelMode = TvLabelMode.Never,
                 modifier = Modifier
                     .focusRequester(navigation.back)
                     .focusProperties {
