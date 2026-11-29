@@ -70,6 +70,7 @@ import com.github.gbandszxc.lunariafiles.domain.CacheRepository
 import com.github.gbandszxc.lunariafiles.domain.Formatters
 import com.github.gbandszxc.lunariafiles.ui.components.AppUpdatePreview
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
+import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
@@ -180,6 +181,13 @@ private fun SettingsScreen(
         SettingsSection.About -> aboutActionFocus
         SettingsSection.Credits -> creditsActionFocus
     }
+    val sectionMenuFocus = when (section) {
+        SettingsSection.Display -> displayMenuFocus
+        SettingsSection.Playback -> playbackMenuFocus
+        SettingsSection.Cache -> cacheMenuFocus
+        SettingsSection.About -> aboutMenuFocus
+        SettingsSection.Credits -> creditsMenuFocus
+    }
     val context = LocalContext.current
     val githubUrl = "https://github.com/gbandszxc/lunaria-files"
     val hint = rememberTvHintState()
@@ -187,7 +195,7 @@ private fun SettingsScreen(
 
     LaunchedEffect(Unit) { displayMenuFocus.requestFocus() }
 
-    Box(Modifier.fillMaxSize().tvBackdrop()) {
+    Box(Modifier.fillMaxSize().onTvMenuKey { sectionMenuFocus.requestFocus() }.tvBackdrop()) {
         Row(
             modifier = Modifier
                 .fillMaxSize()

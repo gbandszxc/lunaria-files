@@ -39,6 +39,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryEntry
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
+import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvControlShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvDisplayScale
@@ -93,7 +94,7 @@ private fun FileOpenHistoryScreen(entries: List<FileOpenHistoryEntry>?, onBack: 
     LaunchedEffect(category) { categoryFocus.requestFocus() }
 
     Column(
-        Modifier.fillMaxSize().tvBackdrop().padding(TvSpacing.xxl),
+        Modifier.fillMaxSize().onTvMenuKey { categoryFocus.requestFocus() }.tvBackdrop().padding(TvSpacing.xxl),
         verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
     ) {
         Row(

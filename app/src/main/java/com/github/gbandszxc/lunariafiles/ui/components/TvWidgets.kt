@@ -67,6 +67,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -589,6 +590,7 @@ fun TvMenuItem(
             .semantics(mergeDescendants = true) {
                 this.contentDescription = label
                 this.text = AnnotatedString(label)
+                if (selected) this.selected = true
             }
             .padding(horizontal = TvSpacing.md),
         verticalAlignment = Alignment.CenterVertically,

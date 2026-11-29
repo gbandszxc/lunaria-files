@@ -68,6 +68,7 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvMenu
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
 import com.github.gbandszxc.lunariafiles.ui.components.TvSegmentedOption
 import com.github.gbandszxc.lunariafiles.ui.components.TvSegmentedPill
+import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
@@ -200,6 +201,7 @@ internal fun MainDockLayout(
     content: @Composable (MainFocusNavigation) -> Unit,
 ) {
     val navigation = remember { MainFocusNavigation() }
+    var showQuickActions by remember { mutableStateOf(false) }
     BackHandler { onSystemBack(navigation.contentFocused) }
     SideEffect {
         navigation.networkSelected = networkSelected
@@ -211,6 +213,7 @@ internal fun MainDockLayout(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .onTvMenuKey { showQuickActions = true }
             .testTag("main-layout")
             .tvBackdrop()
             .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
@@ -258,6 +261,48 @@ internal fun MainDockLayout(
             } else {
                 content(navigation)
             }
+        }
+    }
+    if (showQuickActions) {
+        val firstActionFocus = remember { FocusRequester() }
+        val firstAction = if (showNetworkHub) onConnections else onRefresh
+        TvMenu(expanded = true, onDismissRequest = { showQuickActions = false }) {
+            LaunchedEffect(Unit) { firstActionFocus.requestFocus() }
+            TvMenuItem(
+                icon = if (showNetworkHub) TvIcons.Settings else TvIcons.RefreshCw,
+                label = if (showNetworkHub) "管理连接" else "刷新目录",
+                focusRequester = firstActionFocus,
+                onClick = {
+                    showQuickActions = false
+                    firstAction()
+                },
+            )
+            if (!showNetworkHub) {
+                TvMenuItem(
+                    icon = TvIcons.List,
+                    label = "切换列表 / 网格",
+                    onClick = {
+                        showQuickActions = false
+                        onToggleView()
+                    },
+                )
+            }
+            TvMenuItem(
+                icon = TvIcons.History,
+                label = "打开历史",
+                onClick = {
+                    showQuickActions = false
+                    onHistory()
+                },
+            )
+            TvMenuItem(
+                icon = TvIcons.Settings,
+                label = "设置",
+                onClick = {
+                    showQuickActions = false
+                    onSettings()
+                },
+            )
         }
     }
 }

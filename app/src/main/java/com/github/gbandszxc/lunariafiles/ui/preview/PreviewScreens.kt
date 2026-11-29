@@ -327,7 +327,9 @@ fun ImageViewer(
         if (showInfoDialog) showInfoDialog = false else controlsVisible = false
     }
     Box(
-        Modifier.fillMaxSize().background(Color.Black).focusRequester(viewerFocusRequester).focusable()
+        Modifier.fillMaxSize().background(Color.Black)
+            .onTvMenuKey { if (state.image != null) showInfoDialog = true }
+            .focusRequester(viewerFocusRequester).focusable()
             .onPreviewKeyEvent { event ->
                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                 when {
@@ -578,6 +580,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
+            .onTvMenuKey { showInfoDialog = true }
             .tvBackdrop()
             .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.md),
     ) {

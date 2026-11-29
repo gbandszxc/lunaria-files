@@ -2,6 +2,7 @@ package com.github.gbandszxc.lunariafiles.ui.preview
 
 import android.view.KeyEvent
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -46,7 +47,7 @@ class VideoPreviewRemoteTest {
         }
 
         pressKey(KeyEvent.KEYCODE_MENU)
-        composeRule.onNodeWithContentDescription(current.name).assertIsFocused()
+        composeRule.onNodeWithContentDescription(current.name).assertIsFocused().assertIsSelected()
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithContentDescription(episodes[40].name).assertIsFocused()
         pressKey(KeyEvent.KEYCODE_BACK)

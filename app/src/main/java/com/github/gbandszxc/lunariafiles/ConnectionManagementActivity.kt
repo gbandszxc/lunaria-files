@@ -62,6 +62,7 @@ import com.github.gbandszxc.lunariafiles.data.isAnonymousCredentials
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
+import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
@@ -158,6 +159,7 @@ private fun ConnectionManagementScreen(
     Column(
         Modifier
             .fillMaxSize()
+            .onTvMenuKey { if (!showingForm) choosingProtocol = true }
             .tvBackdrop()
             .padding(TvSpacing.xxl),
         verticalArrangement = Arrangement.spacedBy(14.dp),

@@ -72,6 +72,7 @@ import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
+import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvChip
 import com.github.gbandszxc.lunariafiles.ui.components.TvSeekBar
@@ -159,7 +160,9 @@ fun AudioPreview(
     BackHandler(enabled = overlay == AudioOverlay.Cover) { closeOverlay(coverFocus) }
     BackHandler(enabled = overlay == AudioOverlay.Lyrics) { closeOverlay(lyricsButtonFocus) }
 
-    Box(Modifier.fillMaxSize().tvBackdrop()) {
+    Box(Modifier.fillMaxSize().onTvMenuKey {
+        if (hasMedia && overlay == AudioOverlay.None) showSleepTimer = true
+    }.tvBackdrop()) {
         if (overlay == AudioOverlay.None) AudioAmbient(ambientArtwork)
         Column(
             modifier = Modifier

@@ -73,6 +73,26 @@ class MainDockLayoutTest {
     }
 
     @Test
+    fun menuUsesDirectoryShortcutsOnToolbarAndItemActionsOnFileRow() {
+        setBrowserContent(BrowserViewMode.List, canNavigateUp = false)
+        val item = composeRule.onNode(hasText("folder-0") and hasClickAction())
+        item.assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("文件信息").assertIsFocused()
+        composeRule.onNodeWithContentDescription("刷新目录").assertDoesNotExist()
+        pressKey(KeyEvent.KEYCODE_BACK)
+        item.assertIsFocused()
+
+        val refresh = composeRule.onNodeWithContentDescription("刷新")
+        refresh.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("刷新目录").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("刷新目录").assertDoesNotExist()
+        refresh.assertIsFocused()
+    }
+
+    @Test
     fun listItemMovesUpThroughPathBarToSelectedSource() {
         setBrowserContent(BrowserViewMode.List, canNavigateUp = false)
 
