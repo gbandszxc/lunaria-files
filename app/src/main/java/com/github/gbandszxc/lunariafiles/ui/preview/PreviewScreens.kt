@@ -909,7 +909,7 @@ internal fun effectiveVideoScaleMode(mode: VideoScaleMode, size: VideoSize): Vid
 private data class VideoAttempt(
     val index: Int = 0,
     val positionMs: Long = 0,
-    val playWhenReady: Boolean = false,
+    val playWhenReady: Boolean = true,
 )
 
 @Composable
