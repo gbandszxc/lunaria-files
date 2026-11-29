@@ -82,7 +82,7 @@ import kotlinx.coroutines.launch
 enum class TvActionTone { Neutral, Primary, Destructive, Ghost }
 
 /** 标签显示策略：仅聚焦时展开，或始终显示。 */
-enum class TvLabelMode { OnFocus, Always }
+enum class TvLabelMode { OnFocus, Always, Never }
 
 /** 分段液态胶囊选项描述。 */
 @Immutable
@@ -261,7 +261,7 @@ fun TvSegmentedPill(
  *
  * - 未聚焦且 `labelMode == OnFocus` 时呈现圆形/紧凑玻璃按钮；
  * - 聚焦时平滑过渡为冰白光学胶囊（[TvFocusStyle.LuminousPill]）或珊瑚红危险胶囊（[TvFocusStyle.DangerPill]），
- *   并按非线性弹簧展开文字标签；
+ *   `OnFocus` 模式同时按非线性弹簧展开文字标签；
  * - 按下时提供微缩回弹触感，禁用时保持可聚焦但降低透明度且确认无效。
  */
 @Composable
@@ -356,7 +356,7 @@ private fun TvActionButtonImpl(
     )
 
     val contentAlpha = if (enabled) 1f else 0.45f
-    val labelExpanded = labelMode == TvLabelMode.Always || focused
+    val labelExpanded = labelMode == TvLabelMode.Always || (labelMode == TvLabelMode.OnFocus && focused)
     val measuredLabelWidth = remember(textMeasurer, label, labelStyle, density) {
         val layout = textMeasurer.measure(
             text = AnnotatedString(label),
@@ -386,7 +386,7 @@ private fun TvActionButtonImpl(
         },
         label = "tv-action-label-alpha",
     )
-    // 未聚焦且仅显示图标时精确居中成为正圆；展开后提供更舒展的水平内边距。
+    // 仅显示图标时精确居中成为正圆；展开后提供更舒展的水平内边距。
     val horizontalPad = when {
         icon == null -> 16.dp
         labelExpanded -> 14.dp

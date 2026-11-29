@@ -1406,6 +1406,7 @@ private fun MediaControls(
             TvActionButton(
                 icon = TvIcons.SkipBack,
                 label = "上一个",
+                labelMode = TvLabelMode.Never,
                 onClick = onPrevious,
                 modifier = Modifier.focusRequester(prevFocus).focusProperties {
                     left = FocusRequester.Cancel
@@ -1417,6 +1418,7 @@ private fun MediaControls(
             TvActionButton(
                 icon = TvIcons.Rewind,
                 label = "−$seekStepSeconds 秒",
+                labelMode = TvLabelMode.Never,
                 onClick = rewind,
                 modifier = Modifier.focusRequester(rewind10Focus).focusProperties {
                     left = prevFocus
@@ -1428,6 +1430,7 @@ private fun MediaControls(
             TvActionButton(
                 icon = if (isEnded) TvIcons.RotateCcw else if (playing) TvIcons.Pause else TvIcons.Play,
                 label = if (isEnded) "重播" else if (playing) "暂停" else "播放",
+                labelMode = TvLabelMode.Never,
                 tone = TvActionTone.Primary,
                 onClick = {
                     if (isEnded) {
@@ -1449,6 +1452,7 @@ private fun MediaControls(
             TvActionButton(
                 icon = TvIcons.FastForward,
                 label = "+$seekStepSeconds 秒",
+                labelMode = TvLabelMode.Never,
                 onClick = forward,
                 modifier = Modifier.focusRequester(forward10Focus).focusProperties {
                     left = playFocus
@@ -1460,6 +1464,7 @@ private fun MediaControls(
             TvActionButton(
                 icon = TvIcons.SkipForward,
                 label = "下一个",
+                labelMode = TvLabelMode.Never,
                 onClick = onNext,
                 modifier = Modifier.focusRequester(nextFocus).focusProperties {
                     left = forward10Focus
