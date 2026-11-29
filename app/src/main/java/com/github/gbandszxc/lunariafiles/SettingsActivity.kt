@@ -1,7 +1,6 @@
 package com.github.gbandszxc.lunariafiles
 
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -60,6 +59,7 @@ import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
+import com.github.gbandszxc.lunariafiles.data.deviceReleaseAbi
 import com.github.gbandszxc.lunariafiles.data.fontScalePercent
 import com.github.gbandszxc.lunariafiles.data.nextFontScale
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
@@ -70,6 +70,7 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
+import com.github.gbandszxc.lunariafiles.ui.components.rememberUpdateCheck
 import com.github.gbandszxc.lunariafiles.ui.components.tvTabClick
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
@@ -168,6 +169,7 @@ private fun SettingsScreen(
     val context = LocalContext.current
     val githubUrl = "https://github.com/gbandszxc/lunaria-files"
     val hint = rememberTvHintState()
+    val checkUpdate = rememberUpdateCheck(hint)
 
     LaunchedEffect(Unit) { displayMenuFocus.requestFocus() }
 
@@ -281,10 +283,10 @@ private fun SettingsScreen(
                                     firstActionFocus = cacheContentFocus,
                                 )
                                 SettingsSection.About -> AboutContent(
-                                    version = "v${BuildConfig.VERSION_NAME} / ${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"}",
+                                    version = "v${BuildConfig.VERSION_NAME} / ${deviceReleaseAbi.ifEmpty { "unknown" }}",
                                     menuFocus = aboutMenuFocus,
                                     firstActionFocus = aboutActionFocus,
-                                    onCheckUpdate = { hint.show("检查更新功能开发中") },
+                                    onCheckUpdate = checkUpdate,
                                     onOpenGithub = {
                                         runCatching {
                                             context.startActivity(Intent(Intent.ACTION_VIEW, githubUrl.toUri()))
@@ -653,8 +655,7 @@ private fun AboutContent(
         SettingsRow(
             icon = TvIcons.RefreshCw,
             title = "检查更新",
-            description = "功能开发中，暂不检查或下载更新。",
-            detail = "功能开发中",
+            description = "在 GitHub 上查找适用于此设备的新版本",
             modifier = Modifier.focusRequester(firstActionFocus)
                 .focusProperties { left = menuFocus },
             onClick = onCheckUpdate,

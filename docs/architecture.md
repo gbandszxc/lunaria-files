@@ -236,6 +236,8 @@ Release 默认启用 R8 代码压缩、混淆和资源压缩，生成 `arm64-v8a
 - 同版本重新运行时覆盖两个同名附件。填写 `release_body` 会更新发版说明，留空则沿用已有说明。
 - 签名信息通过仓库 secrets 注入（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`），不得提交密钥文件与口令。
 
+正式版在主页启动时读取 GitHub Releases 网页，设置中的「检查更新」可手动触发同一流程。检查按数字比较版本，优先选择当前 ABI 对应的附件，通用 APK 作为兼容包。经用户确认后才下载到应用私有缓存，校验包名和版本，再通过 FileProvider 将 APK 交给 Android 安装器进行签名验证与覆盖安装。
+
 ### 项目结构
 
 ```text

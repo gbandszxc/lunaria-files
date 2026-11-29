@@ -35,6 +35,7 @@ import com.github.gbandszxc.lunariafiles.domain.ImageModelKeyer
 import com.github.gbandszxc.lunariafiles.ui.browser.BrowserScreen
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
+import com.github.gbandszxc.lunariafiles.ui.components.rememberUpdateCheck
 import com.github.gbandszxc.lunariafiles.ui.main.MainDockLayout
 import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlayerActions
 import com.github.gbandszxc.lunariafiles.ui.preview.AudioPreview
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
                 TvDisplayScale(fontScale = state.fontScale) {
                     BackHandler(onBack = viewModel::goBack)
                     val hint = rememberTvHintState()
+                    rememberUpdateCheck(hint, checkOnLaunch = savedInstanceState == null)
                     LaunchedEffect(Unit) { uiMessages.collect { hint.show(it) } }
                     LaunchedEffect(Unit) { viewModel.uiMessages.collect { hint.show(it) } }
                     Box(Modifier.fillMaxSize()) {
