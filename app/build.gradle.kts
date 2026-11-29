@@ -18,11 +18,11 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.github.gbandszxc.goodtvplorer"
+    namespace = "com.github.gbandszxc.lunariafiles"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.github.gbandszxc.goodtvplorer"
+        applicationId = "com.github.gbandszxc.lunariafiles"
         minSdk = 23
         targetSdk = 36
         versionCode = appVersionCode

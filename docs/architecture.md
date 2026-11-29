@@ -40,7 +40,7 @@ Application
 
 ## 统一持久化
 
-所有可恢复的业务状态都由 `data/persistence` 中的 Room 数据库 `good_tvplorer.db` 管理。该目录是应用唯一的持久化入口：DAO 只供 Repository 使用，UI 和 ViewModel 只能依赖 Repository。
+所有可恢复的业务状态都由 `data/persistence` 中的 Room 数据库 `lunaria_files.db` 管理。该目录是应用唯一的持久化入口：DAO 只供 Repository 使用，UI 和 ViewModel 只能依赖 Repository。
 
 | 表 | 用途 |
 | --- | --- |
@@ -57,6 +57,7 @@ Application
 - `SmbConnectionRepository` 在保存与读取边界完成加解密，`SmbConnectionInfo` 和上层调用方式保持不变。密文格式无效、被篡改或无法认证时直接失败，不回退为明文。
 - 数据库版本 1 升级至版本 2 时，在同一迁移事务中加密旧密码；随后执行一次安全删除、WAL checkpoint 和 `VACUUM`，清理数据库文件中的旧值残留。
 - 数据库域从 Android 云备份和设备间迁移中排除，避免设备绑定密钥缺失时恢复出无法解密的连接数据。
+- 更换应用 ID 后，旧应用与 Lunaria Files 各用独立的 Android 应用沙箱和 Keystore 命名空间。旧数据继续属于旧应用，新应用以空库启动。
 
 ## 统一文件源抽象
 
@@ -192,7 +193,7 @@ java.home=C\:\\path\\to\\jdk-17
 .\scripts\run-connected-debug-tests.ps1
 
 # 仅运行指定测试类或方法
-.\scripts\run-connected-debug-tests.ps1 -Class "com.github.gbandszxc.goodtvplorer.SettingsActivityTest"
+.\scripts\run-connected-debug-tests.ps1 -Class "com.github.gbandszxc.lunariafiles.SettingsActivityTest"
 
 # Android Lint
 .\gradlew.bat :app:lintDebug
@@ -201,7 +202,7 @@ java.home=C\:\\path\\to\\jdk-17
 .\gradlew.bat :app:installDebug
 ```
 
-Debug 使用 `com.github.gbandszxc.goodtvplorer.debug` application ID，可与 Release 版本同时安装。Debug APK 位于 `app/build/outputs/apk/debug/`。
+Release 使用 `com.github.gbandszxc.lunariafiles` application ID，Debug 使用 `com.github.gbandszxc.lunariafiles.debug`，可与 Release 同时安装。Debug APK 位于 `app/build/outputs/apk/debug/`。
 设备测试脚本只使用 `adb install -r` 覆盖安装并直接调用 instrumentation，不执行 uninstall。
 
 Release 默认启用 R8 代码压缩、混淆和资源压缩，并按 ARM / x86 ABI 输出独立 APK：
@@ -232,7 +233,7 @@ Release 默认启用 R8 代码压缩、混淆和资源压缩，并按 ARM / x86 
 ### 项目结构
 
 ```text
-app/src/main/java/com/github/gbandszxc/goodtvplorer/
+app/src/main/java/com/github/gbandszxc/lunariafiles/
 ├── data/            文件源、SMB 实现与数据模型
 │   └── persistence/ Room 实体、DAO、迁移与 Repository
 ├── domain/          缩略图、缓存、元数据、歌词解析与媒体适配

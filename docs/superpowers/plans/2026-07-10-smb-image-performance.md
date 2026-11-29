@@ -25,8 +25,8 @@
 
 **Files:**
 - Modify: `app/build.gradle.kts`
-- Modify: `app/src/main/java/com/goodtvplorer/data/FileModels.kt`
-- Create: `app/src/test/java/com/goodtvplorer/data/FileModelsTest.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/data/FileModels.kt`
+- Create: `app/src/test/java/com/github/gbandszxc/lunariafiles/data/FileModelsTest.kt`
 
 **Interfaces:**
 - Consumes: `FileItem`, `FileHandle`
@@ -51,7 +51,7 @@ class FileModelsTest {
 
 - [ ] **Step 2: 运行测试并确认因 `cacheKey` 不存在而失败**
 
-Run: `.\gradlew.bat testDebugUnitTest --tests "com.goodtvplorer.data.FileModelsTest" --console=plain`
+Run: `.\gradlew.bat testDebugUnitTest --tests "com.github.gbandszxc.lunariafiles.data.FileModelsTest" --console=plain`
 
 Expected: `Unresolved reference 'cacheKey'`。
 
@@ -68,24 +68,24 @@ fun FileItem.cacheKey(): String = listOf(
 
 - [ ] **Step 4: 运行测试并确认通过**
 
-Run: `.\gradlew.bat testDebugUnitTest --tests "com.goodtvplorer.data.FileModelsTest" --console=plain`
+Run: `.\gradlew.bat testDebugUnitTest --tests "com.github.gbandszxc.lunariafiles.data.FileModelsTest" --console=plain`
 
 Expected: `BUILD SUCCESSFUL`。
 
 - [ ] **Step 5: 提交**
 
 ```powershell
-git add app/build.gradle.kts app/src/main/java/com/goodtvplorer/data/FileModels.kt app/src/test/java/com/goodtvplorer/data/FileModelsTest.kt
+git add app/build.gradle.kts app/src/main/java/com/github/gbandszxc/lunariafiles/data/FileModels.kt app/src/test/java/com/github/gbandszxc/lunariafiles/data/FileModelsTest.kt
 git commit -m "test: 覆盖图片缓存身份"
 ```
 
 ### Task 2: SMB 连接复用、范围读取与原子复制
 
 **Files:**
-- Modify: `app/src/main/java/com/goodtvplorer/data/FileSource.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/data/LocalFileSource.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/data/SmbFileSource.kt`
-- Create: `app/src/test/java/com/goodtvplorer/data/SmbRetryTest.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/data/FileSource.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/data/LocalFileSource.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/data/SmbFileSource.kt`
+- Create: `app/src/test/java/com/github/gbandszxc/lunariafiles/data/SmbRetryTest.kt`
 
 **Interfaces:**
 - Consumes: `SmbConnectionInfo`, SMBJ 0.14
@@ -109,7 +109,7 @@ git commit -m "test: 覆盖图片缓存身份"
 
 - [ ] **Step 2: 运行测试并确认因函数不存在而失败**
 
-Run: `.\gradlew.bat testDebugUnitTest --tests "com.goodtvplorer.data.SmbRetryTest" --console=plain`
+Run: `.\gradlew.bat testDebugUnitTest --tests "com.github.gbandszxc.lunariafiles.data.SmbRetryTest" --console=plain`
 
 Expected: `Unresolved reference 'retryConnectionOnce'`。
 
@@ -158,23 +158,23 @@ try {
 
 - [ ] **Step 6: 运行单测与编译**
 
-Run: `.\gradlew.bat testDebugUnitTest --tests "com.goodtvplorer.data.SmbRetryTest" compileDebugKotlin --console=plain`
+Run: `.\gradlew.bat testDebugUnitTest --tests "com.github.gbandszxc.lunariafiles.data.SmbRetryTest" compileDebugKotlin --console=plain`
 
 Expected: `BUILD SUCCESSFUL`。
 
 - [ ] **Step 7: 提交**
 
 ```powershell
-git add app/src/main/java/com/goodtvplorer/data app/src/test/java/com/goodtvplorer/data/SmbRetryTest.kt
+git add app/src/main/java/com/github/gbandszxc/lunariafiles/data app/src/test/java/com/github/gbandszxc/lunariafiles/data/SmbRetryTest.kt
 git commit -m "perf: 复用 SMB 连接与范围读取"
 ```
 
 ### Task 3: 有界缩略图生成与请求去重
 
 **Files:**
-- Modify: `app/src/main/java/com/goodtvplorer/domain/ThumbnailRepository.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/viewmodel/MainViewModel.kt`
-- Create: `app/src/test/java/com/goodtvplorer/domain/ThumbnailRepositoryTest.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/domain/ThumbnailRepository.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModel.kt`
+- Create: `app/src/test/java/com/github/gbandszxc/lunariafiles/domain/ThumbnailRepositoryTest.kt`
 
 **Interfaces:**
 - Consumes: `FileItem.cacheKey()`, `FileSource.readRange`
@@ -194,7 +194,7 @@ git commit -m "perf: 复用 SMB 连接与范围读取"
 
 - [ ] **Step 2: 运行测试并确认旧实现读取策略不满足断言**
 
-Run: `.\gradlew.bat testDebugUnitTest --tests "com.goodtvplorer.domain.ThumbnailRepositoryTest" --console=plain`
+Run: `.\gradlew.bat testDebugUnitTest --tests "com.github.gbandszxc.lunariafiles.domain.ThumbnailRepositoryTest" --console=plain`
 
 Expected: FAIL，旧实现回退到 `copyTo` 或签名不匹配。
 
@@ -227,19 +227,19 @@ Expected: `BUILD SUCCESSFUL`，且记录读取总量为 4 MB、复制次数为 0
 - [ ] **Step 6: 提交**
 
 ```powershell
-git add app/src/main/java/com/goodtvplorer/domain/ThumbnailRepository.kt app/src/main/java/com/goodtvplorer/viewmodel/MainViewModel.kt app/src/test/java/com/goodtvplorer/domain/ThumbnailRepositoryTest.kt
+git add app/src/main/java/com/github/gbandszxc/lunariafiles/domain/ThumbnailRepository.kt app/src/main/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModel.kt app/src/test/java/com/github/gbandszxc/lunariafiles/domain/ThumbnailRepositoryTest.kt
 git commit -m "perf: 按需生成有界 SMB 缩略图"
 ```
 
 ### Task 4: Coil SMB 原图流式加载
 
 **Files:**
-- Create: `app/src/main/java/com/goodtvplorer/domain/ImageModel.kt`
-- Create: `app/src/main/java/com/goodtvplorer/domain/FileSourceImageFetcher.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/MainActivity.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/viewmodel/MainViewModel.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/ui/preview/PreviewScreens.kt`
-- Create: `app/src/test/java/com/goodtvplorer/domain/ImageModelTest.kt`
+- Create: `app/src/main/java/com/github/gbandszxc/lunariafiles/domain/ImageModel.kt`
+- Create: `app/src/main/java/com/github/gbandszxc/lunariafiles/domain/FileSourceImageFetcher.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/MainActivity.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModel.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/ui/preview/PreviewScreens.kt`
+- Create: `app/src/test/java/com/github/gbandszxc/lunariafiles/domain/ImageModelTest.kt`
 
 **Interfaces:**
 - Consumes: `FileSource.openStream`, `FileItem.cacheKey`
@@ -255,7 +255,7 @@ git commit -m "perf: 按需生成有界 SMB 缩略图"
 
 - [ ] **Step 2: 运行测试并确认 `ImageModel` 不存在**
 
-Run: `.\gradlew.bat testDebugUnitTest --tests "com.goodtvplorer.domain.ImageModelTest" --console=plain`
+Run: `.\gradlew.bat testDebugUnitTest --tests "com.github.gbandszxc.lunariafiles.domain.ImageModelTest" --console=plain`
 
 Expected: `Unresolved reference 'ImageModel'`。
 
@@ -297,15 +297,15 @@ Expected: `BUILD SUCCESSFUL`。
 - [ ] **Step 7: 提交**
 
 ```powershell
-git add app/src/main/java/com/goodtvplorer/MainActivity.kt app/src/main/java/com/goodtvplorer/domain app/src/main/java/com/goodtvplorer/viewmodel/MainViewModel.kt app/src/main/java/com/goodtvplorer/ui/preview/PreviewScreens.kt app/src/test/java/com/goodtvplorer/domain/ImageModelTest.kt
+git add app/src/main/java/com/github/gbandszxc/lunariafiles/MainActivity.kt app/src/main/java/com/github/gbandszxc/lunariafiles/domain app/src/main/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModel.kt app/src/main/java/com/github/gbandszxc/lunariafiles/ui/preview/PreviewScreens.kt app/src/test/java/com/github/gbandszxc/lunariafiles/domain/ImageModelTest.kt
 git commit -m "perf: 使用 Coil 流式加载 SMB 原图"
 ```
 
 ### Task 5: Compose 可见项生命周期与设计规范
 
 **Files:**
-- Modify: `app/src/main/java/com/goodtvplorer/ui/browser/BrowserScreen.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/MainActivity.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/ui/browser/BrowserScreen.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/MainActivity.kt`
 - Modify: `DESIGN.md`
 
 **Interfaces:**
@@ -340,15 +340,15 @@ Expected: 无输出，退出码 0。
 - [ ] **Step 4: 提交**
 
 ```powershell
-git add app/src/main/java/com/goodtvplorer/ui/browser/BrowserScreen.kt app/src/main/java/com/goodtvplorer/MainActivity.kt DESIGN.md
+git add app/src/main/java/com/github/gbandszxc/lunariafiles/ui/browser/BrowserScreen.kt app/src/main/java/com/github/gbandszxc/lunariafiles/MainActivity.kt DESIGN.md
 git commit -m "perf: 仅加载可见 SMB 缩略图"
 ```
 
 ### Task 6: 完整验证与性能审计
 
 **Files:**
-- Verify: `app/src/main/java/com/goodtvplorer/**/*.kt`
-- Verify: `app/src/test/java/com/goodtvplorer/**/*.kt`
+- Verify: `app/src/main/java/com/github/gbandszxc/lunariafiles/**/*.kt`
+- Verify: `app/src/test/java/com/github/gbandszxc/lunariafiles/**/*.kt`
 - Verify: `app/build/outputs/apk/debug/app-debug.apk`
 
 **Interfaces:**

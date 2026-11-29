@@ -1,0 +1,232 @@
+package com.github.gbandszxc.lunariafiles
+
+import android.content.pm.PackageManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class SettingsActivityTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<SettingsActivity>()
+
+    @Test
+    fun appRunsWithoutStatusBar() {
+        val insets = requireNotNull(ViewCompat.getRootWindowInsets(composeRule.activity.window.decorView))
+
+        assertFalse(insets.isVisible(WindowInsetsCompat.Type.statusBars()))
+    }
+
+    @Test
+    fun everyActivityUsesFullscreenAppTheme() {
+        val activity = composeRule.activity
+        val activities = requireNotNull(
+            activity.packageManager
+                .getPackageInfo(activity.packageName, PackageManager.GET_ACTIVITIES)
+                .activities,
+        ).filter { it.name.startsWith("${MainActivity::class.java.packageName}.") }
+
+        assertTrue(activities.isNotEmpty())
+        assertTrue(activities.all { it.themeResource == R.style.AppTheme })
+    }
+
+    @Test
+    fun initialDisplaySectionIsSelectedAndFocused() {
+        waitForDisplayMenuFocused()
+        composeRule
+            .onNode(hasText("显示设置") and hasClickAction())
+            .assertIsSelected()
+            .assertIsFocused()
+    }
+
+    @Test
+    fun touchSelectionMovesFocusToTheSelectedSection() {
+        waitForSettingsReady()
+        composeRule
+            .onNode(hasText("缓存设置") and hasClickAction())
+            .performClick()
+            .assertIsSelected()
+            .assertIsFocused()
+    }
+
+    @Test
+    fun aboutRowsExposeStaticAndActionSemantics() {
+        waitForDisplayMenuFocused()
+        // 侧栏菜单顺序会随功能增减变化（如新增“播放设置”），直接点按“关于”避免依赖 ↓ 次数。
+        composeRule
+            .onNode(hasText("关于") and hasClickAction())
+            .performClick()
+            .assertIsSelected()
+
+        sendKey(Key.DirectionRight)
+
+        composeRule.onNodeWithText("项目信息").assertHasNoClickAction()
+        composeRule
+            .onNode(hasText("检查更新") and hasClickAction())
+            .assertHasClickAction()
+            .assertIsFocused()
+        composeRule
+            .onNode(hasText("GitHub") and hasClickAction())
+            .assertHasClickAction()
+    }
+
+    @Test
+    fun fontScaleStepperSupportsDpadBoundariesAndReset() {
+        // 首帧由持久化比例门控，方向键依赖初始焦点已落到“显示设置”菜单。
+        waitForDisplayMenuFocused()
+        composeRule
+            .onNode(hasText("恢复默认") and hasClickAction())
+            .performClick()
+        waitForScale("100%")
+
+        sendKey(Key.DirectionRight)
+        composeRule
+            .onNodeWithContentDescription("缩小界面")
+            .assertHasClickAction()
+            .assertIsFocused()
+
+        repeat(4) { sendKey(Key.DirectionCenter) }
+        waitForScale("80%")
+        composeRule
+            .onNodeWithContentDescription("缩小界面")
+            .assertIsNotEnabled()
+
+        composeRule.activityRule.scenario.recreate()
+        // 重建后同样等待持久化比例到达、页面重新组合并恢复初始焦点。
+        waitForDisplayMenuFocused()
+        composeRule
+            .onNode(hasText("显示设置") and hasClickAction())
+            .assertIsFocused()
+        sendKey(Key.DirectionRight)
+        composeRule
+            .onNodeWithContentDescription("放大界面")
+            .assertIsFocused()
+
+        composeRule
+            .onNode(hasText("恢复默认") and hasClickAction())
+            .performClick()
+        waitForScale("100%")
+
+        listOf("105%", "110%", "115%", "120%").forEach { expected ->
+            composeRule
+                .onNodeWithContentDescription("放大界面")
+                .assertHasClickAction()
+                .assertIsEnabled()
+                .performClick()
+            waitForScale(expected)
+        }
+        composeRule
+            .onNodeWithContentDescription("放大界面")
+            .assertIsNotEnabled()
+
+        composeRule
+            .onNode(hasText("恢复默认") and hasClickAction())
+            .performClick()
+        waitForScale("100%")
+    }
+
+    @Test
+    fun interfaceScaleChangesSettingsDimensionsAndText() {
+        waitForSettingsReady()
+        composeRule
+            .onNode(hasText("恢复默认") and hasClickAction())
+            .performClick()
+        waitForScale("100%")
+
+        val baseRow = composeRule
+            .onNode(hasText("显示设置") and hasClickAction())
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val baseTitle = composeRule
+            .onNodeWithText("设置", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        repeat(4) {
+            composeRule
+                .onNodeWithContentDescription("放大界面")
+                .performClick()
+        }
+        waitForScale("120%")
+
+        val scaledRow = composeRule
+            .onNode(hasText("显示设置") and hasClickAction())
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val scaledTitle = composeRule
+            .onNodeWithText("设置", useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertEquals((baseRow.bottom - baseRow.top) * 1.2f, scaledRow.bottom - scaledRow.top, 1f)
+        assertTrue(scaledTitle.bottom - scaledTitle.top > baseTitle.bottom - baseTitle.top)
+
+        composeRule
+            .onNode(hasText("恢复默认") and hasClickAction())
+            .performClick()
+        waitForScale("100%")
+    }
+
+    /**
+     * 页面组合由 Room 中的持久化缩放比例门控，语义树在首帧之后才出现业务节点，
+     * 因此所有交互与断言前统一等待“显示设置”菜单项就绪。
+     */
+    private fun waitForSettingsReady() {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                composeRule
+                    .onAllNodes(hasText("显示设置") and hasClickAction())
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }.getOrDefault(false)
+        }
+        composeRule.waitForIdle()
+    }
+
+    /** 等待页面就绪并完成初始焦点请求（焦点恢复发生在组合后的效果中）。 */
+    private fun waitForDisplayMenuFocused() {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                composeRule
+                    .onAllNodes(hasText("显示设置") and hasClickAction())
+                    .fetchSemanticsNodes()
+                    .any { it.config.getOrNull(SemanticsProperties.Focused) == true }
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun sendKey(key: Key) {
+        composeRule.onRoot().performKeyInput { pressKey(key) }
+        composeRule.waitForIdle()
+    }
+
+    private fun waitForScale(text: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+}

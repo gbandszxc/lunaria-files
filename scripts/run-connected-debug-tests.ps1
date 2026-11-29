@@ -36,7 +36,7 @@ $runnerArgs = @("-w", "-r")
 if ($Class) {
     $runnerArgs += @("-e", "class", $Class)
 }
-$runnerArgs += "com.github.gbandszxc.goodtvplorer.debug.test/androidx.test.runner.AndroidJUnitRunner"
+$runnerArgs += "com.github.gbandszxc.lunariafiles.debug.test/androidx.test.runner.AndroidJUnitRunner"
 
 $result = & $adb @deviceArgs shell am instrument @runnerArgs 2>&1
 $result | Out-Host

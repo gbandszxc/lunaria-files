@@ -21,10 +21,10 @@
 ### Task 1: 取消安全与预览返回状态
 
 **Files:**
-- Modify: `app/src/main/java/com/goodtvplorer/viewmodel/RefCountedRequestRegistry.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/viewmodel/MainViewModel.kt`
-- Create/Modify: `app/src/test/java/com/goodtvplorer/viewmodel/RefCountedRequestRegistryTest.kt`
-- Create/Modify: `app/src/test/java/com/goodtvplorer/viewmodel/MainViewModelTest.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/viewmodel/RefCountedRequestRegistry.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModel.kt`
+- Create/Modify: `app/src/test/java/com/github/gbandszxc/lunariafiles/viewmodel/RefCountedRequestRegistryTest.kt`
+- Create/Modify: `app/src/test/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModelTest.kt`
 
 **Interfaces:**
 - Produces: `cancelAll()` 可重入取消；预览返回复用已有 `BrowserState`。
@@ -40,11 +40,11 @@
 ### Task 2: 大 JPEG 一次下载并复用缓存
 
 **Files:**
-- Modify: `app/src/main/java/com/goodtvplorer/domain/ThumbnailRepository.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/domain/ImageModel.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/domain/FileSourceImageFetcher.kt`
-- Modify: `app/src/test/java/com/goodtvplorer/domain/ThumbnailRepositoryTest.kt`
-- Modify/Create: `app/src/test/java/com/goodtvplorer/domain/ImageModelTest.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/domain/ThumbnailRepository.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/domain/ImageModel.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/domain/FileSourceImageFetcher.kt`
+- Modify: `app/src/test/java/com/github/gbandszxc/lunariafiles/domain/ThumbnailRepositoryTest.kt`
+- Modify/Create: `app/src/test/java/com/github/gbandszxc/lunariafiles/domain/ImageModelTest.kt`
 
 **Interfaces:**
 - Produces: `ThumbnailRepository.cachedImageFile(source, item): File`；`ImageModel` 可携带已缓存原图。
@@ -62,8 +62,8 @@
 ### Task 3: SMB 超时恢复与可观测性
 
 **Files:**
-- Modify: `app/src/main/java/com/goodtvplorer/data/SmbFileSource.kt`
-- Modify/Create: `app/src/test/java/com/goodtvplorer/data/SmbRetryTest.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/data/SmbFileSource.kt`
+- Modify/Create: `app/src/test/java/com/github/gbandszxc/lunariafiles/data/SmbRetryTest.kt`
 
 **Interfaces:**
 - Produces: 一次重试且旧连接代际立即失效；日志不包含主机凭据。

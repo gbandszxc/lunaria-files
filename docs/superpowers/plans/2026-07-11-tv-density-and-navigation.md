@@ -21,10 +21,10 @@
 ### Task 1: 新缩放语义与测试
 
 **Files:**
-- Modify: `app/src/main/java/com/goodtvplorer/data/DisplaySettingsStore.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/MainActivity.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/viewmodel/MainViewModel.kt`
-- Test: `app/src/test/java/com/goodtvplorer/data/DisplaySettingsStoreTest.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/data/DisplaySettingsStore.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/MainActivity.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModel.kt`
+- Test: `app/src/test/java/com/github/gbandszxc/lunariafiles/data/DisplaySettingsStoreTest.kt`
 
 **Interfaces:** Produces `internal fun effectiveFontScale(preference: Float): Float` and `internal fun nextFontScale(value: Float, delta: Float): Float`.
 
@@ -42,7 +42,7 @@
 
 - [ ] **Step 2: Run the test to verify it fails**
 
-Run: `.\gradlew.bat :app:testDebugUnitTest --tests "com.goodtvplorer.data.DisplaySettingsStoreTest"`
+Run: `.\gradlew.bat :app:testDebugUnitTest --tests "com.github.gbandszxc.lunariafiles.data.DisplaySettingsStoreTest"`
 
 Expected: FAIL because the functions do not exist.
 
@@ -58,21 +58,21 @@ Set store and `MainUiState` defaults to `1f`; update DataStore bounds to `0.8f..
 
 - [ ] **Step 4: Run the test to verify it passes**
 
-Run: `.\gradlew.bat :app:testDebugUnitTest --tests "com.goodtvplorer.data.DisplaySettingsStoreTest"`
+Run: `.\gradlew.bat :app:testDebugUnitTest --tests "com.github.gbandszxc.lunariafiles.data.DisplaySettingsStoreTest"`
 
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
-Run: `git add app/src/main/java/com/goodtvplorer/data/DisplaySettingsStore.kt app/src/main/java/com/goodtvplorer/MainActivity.kt app/src/main/java/com/goodtvplorer/viewmodel/MainViewModel.kt app/src/test/java/com/goodtvplorer/data/DisplaySettingsStoreTest.kt; git commit -m "feat: 重设电视端全局缩放基线"`
+Run: `git add app/src/main/java/com/github/gbandszxc/lunariafiles/data/DisplaySettingsStore.kt app/src/main/java/com/github/gbandszxc/lunariafiles/MainActivity.kt app/src/main/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModel.kt app/src/test/java/com/github/gbandszxc/lunariafiles/data/DisplaySettingsStoreTest.kt; git commit -m "feat: 重设电视端全局缩放基线"`
 
 ### Task 2: 显示弹窗与路径规范化
 
 **Files:**
-- Modify: `app/src/main/java/com/goodtvplorer/ui/components/DisplaySettingsDialog.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/ui/components/TvButton.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/viewmodel/MainViewModel.kt`
-- Test: `app/src/test/java/com/goodtvplorer/viewmodel/MainViewModelTest.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/ui/components/DisplaySettingsDialog.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/ui/components/TvButton.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModel.kt`
+- Test: `app/src/test/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModelTest.kt`
 
 **Interfaces:** Produces `internal fun resolveBrowserPath(currentPath: String, enteredPath: String): String` and `fun openEnteredPath(path: String)`.
 
@@ -87,7 +87,7 @@ Run: `git add app/src/main/java/com/goodtvplorer/data/DisplaySettingsStore.kt ap
 
 - [ ] **Step 2: Run the test to verify the established step contract**
 
-Run: `.\gradlew.bat :app:testDebugUnitTest --tests "com.goodtvplorer.viewmodel.MainViewModelTest.entered_path_stays_in_current_source"`
+Run: `.\gradlew.bat :app:testDebugUnitTest --tests "com.github.gbandszxc.lunariafiles.viewmodel.MainViewModelTest.entered_path_stays_in_current_source"`
 
 Expected: PASS because Task 1 establishes `nextFontScale`; this assertion locks the required 5% increment before the dialog consumes it.
 
@@ -110,19 +110,19 @@ Replace fixed percentage buttons with `−` / value / `＋` / “恢复默认”
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `.\gradlew.bat :app:testDebugUnitTest --tests "com.goodtvplorer.data.DisplaySettingsStoreTest" --tests "com.goodtvplorer.viewmodel.MainViewModelTest"`
+Run: `.\gradlew.bat :app:testDebugUnitTest --tests "com.github.gbandszxc.lunariafiles.data.DisplaySettingsStoreTest" --tests "com.github.gbandszxc.lunariafiles.viewmodel.MainViewModelTest"`
 
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
-Run: `git add app/src/main/java/com/goodtvplorer/ui/components/DisplaySettingsDialog.kt app/src/main/java/com/goodtvplorer/ui/components/TvButton.kt app/src/main/java/com/goodtvplorer/viewmodel/MainViewModel.kt app/src/test/java/com/goodtvplorer/viewmodel/MainViewModelTest.kt; git commit -m "feat: 优化显示设置与路径跳转"`
+Run: `git add app/src/main/java/com/github/gbandszxc/lunariafiles/ui/components/DisplaySettingsDialog.kt app/src/main/java/com/github/gbandszxc/lunariafiles/ui/components/TvButton.kt app/src/main/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModel.kt app/src/test/java/com/github/gbandszxc/lunariafiles/viewmodel/MainViewModelTest.kt; git commit -m "feat: 优化显示设置与路径跳转"`
 
 ### Task 3: 固定工具栏与紧凑浏览器
 
 **Files:**
-- Modify: `app/src/main/java/com/goodtvplorer/MainActivity.kt`
-- Modify: `app/src/main/java/com/goodtvplorer/ui/browser/BrowserScreen.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/MainActivity.kt`
+- Modify: `app/src/main/java/com/github/gbandszxc/lunariafiles/ui/browser/BrowserScreen.kt`
 - Modify: `DESIGN.md`
 
 **Interfaces:** `BrowserScreen` receives `onOpenPath: (String) -> Unit` bound to `MainViewModel::openEnteredPath`.
@@ -131,7 +131,7 @@ Run: `git add app/src/main/java/com/goodtvplorer/ui/components/DisplaySettingsDi
 
 ```kotlin
 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-    Text("Good TVplorer", modifier = Modifier.width(170.dp), maxLines = 1)
+    Text("Lunaria Files", modifier = Modifier.width(170.dp), maxLines = 1)
     AddressBar(path, Modifier.weight(1f), onOpenPath)
     Row(Modifier.wrapContentWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TvButton(if (viewMode == BrowserViewMode.Grid) "网格" else "列表", Modifier.width(88.dp), onToggleView)
@@ -168,7 +168,7 @@ Manually verify long paths never shrink the four action buttons; edit icon, OK, 
 
 - [ ] **Step 5: Commit**
 
-Run: `git add app/src/main/java/com/goodtvplorer/MainActivity.kt app/src/main/java/com/goodtvplorer/ui/browser/BrowserScreen.kt DESIGN.md; git commit -m "feat: 提升浏览器信息密度与导航"`
+Run: `git add app/src/main/java/com/github/gbandszxc/lunariafiles/MainActivity.kt app/src/main/java/com/github/gbandszxc/lunariafiles/ui/browser/BrowserScreen.kt DESIGN.md; git commit -m "feat: 提升浏览器信息密度与导航"`
 
 ## Self-review
 

@@ -32,7 +32,9 @@ Lunaria Files 让你在电视上用同一套操作浏览本机文件和 SMB / NA
 
 ## 安装与上手
 
-从 [GitHub Releases](https://github.com/gbandszxc/good-tvplorer/releases) 下载与设备架构匹配的 APK（`arm64-v8a` / `armeabi-v7a` / `x86`）安装；开发调试可按[构建说明](docs/architecture.md#构建与验证)自行打包。
+从 [GitHub Releases](https://github.com/gbandszxc/lunaria-files/releases) 下载与设备架构匹配的 APK（`arm64-v8a` / `armeabi-v7a` / `x86`）安装；开发调试可按[构建说明](docs/architecture.md#构建与验证)自行打包。
+
+采用新应用 ID `com.github.gbandszxc.lunariafiles` 的版本会作为独立应用安装。旧版的 SMB 连接、显示设置和浏览记录仍保存在旧应用里，新版首次启动使用默认设置。
 
 1. 首次启动时，根据系统提示授予媒体文件访问权限。
 2. 使用浏览页顶栏的来源按钮在“本机”和“网络”之间切换。
@@ -67,7 +69,7 @@ Android 14 及以上可能要求你选择允许访问的照片和视频范围。
 - [`DESIGN.md`](DESIGN.md)：电视端 UI、焦点与交互规范
 - [`PRODUCT.md`](PRODUCT.md)：产品定位与设计原则
 
-欢迎通过 [Issue](https://github.com/gbandszxc/good-tvplorer/issues) 反馈问题或建议，也欢迎提交 Pull Request。
+欢迎通过 [Issue](https://github.com/gbandszxc/lunaria-files/issues) 反馈问题或建议，也欢迎提交 Pull Request。
 
 ## License
 
