@@ -1,5 +1,6 @@
 package com.github.gbandszxc.lunariafiles
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -104,6 +105,7 @@ private enum class SettingsSection(val title: String) {
     Playback("播放设置"),
     Cache("缓存设置"),
     About("关于"),
+    Credits("第三方致谢"),
 }
 
 class SettingsActivity : ComponentActivity() {
@@ -154,11 +156,13 @@ private fun SettingsScreen(
     val playbackMenuFocus = remember { FocusRequester() }
     val cacheMenuFocus = remember { FocusRequester() }
     val aboutMenuFocus = remember { FocusRequester() }
+    val creditsMenuFocus = remember { FocusRequester() }
     val backMenuFocus = remember { FocusRequester() }
     val decreaseFontFocus = remember { FocusRequester() }
     val increaseFontFocus = remember { FocusRequester() }
     val playbackActionFocus = remember { FocusRequester() }
     val aboutActionFocus = remember { FocusRequester() }
+    val creditsActionFocus = remember { FocusRequester() }
     val cacheContentFocus = remember { FocusRequester() }
     val percentage = fontScalePercent(fontScale)
     val sectionContentFocus = when (section) {
@@ -166,6 +170,7 @@ private fun SettingsScreen(
         SettingsSection.Playback -> playbackActionFocus
         SettingsSection.Cache -> cacheContentFocus
         SettingsSection.About -> aboutActionFocus
+        SettingsSection.Credits -> creditsActionFocus
     }
     val context = LocalContext.current
     val githubUrl = "https://github.com/gbandszxc/lunaria-files"
@@ -230,6 +235,14 @@ private fun SettingsScreen(
                         rightFocus = sectionContentFocus,
                         onClick = { section = SettingsSection.About },
                     )
+                    SettingsMenuItem(
+                        icon = TvIcons.FileText,
+                        text = SettingsSection.Credits.title,
+                        selected = section == SettingsSection.Credits,
+                        focusRequester = creditsMenuFocus,
+                        rightFocus = sectionContentFocus,
+                        onClick = { section = SettingsSection.Credits },
+                    )
                 }
                 Spacer(Modifier.weight(1f))
                 SettingsMenuItem(
@@ -291,6 +304,17 @@ private fun SettingsScreen(
                                     onOpenGithub = {
                                         runCatching {
                                             context.startActivity(Intent(Intent.ACTION_VIEW, githubUrl.toUri()))
+                                        }
+                                    },
+                                )
+                                SettingsSection.Credits -> CreditsContent(
+                                    menuFocus = creditsMenuFocus,
+                                    firstActionFocus = creditsActionFocus,
+                                    onOpenLicense = { url ->
+                                        try {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+                                        } catch (_: ActivityNotFoundException) {
+                                            hint.show("此设备没有可打开许可链接的浏览器")
                                         }
                                     },
                                 )
@@ -669,7 +693,7 @@ private fun AboutContent(
         SettingsRow(
             icon = TvIcons.Info,
             title = "项目信息",
-            description = "本地与 SMB / NAS 媒体文件管理器 · 使用 MiSans 字体",
+            description = "本地与 SMB / NAS 媒体文件管理器",
             detail = version,
         )
         SettingsGroupDivider()
@@ -690,6 +714,76 @@ private fun AboutContent(
             modifier = Modifier.focusProperties { left = menuFocus },
             onClick = onOpenGithub,
         )
+    }
+}
+
+private data class ThirdPartyCredit(val name: String, val attribution: String, val licenseUrl: String)
+
+private val thirdPartyCredits = listOf(
+    ThirdPartyCredit(
+        "MiSans", "小米科技 · 界面与字幕字体 · MiSans 字体许可协议",
+        "https://hyperos.mi.com/font/download",
+    ),
+    ThirdPartyCredit(
+        "Lucide", "Lucide 与 Feather 贡献者 · 图标参考 · ISC / MIT",
+        "https://lucide.dev/license",
+    ),
+    ThirdPartyCredit(
+        "AndroidX", "Android Jetpack · Compose、Room 与 Media3 · Apache 2.0",
+        "https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt",
+    ),
+    ThirdPartyCredit(
+        "LibVLC", "VideoLAN · 视频软解回退 · LGPL 2.1",
+        "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html",
+    ),
+    ThirdPartyCredit(
+        "libass-android", "peerless2012 · Android 字幕渲染接口 · MIT",
+        "https://github.com/peerless2012/libass-android/blob/v0.5.1/LICENSE",
+    ),
+    ThirdPartyCredit(
+        "libass", "libass 贡献者 · ASS/SSA 字幕渲染 · ISC",
+        "https://github.com/libass/libass/blob/bbb3c7f1570a4a021e52683f3fbdf74fe492ae84/COPYING",
+    ),
+    ThirdPartyCredit(
+        "Coil", "Coil 贡献者 · 图片加载 · Apache 2.0",
+        "https://github.com/coil-kt/coil/blob/3.4.0/LICENSE.txt",
+    ),
+    ThirdPartyCredit(
+        "SMBJ", "Jeroen van Erp 与贡献者 · SMB 文件访问 · Apache 2.0",
+        "https://www.apache.org/licenses/LICENSE-2.0",
+    ),
+    ThirdPartyCredit(
+        "DCE/RPC", "Rapid7 · SMB 共享枚举 · BSD 3-Clause",
+        "https://opensource.org/license/bsd-3-clause",
+    ),
+)
+
+@Composable
+private fun CreditsContent(
+    menuFocus: FocusRequester,
+    firstActionFocus: FocusRequester,
+    onOpenLicense: (String) -> Unit,
+) {
+    val rowFocus = remember(firstActionFocus) {
+        List(thirdPartyCredits.size) { index -> if (index == 0) firstActionFocus else FocusRequester() }
+    }
+    SettingsGroup {
+        thirdPartyCredits.forEachIndexed { index, credit ->
+            if (index > 0) SettingsGroupDivider()
+            SettingsRow(
+                icon = TvIcons.FileText,
+                title = credit.name,
+                description = credit.attribution,
+                detail = "查看许可",
+                modifier = Modifier.focusRequester(rowFocus[index]).focusProperties {
+                    left = menuFocus
+                    right = FocusRequester.Cancel
+                    up = rowFocus.getOrNull(index - 1) ?: FocusRequester.Cancel
+                    down = rowFocus.getOrNull(index + 1) ?: FocusRequester.Cancel
+                },
+                onClick = { onOpenLicense(credit.licenseUrl) },
+            )
+        }
     }
 }
 

@@ -85,6 +85,7 @@ class SettingsActivityTest {
         sendKey(Key.DirectionRight)
 
         composeRule.onNodeWithText("项目信息").assertHasNoClickAction()
+        composeRule.onNodeWithText("本地与 SMB / NAS 媒体文件管理器").assertExists()
         composeRule
             .onNode(hasText("检查更新") and hasClickAction())
             .assertHasClickAction()
@@ -92,6 +93,20 @@ class SettingsActivityTest {
         composeRule
             .onNode(hasText("GitHub") and hasClickAction())
             .assertHasClickAction()
+    }
+
+    @Test
+    fun thirdPartyCreditsSupportRemoteFocusAcrossPanels() {
+        waitForDisplayMenuFocused()
+        val credits = composeRule.onNode(hasText("第三方致谢") and hasClickAction())
+        credits.performClick().assertIsSelected()
+
+        sendKey(Key.DirectionRight)
+        composeRule.onNode(hasText("MiSans") and hasClickAction()).assertIsFocused()
+        sendKey(Key.DirectionDown)
+        composeRule.onNode(hasText("Lucide") and hasClickAction()).assertIsFocused()
+        sendKey(Key.DirectionLeft)
+        credits.assertIsFocused()
     }
 
     @Test
