@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -227,6 +228,7 @@ fun TvSegmentedPill(
                         .semantics(mergeDescendants = true) {
                             this.contentDescription = option.contentDescription ?: option.label
                             this.text = AnnotatedString(option.label)
+                            selected = option.selected
                         }
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,

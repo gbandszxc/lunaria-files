@@ -12,6 +12,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -409,6 +411,45 @@ class MainDockLayoutTest {
     }
 
     @Test
+    fun networkDirectoryNavigationKeepsFocusInContentWhileLoading() {
+        var directory by mutableStateOf("")
+        var loading by mutableStateOf(false)
+        setBrowserContent(
+            initialViewMode = BrowserViewMode.List,
+            directoryPath = { directory },
+            directoryLoading = { loading },
+            onOpen = {
+                directory = "child"
+                loading = true
+            },
+            onNavigateUp = {
+                directory = ""
+                loading = true
+            },
+        )
+        val local = composeRule.onNodeWithContentDescription("本机")
+        val network = composeRule.onNodeWithContentDescription("网络")
+        network.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        val folder = composeRule.onNode(hasText("network-folder-0") and hasClickAction())
+        folder.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        folder.assertDoesNotExist()
+        local.assertIsNotFocused()
+        network.assertIsSelected().assertIsNotFocused()
+        composeRule.runOnIdle { loading = false }
+        folder.assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_BACK)
+        folder.assertDoesNotExist()
+        local.assertIsNotFocused()
+        network.assertIsSelected().assertIsNotFocused()
+        composeRule.runOnIdle { loading = false }
+        folder.assertIsFocused()
+    }
+
+    @Test
     fun returnToTopKeepsNewFocusAfterLeavingContentDuringScroll() {
         setBrowserContent(BrowserViewMode.List, canNavigateUp = false, itemCount = 40)
         composeRule.onNodeWithTag("browser-items").performScrollToNode(hasText("folder-24"))
@@ -493,6 +534,9 @@ class MainDockLayoutTest {
         displayScaleProvider: () -> Float = { displayScale },
         onOpen: (FileItem) -> Unit = {},
         onSystemBack: (Boolean) -> Unit = {},
+        directoryPath: () -> String = { path },
+        directoryLoading: () -> Boolean = { false },
+        onNavigateUp: () -> Unit = {},
     ) {
         composeRule.setContent {
             var viewMode by remember { mutableStateOf(initialViewMode) }
@@ -536,12 +580,13 @@ class MainDockLayoutTest {
                         browserSearchQuery = searchQuery,
                         onSystemBack = onSystemBack,
                     ) { focusNavigation ->
-                        key(networkSelected) {
+                        val currentPath = directoryPath()
+                        key(networkSelected, currentPath) {
                             BrowserScreen(
-                                path = path,
+                                path = currentPath,
                                 canNavigateUp = canNavigateUp,
                                 navigation = focusNavigation,
-                                state = BrowserState(items = items),
+                                state = BrowserState(loading = directoryLoading(), items = items),
                                 thumbnails = emptyMap(),
                                 viewMode = viewMode,
                                 sort = BrowserSort(),
@@ -551,7 +596,7 @@ class MainDockLayoutTest {
                                 previewMetadata = BrowserPreviewMetadataState(),
                                 focusAnchorPath = null,
                                 onOpen = onOpen,
-                                onNavigateUp = {},
+                                onNavigateUp = onNavigateUp,
                                 onOpenPath = {},
                                 onSortChange = {},
                                 onSearchQueryChange = {},

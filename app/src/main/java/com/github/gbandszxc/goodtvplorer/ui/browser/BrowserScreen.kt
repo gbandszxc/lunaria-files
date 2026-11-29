@@ -92,6 +92,7 @@ import com.github.gbandszxc.goodtvplorer.data.FileItem
 import com.github.gbandszxc.goodtvplorer.data.FileKind
 import com.github.gbandszxc.goodtvplorer.domain.FileInfoBuilder
 import com.github.gbandszxc.goodtvplorer.domain.Formatters
+import com.github.gbandszxc.goodtvplorer.shouldNavigateUp
 import com.github.gbandszxc.goodtvplorer.ui.components.FileInfoDialog
 import com.github.gbandszxc.goodtvplorer.ui.components.TvActionButton
 import com.github.gbandszxc.goodtvplorer.ui.components.TvChip
@@ -192,6 +193,16 @@ internal fun BrowserScreen(
     val emptyDirectoryHint = if (canNavigateUp) "返回上一级，或点击右上角刷新目录。" else "点击右上角刷新以重新检查文件。"
     val errorMessage = state.error
 
+    fun openItem(item: FileItem) {
+        if (item.kind == FileKind.Directory) navigation.preserveContentFocus()
+        onOpen(item)
+    }
+
+    fun navigateUp() {
+        navigation.preserveContentFocus()
+        onNavigateUp()
+    }
+
     fun triggerScrollToTop() {
         scrollToTopToken++
     }
@@ -200,14 +211,12 @@ internal fun BrowserScreen(
         navigation.contentAvailable = contentAvailable
         navigation.canNavigateUp = canNavigateUp
     }
+    val backNavigatesUp = shouldNavigateUp(path, navigation.contentFocused)
     BackHandler(
-        enabled = path.isBlank() &&
-            isScrolledDown &&
-            navigation.contentFocused &&
-            contextMenuItem == null &&
-            fileInfoItem == null,
+        enabled = (backNavigatesUp || (path.isBlank() && isScrolledDown && navigation.contentFocused)) &&
+            contextMenuItem == null && fileInfoItem == null,
     ) {
-        triggerScrollToTop()
+        if (backNavigatesUp) navigateUp() else triggerScrollToTop()
     }
     LaunchedEffect(preview?.handle?.sourceKey, preview?.handle?.path) {
         preview?.let(onPreviewMetadataRequest)
@@ -228,7 +237,7 @@ internal fun BrowserScreen(
             showPosition = isScrolledDown,
             searchLoading = searchLoading,
             navigation = navigation,
-            onNavigateUp = onNavigateUp,
+            onNavigateUp = ::navigateUp,
             onOpenPath = onOpenPath,
         )
         Row(
@@ -262,8 +271,8 @@ internal fun BrowserScreen(
                         onRequestScrollToTop = ::triggerScrollToTop,
                         onInitialFocus = { initialFocusConsumed = true },
                         onItemFocused = { focusedItem = it },
-                        onOpen = onOpen,
-                        onNavigateUp = onNavigateUp,
+                        onOpen = ::openItem,
+                        onNavigateUp = ::navigateUp,
                         onThumbnailVisible = onThumbnailVisible,
                         onThumbnailHidden = onThumbnailHidden,
                         onItemLongClick = { contextMenuItem = it },
@@ -288,8 +297,8 @@ internal fun BrowserScreen(
                         onRequestScrollToTop = ::triggerScrollToTop,
                         onInitialFocus = { initialFocusConsumed = true },
                         onItemFocused = { focusedItem = it },
-                        onOpen = onOpen,
-                        onNavigateUp = onNavigateUp,
+                        onOpen = ::openItem,
+                        onNavigateUp = ::navigateUp,
                         onThumbnailVisible = onThumbnailVisible,
                         onThumbnailHidden = onThumbnailHidden,
                         onItemLongClick = { contextMenuItem = it },

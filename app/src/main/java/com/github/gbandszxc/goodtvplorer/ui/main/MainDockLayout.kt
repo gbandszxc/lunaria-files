@@ -106,10 +106,13 @@ internal class MainFocusNavigation {
     val back = FocusRequester()
     val path = FocusRequester()
     val content = FocusRequester()
+    val contentTransition = FocusRequester()
 
     var networkSelected by mutableStateOf(false)
     var canNavigateUp by mutableStateOf(false)
     var contentAvailable by mutableStateOf(false)
+    var preservingContentFocus by mutableStateOf(false)
+        private set
     private var lastRegion by mutableStateOf<MainFocusRegion?>(null)
     private var lastTopBar by mutableStateOf(localSource)
 
@@ -142,6 +145,16 @@ internal class MainFocusNavigation {
 
     fun focusContent() {
         lastRegion = MainFocusRegion.Content
+    }
+
+    fun preserveContentFocus() {
+        if (!contentFocused || preservingContentFocus) return
+        preservingContentFocus = true
+        if (!contentTransition.requestFocus()) preservingContentFocus = false
+    }
+
+    fun releaseContentTransitionFocus() {
+        preservingContentFocus = false
     }
 }
 
@@ -207,8 +220,27 @@ internal fun MainDockLayout(
             onSettings = onSettings,
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            // 条目和加载占位切换时，用独立的焦点节点接住内容区焦点。
+            Spacer(
+                Modifier.matchParentSize()
+                    .focusRequester(navigation.contentTransition)
+                    .focusProperties {
+                        canFocus = navigation.preservingContentFocus
+                        up = if (showNetworkHub) navigation.selectedSource else navigation.path
+                    }
+                    .onFocusChanged { if (!it.isFocused) navigation.releaseContentTransitionFocus() }
+                    .focusable(),
+            )
             if (showNetworkHub) {
-                NetworkHub(connections, navigation, onOpenSmb, onConnections)
+                NetworkHub(
+                    connections = connections,
+                    navigation = navigation,
+                    onOpenSmb = { id ->
+                        navigation.preserveContentFocus()
+                        onOpenSmb(id)
+                    },
+                    onConnections = onConnections,
+                )
             } else {
                 content(navigation)
             }
@@ -568,6 +600,11 @@ private fun NetworkHub(
     var focusedConnectionId by remember { mutableStateOf(connections.firstOrNull()?.id) }
     val entryConnectionId = focusedConnectionId?.takeIf { id -> connections.any { it.id == id } }
         ?: connections.firstOrNull()?.id
+    LaunchedEffect(Unit) {
+        if (!navigation.preservingContentFocus) return@LaunchedEffect
+        withFrameNanos { }
+        if (navigation.preservingContentFocus) navigation.content.requestFocus()
+    }
     if (connections.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(

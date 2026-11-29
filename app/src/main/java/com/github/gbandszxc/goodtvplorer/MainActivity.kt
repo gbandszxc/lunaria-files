@@ -123,13 +123,7 @@ class MainActivity : ComponentActivity() {
                                 onSortChange = viewModel::setBrowserSort,
                                 browserSearchQuery = state.browserSearchQuery,
                                 onSearchQueryChange = viewModel::setBrowserSearchQuery,
-                                onSystemBack = { contentFocused ->
-                                    if (screen is Screen.Browser && shouldNavigateUp(screen.path, contentFocused)) {
-                                        viewModel.goBack()
-                                    } else {
-                                        confirmExit()
-                                    }
-                                },
+                                onSystemBack = { confirmExit() },
                             ) { focusNavigation ->
                                 if (screen is Screen.Browser) {
                                     // 目录/来源切换时重建浏览器面板：列表滚动状态以锚点初始值重建，
