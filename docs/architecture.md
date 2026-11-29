@@ -30,6 +30,7 @@ Application
 │   └── SmbConnectionRepository
 └── SettingsActivity
     ├── DisplaySettingsRepository
+    ├── PlaybackSettingsRepository
     └── CacheRepository
 ```
 
@@ -45,12 +46,13 @@ Application
 | 表 | 用途 |
 | --- | --- |
 | `smb_connections` | SMB 连接配置 |
-| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长等） |
+| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级等） |
 | `browser_locations` | 每个本机 / SMB 来源的最近目录与访问时间 |
 | `browser_focus_anchors` | 每级目录最后进入的子目录，用于恢复 D-pad 焦点 |
 
 - 删除 SMB 连接时，连接与其最近目录、焦点锚点在同一 SQLite 事务中删除。
 - 首次切换到 SQLite 不迁移旧 DataStore；旧文件保留但不再读取，新数据库使用默认设置和空连接列表。
+- 视频解码优先级由 `PlaybackSettingsRepository` 读写。缺失或无法识别的值默认优先硬解，复用 `AppPreferenceEntity` 与 `AppPreferenceDao`，无需迁移。
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
 - `smb_connections.password` 保存版本化的 AES-256-GCM 密文信封；密钥由 Android Keystore 按设备生成，随机 IV 与认证标签随密文存储，连接 ID 作为 AAD。
 - `smb_connections.share` 允许为空字符串，表示连接未绑定共享目录：浏览来源根目录时改为枚举服务器暴露的磁盘共享，目标共享由路径首段推导，无需额外持久化状态。

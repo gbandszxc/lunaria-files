@@ -182,6 +182,7 @@ class MainActivity : ComponentActivity() {
                                 onBack = viewModel::goBack,
                                 onRetry = viewModel::retryPreview,
                                 seekStepSeconds = state.seekStepSeconds,
+                                decoderPreference = state.videoDecoderPreference,
                             )
                         }
                         TvHintHost(

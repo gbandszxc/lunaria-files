@@ -14,6 +14,7 @@ import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.cacheKey
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavigationRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
+import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
@@ -121,6 +122,7 @@ data class MainUiState(
     // null 表示尚未从 Room 读到持久化比例，首页据此门控首帧，避免先按 100% 组合。
     val fontScale: Float? = null,
     val seekStepSeconds: Int = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS,
+    val videoDecoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
 )
 
 internal fun filterAndSortBrowserItems(
@@ -337,6 +339,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             playbackSettings.seekStepSeconds.collectLatest { seconds ->
                 _state.update { it.copy(seekStepSeconds = seconds) }
+            }
+        }
+        viewModelScope.launch {
+            playbackSettings.videoDecoderPreference.collectLatest { preference ->
+                _state.update { it.copy(videoDecoderPreference = preference) }
             }
         }
         openLocal()

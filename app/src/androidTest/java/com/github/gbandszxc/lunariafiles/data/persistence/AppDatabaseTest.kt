@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
+import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -41,6 +42,18 @@ class AppDatabaseTest {
         assertEquals("1.15", database.appPreferenceDao().observeValue("font_scale").first())
         assertEquals("Shows", database.browserNavigationDao().locationFor("smb:nas")?.path)
         assertEquals("Shows/Season 1", database.browserNavigationDao().focusAnchorFor("smb:nas", "Shows")?.childPath)
+    }
+
+    @Test
+    fun video_decoder_preference_defaults_to_hardware_and_persists_software() = runBlocking {
+        val repository = PlaybackSettingsRepository(database)
+        assertEquals(VideoDecoderPreference.HardwareFirst, repository.videoDecoderPreference.first())
+
+        repository.setVideoDecoderPreference(VideoDecoderPreference.SoftwareFirst)
+        assertEquals(VideoDecoderPreference.SoftwareFirst, PlaybackSettingsRepository(database).videoDecoderPreference.first())
+
+        database.appPreferenceDao().put(AppPreferenceEntity(PlaybackSettingsRepository.VIDEO_DECODER_KEY, "unknown"))
+        assertEquals(VideoDecoderPreference.HardwareFirst, repository.videoDecoderPreference.first())
     }
 
     @Test

@@ -14,6 +14,7 @@ import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.withTransaction
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
+import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -166,8 +167,10 @@ class DisplaySettingsRepository(context: Context) {
         const val FONT_SCALE_KEY = "font_scale"
     }
 }
-class PlaybackSettingsRepository(context: Context) {
-    private val preferences = AppDatabaseProvider.get(context).appPreferenceDao()
+class PlaybackSettingsRepository internal constructor(database: AppDatabase) {
+    constructor(context: Context) : this(AppDatabaseProvider.get(context))
+
+    private val preferences = database.appPreferenceDao()
 
     val seekStepSeconds: Flow<Int> = preferences.observeValue(SEEK_STEP_KEY).map { value ->
         value?.toIntOrNull()?.takeIf { it in SUPPORTED_SEEK_STEPS } ?: DEFAULT_SEEK_STEP_SECONDS
@@ -178,8 +181,17 @@ class PlaybackSettingsRepository(context: Context) {
         preferences.put(AppPreferenceEntity(SEEK_STEP_KEY, valid.toString()))
     }
 
+    val videoDecoderPreference: Flow<VideoDecoderPreference> = preferences.observeValue(VIDEO_DECODER_KEY).map { value ->
+        VideoDecoderPreference.entries.firstOrNull { it.storageValue == value } ?: VideoDecoderPreference.HardwareFirst
+    }
+
+    suspend fun setVideoDecoderPreference(preference: VideoDecoderPreference) {
+        preferences.put(AppPreferenceEntity(VIDEO_DECODER_KEY, preference.storageValue))
+    }
+
     companion object {
         const val SEEK_STEP_KEY = "playback_seek_step_seconds"
+        internal const val VIDEO_DECODER_KEY = "playback_video_decoder"
         const val DEFAULT_SEEK_STEP_SECONDS = 10
         val SUPPORTED_SEEK_STEPS = listOf(5, 10, 15, 30)
     }

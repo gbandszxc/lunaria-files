@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
+import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.fontScalePercent
 import com.github.gbandszxc.lunariafiles.data.nextFontScale
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
@@ -111,6 +114,7 @@ class SettingsActivity : ComponentActivity() {
             TvTheme {
                 val fontScale: Float? by displaySettings.fontScale.collectAsState(initial = null)
                 val seekStepSeconds by playbackSettings.seekStepSeconds.collectAsState(initial = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS)
+                val videoDecoderPreference by playbackSettings.videoDecoderPreference.collectAsState(initial = VideoDecoderPreference.HardwareFirst)
                 TvDisplayScale(fontScale = fontScale) {
                     val displayScale = checkNotNull(fontScale).coerceIn(0.8f, 1.2f)
                     BackHandler { finish() }
@@ -119,6 +123,8 @@ class SettingsActivity : ComponentActivity() {
                         onFontScale = { value -> lifecycleScope.launch { displaySettings.setFontScale(value) } },
                         seekStepSeconds = seekStepSeconds,
                         onSeekStepChange = { seconds -> lifecycleScope.launch { playbackSettings.setSeekStepSeconds(seconds) } },
+                        videoDecoderPreference = videoDecoderPreference,
+                        onVideoDecoderChange = { preference -> lifecycleScope.launch { playbackSettings.setVideoDecoderPreference(preference) } },
                         cacheSize = { cache.sizeBytes() },
                         clearCache = { cache.clear() },
                         onClose = ::finish,
@@ -135,6 +141,8 @@ private fun SettingsScreen(
     onFontScale: (Float) -> Unit,
     seekStepSeconds: Int,
     onSeekStepChange: (Int) -> Unit,
+    videoDecoderPreference: VideoDecoderPreference,
+    onVideoDecoderChange: (VideoDecoderPreference) -> Unit,
     cacheSize: suspend () -> Long,
     clearCache: suspend () -> Unit,
     onClose: () -> Unit,
@@ -261,6 +269,8 @@ private fun SettingsScreen(
                                 SettingsSection.Playback -> PlaybackSettingsContent(
                                     seekStepSeconds = seekStepSeconds,
                                     onSeekStepChange = onSeekStepChange,
+                                    videoDecoderPreference = videoDecoderPreference,
+                                    onVideoDecoderChange = onVideoDecoderChange,
                                     menuFocus = playbackMenuFocus,
                                     firstActionFocus = playbackActionFocus,
                                 )
@@ -508,47 +518,81 @@ private fun DisplaySettingsContent(
 private fun PlaybackSettingsContent(
     seekStepSeconds: Int,
     onSeekStepChange: (Int) -> Unit,
+    videoDecoderPreference: VideoDecoderPreference,
+    onVideoDecoderChange: (VideoDecoderPreference) -> Unit,
     menuFocus: FocusRequester,
     firstActionFocus: FocusRequester,
 ) {
+    val seekFocus = remember { FocusRequester() }
     SettingsGroup {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = SettingsRowMinHeight)
-                .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.md),
+        PlaybackSettingOptions(
+            title = "解码优先级",
+            description = "首选方式不可用或播放失败时，自动尝试另一种。",
         ) {
-            Text(
-                text = "快进 / 快退步长",
-                color = TvColors.TextPrimary,
-                style = TvType.rowTitle,
-            )
-            Spacer(Modifier.height(TvSpacing.xs))
-            Text(
-                text = "设置视频播放页快进与快退按钮单次跳跃的时间长度。",
-                color = TvColors.TextSecondary,
-                style = SettingsDescriptionStyle,
-            )
-            Spacer(Modifier.height(TvSpacing.md))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
-            ) {
-                PlaybackSettingsRepository.SUPPORTED_SEEK_STEPS.forEachIndexed { index, seconds ->
-                    val isSelected = seconds == seekStepSeconds
-                    TvActionButton(
-                        icon = if (isSelected) TvIcons.Check else TvIcons.Timer,
-                        label = "$seconds 秒",
-                        onClick = { onSeekStepChange(seconds) },
-                        selected = isSelected,
-                        labelMode = TvLabelMode.Always,
-                        modifier = Modifier
-                            .then(if (index == 0) Modifier.focusRequester(firstActionFocus).focusProperties { left = menuFocus } else Modifier)
-                            .then(if (index == PlaybackSettingsRepository.SUPPORTED_SEEK_STEPS.lastIndex) Modifier.focusProperties { right = FocusRequester.Cancel } else Modifier),
-                    )
-                }
+            VideoDecoderPreference.entries.forEach { preference ->
+                val hardware = preference == VideoDecoderPreference.HardwareFirst
+                val isSelected = preference == videoDecoderPreference
+                TvActionButton(
+                    icon = if (isSelected) TvIcons.Check else if (hardware) TvIcons.Monitor else TvIcons.Film,
+                    label = if (hardware) "优先硬解" else "优先软解",
+                    onClick = { onVideoDecoderChange(preference) },
+                    selected = isSelected,
+                    labelMode = TvLabelMode.Always,
+                    modifier = Modifier
+                        .then(if (isSelected) Modifier.focusRequester(firstActionFocus) else Modifier)
+                        .focusProperties {
+                            if (hardware) left = menuFocus else right = FocusRequester.Cancel
+                            up = FocusRequester.Cancel
+                            down = seekFocus
+                        }
+                        .semantics { selected = isSelected },
+                )
             }
         }
+        SettingsGroupDivider()
+        PlaybackSettingOptions(
+            title = "快进 / 快退步长",
+            description = "设置视频播放页快进与快退按钮单次跳跃的时间长度。",
+        ) {
+            PlaybackSettingsRepository.SUPPORTED_SEEK_STEPS.forEachIndexed { index, seconds ->
+                val isSelected = seconds == seekStepSeconds
+                TvActionButton(
+                    icon = if (isSelected) TvIcons.Check else TvIcons.Timer,
+                    label = "$seconds 秒",
+                    onClick = { onSeekStepChange(seconds) },
+                    selected = isSelected,
+                    labelMode = TvLabelMode.Always,
+                    modifier = Modifier
+                        .then(if (index == 0) Modifier.focusRequester(seekFocus) else Modifier)
+                        .focusProperties {
+                            if (index == 0) left = menuFocus
+                            if (index == PlaybackSettingsRepository.SUPPORTED_SEEK_STEPS.lastIndex) right = FocusRequester.Cancel
+                            up = firstActionFocus
+                            down = FocusRequester.Cancel
+                        },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSettingOptions(title: String, description: String, content: @Composable RowScope.() -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = SettingsRowMinHeight)
+            .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.md),
+    ) {
+        Text(title, color = TvColors.TextPrimary, style = TvType.rowTitle)
+        Spacer(Modifier.height(TvSpacing.xs))
+        Text(description, color = TvColors.TextSecondary, style = SettingsDescriptionStyle)
+        Spacer(Modifier.height(TvSpacing.md))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            content = content,
+        )
     }
 }
 
