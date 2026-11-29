@@ -20,7 +20,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepositor
 import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
-import com.github.gbandszxc.lunariafiles.domain.parseSrt
+import com.github.gbandszxc.lunariafiles.domain.readSrt
 import com.github.gbandszxc.lunariafiles.domain.ImageModel
 import com.github.gbandszxc.lunariafiles.domain.PreviewMetadata
 import com.github.gbandszxc.lunariafiles.domain.PreviewMetadataRepository
@@ -792,20 +792,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         previewJob?.cancel()
         _state.update { it.copy(screen = screen, previewItems = items, preview = PreviewState(loading = true)) }
         previewJob = viewModelScope.launch {
-            try {
-                val companion = companionFile(item, "srt")
-                val timedText = companion?.let {
-                    val bytes = source.readPrefix(it.handle.path, 1024 * 1024 + 1)
-                    val text = bytes.take(1024 * 1024).toByteArray().toString(Charsets.UTF_8)
-                    parseSrt(text)
-                }.orEmpty()
-                if (_state.value.screen == screen) _state.update {
-                    it.copy(preview = PreviewState(media = StreamingMedia(source, item), timedText = timedText))
-                }
+            val timedText = try {
+                companionFile(item, "srt")?.let { readSrt(source, it.handle.path) }.orEmpty()
             } catch (error: CancellationException) {
                 throw error
-            } catch (error: Exception) {
-                if (_state.value.screen == screen) _state.update { it.copy(preview = PreviewState(error = readable(error))) }
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (_state.value.screen == screen) _state.update {
+                it.copy(preview = PreviewState(media = StreamingMedia(source, item), timedText = timedText))
             }
         }
     }

@@ -12,6 +12,7 @@ import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 data class StreamingMedia(val source: FileSource, val item: FileItem) {
     val uri: Uri = "lunariafiles://media/${Uri.encode(item.name)}".toUri()
@@ -110,6 +111,17 @@ internal fun currentCueIndex(cues: List<TimedTextCue>, positionMs: Long): Int {
         }
     }
     return result
+}
+
+private const val MAX_SUBTITLE_BYTES = 1024 * 1024
+
+internal suspend fun readSrt(source: FileSource, path: String): List<TimedTextCue> = withContext(Dispatchers.IO) {
+    val bytes = source.readPrefix(path, MAX_SUBTITLE_BYTES + 1)
+    require(bytes.size <= MAX_SUBTITLE_BYTES) { "字幕文件超过 1 MiB" }
+    parseSrt(bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"))
+        .filter { it.startMs >= 0 && it.endMs > it.startMs && it.text.isNotBlank() }
+        .sortedBy { it.startMs }
+        .also { require(it.isNotEmpty()) { "字幕文件中没有可播放的内容" } }
 }
 
 fun parseSrt(text: String): List<TimedTextCue> = text.replace("\r\n", "\n").trim().split(Regex("\n{2,}")).mapNotNull { block ->

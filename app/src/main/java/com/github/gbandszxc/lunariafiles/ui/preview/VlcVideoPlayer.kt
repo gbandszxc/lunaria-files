@@ -29,7 +29,7 @@ import org.videolan.libvlc.util.VLCVideoLayout
 internal class VlcVideoPlayer(
     private val context: Context,
     private val stream: StreamingMedia,
-    private val useExternalSubtitles: Boolean,
+    private var useExternalSubtitles: Boolean,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     private val mediaItem = MediaItem.fromUri(stream.uri)
     private var library: LibVLC? = null
@@ -69,6 +69,13 @@ internal class VlcVideoPlayer(
     }
 
     val hasEmbeddedSubtitles: Boolean get() = (player?.spuTracksCount ?: 0) > 1
+
+    fun hideEmbeddedSubtitles() {
+        if (useExternalSubtitles) return
+        useExternalSubtitles = true
+        player?.setSpuTrack(-1)
+    }
+
     val videoFormat: Format?
         get() = player?.currentVideoTrack?.let { track ->
             Format.Builder()
@@ -246,11 +253,13 @@ internal class VlcVideoPlayer(
         when (event.type) {
             MediaPlayer.Event.Playing, MediaPlayer.Event.Paused -> {
                 state = Player.STATE_READY
+                if (useExternalSubtitles && nativePlayer.spuTrack != -1) nativePlayer.setSpuTrack(-1)
                 if (parameters.speed != 1f) nativePlayer.setRate(parameters.speed)
                 if (event.type == MediaPlayer.Event.Playing && !shouldPlay && !renderedFrame) nativePlayer.volume = 0
                 applyPendingSeek()
             }
             MediaPlayer.Event.SeekableChanged -> applyPendingSeek()
+            MediaPlayer.Event.ESAdded -> if (useExternalSubtitles && nativePlayer.spuTrack != -1) nativePlayer.setSpuTrack(-1)
             MediaPlayer.Event.LengthChanged -> durationMs = event.lengthChanged
             MediaPlayer.Event.Vout -> Unit
             MediaPlayer.Event.EndReached -> state = Player.STATE_ENDED

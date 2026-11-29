@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.isVisible
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -905,7 +906,7 @@ private data class VideoAttempt(
 private fun VideoPlayer(
     name: String,
     media: StreamingMedia,
-    subtitles: List<TimedTextCue>,
+    automaticSubtitles: List<TimedTextCue>,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onBack: () -> Unit,
@@ -921,6 +922,9 @@ private fun VideoPlayer(
         onDispose { blurController?.suspendBlur = false }
     }
 
+    var selectedSubtitles by remember(media) { mutableStateOf<List<TimedTextCue>?>(null) }
+    var showSubtitlePicker by remember(media) { mutableStateOf(false) }
+    val subtitles = selectedSubtitles ?: automaticSubtitles
     val decoders = remember(media, decoderPreference) { decoderPreference.decoderOrder(media) }
     var currentAttempt by remember(media, decoderPreference) { mutableStateOf(VideoAttempt()) }
     val attempt = currentAttempt
@@ -930,6 +934,9 @@ private fun VideoPlayer(
             VideoDecoder.Vlc -> VlcVideoPlayer(context, media, useExternalSubtitles = subtitles.isNotEmpty())
             else -> createMediaCodecVideoPlayer(context, media, decoder).apply { setMediaItem(MediaItem.fromUri(media.uri)) }
         }
+    }
+    LaunchedEffect(player, subtitles.isNotEmpty()) {
+        if (subtitles.isNotEmpty() && player is VlcVideoPlayer) player.hideEmbeddedSubtitles()
     }
     var playing by remember { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0L) }
@@ -955,6 +962,7 @@ private fun VideoPlayer(
     val modeFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
+    val subtitleFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
     val lastControlsButton = remember { mutableStateOf(playFocus) }
 
@@ -1051,7 +1059,11 @@ private fun VideoPlayer(
             delay(250)
         }
     }
-    val subtitle = subtitles.lastOrNull { position >= it.startMs }?.takeIf { position < it.endMs }?.text ?: embeddedSubtitle.takeIf(String::isNotBlank)
+    val subtitle = if (subtitles.isEmpty()) {
+        embeddedSubtitle.takeIf(String::isNotBlank)
+    } else {
+        subtitles.lastOrNull { position >= it.startMs && position < it.endMs }?.text
+    }
     val noSubtitles = subtitles.isEmpty() && !hasEmbeddedSubtitles &&
         (player !is VlcVideoPlayer || !player.hasEmbeddedSubtitles)
     val effectiveScaleMode = effectiveVideoScaleMode(scaleMode, videoSize)
@@ -1090,7 +1102,7 @@ private fun VideoPlayer(
             },
     ) {
         key(player) {
-            VideoSurface(player, effectiveScaleMode, videoSize, density.density)
+            VideoSurface(player, effectiveScaleMode, videoSize, density.density, showEmbeddedSubtitles = subtitles.isEmpty())
         }
         Box(
             Modifier.matchParentSize()
@@ -1167,7 +1179,7 @@ private fun VideoPlayer(
                             down = playFocus
                             up = FocusRequester.Cancel
                             left = FocusRequester.Cancel
-                            right = infoFocus
+                            right = subtitleFocus
                         },
                     )
                     Spacer(Modifier.width(TvSpacing.lg))
@@ -1179,17 +1191,29 @@ private fun VideoPlayer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (noSubtitles) {
+                    if (noSubtitles || selectedSubtitles != null) {
                         Spacer(Modifier.width(TvSpacing.md))
-                        TvChip("未检测到字幕")
+                        TvChip(if (selectedSubtitles != null) "已加载字幕" else "未检测到字幕")
                     }
                     Spacer(Modifier.width(TvSpacing.md))
+                    TvActionButton(
+                        icon = TvIcons.FileText,
+                        label = "字幕",
+                        onClick = { showSubtitlePicker = true },
+                        modifier = Modifier.focusRequester(subtitleFocus).focusProperties {
+                            left = backFocus
+                            right = infoFocus
+                            up = FocusRequester.Cancel
+                            down = playFocus
+                        },
+                    )
+                    Spacer(Modifier.width(TvSpacing.sm))
                     TvActionButton(
                         icon = TvIcons.Info,
                         label = "信息",
                         onClick = { showInfoDialog = true },
                         modifier = Modifier.focusRequester(infoFocus).focusProperties {
-                            left = backFocus
+                            left = subtitleFocus
                             right = FocusRequester.Cancel
                             up = FocusRequester.Cancel
                             down = playFocus
@@ -1226,6 +1250,16 @@ private fun VideoPlayer(
                 )
             }
         }
+    }
+    if (showSubtitlePicker) {
+        SubtitlePickerDialog(
+            media = media,
+            onSelect = { cues ->
+                selectedSubtitles = cues
+                showSubtitlePicker = false
+            },
+            onDismiss = { showSubtitlePicker = false },
+        )
     }
     if (showInfoDialog) {
         val videoItem = FileItem(
@@ -1286,7 +1320,13 @@ private fun VideoPlayer(
 
 @Composable
 @OptIn(UnstableApi::class)
-private fun VideoSurface(player: Player, mode: VideoScaleMode, videoSize: VideoSize, density: Float) {
+private fun VideoSurface(
+    player: Player,
+    mode: VideoScaleMode,
+    videoSize: VideoSize,
+    density: Float,
+    showEmbeddedSubtitles: Boolean,
+) {
     Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
         if (player is VlcVideoPlayer) {
             AndroidView(
@@ -1306,6 +1346,7 @@ private fun VideoSurface(player: Player, mode: VideoScaleMode, videoSize: VideoS
             update = { view ->
                 view.player = player
                 view.resizeMode = mode.resizeMode
+                view.subtitleView?.isVisible = showEmbeddedSubtitles
             },
             modifier = modifier,
         )
