@@ -67,6 +67,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsReposit
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.domain.CacheRepository
 import com.github.gbandszxc.lunariafiles.domain.Formatters
+import com.github.gbandszxc.lunariafiles.ui.components.AppUpdatePreview
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
@@ -689,6 +690,7 @@ private fun AboutContent(
     onCheckUpdate: () -> Unit,
     onOpenGithub: () -> Unit,
 ) {
+    var showUpdatePreview by remember { mutableStateOf(false) }
     SettingsGroup {
         SettingsRow(
             icon = TvIcons.Info,
@@ -705,6 +707,16 @@ private fun AboutContent(
                 .focusProperties { left = menuFocus },
             onClick = onCheckUpdate,
         )
+        if (BuildConfig.DEBUG) {
+            SettingsGroupDivider()
+            SettingsRow(
+                icon = TvIcons.Eye,
+                title = "预览更新样式",
+                description = "用示例版本查看更新提示",
+                modifier = Modifier.focusProperties { left = menuFocus },
+                onClick = { showUpdatePreview = true },
+            )
+        }
         SettingsGroupDivider()
         SettingsRow(
             icon = TvIcons.Github,
@@ -714,6 +726,9 @@ private fun AboutContent(
             modifier = Modifier.focusProperties { left = menuFocus },
             onClick = onOpenGithub,
         )
+    }
+    if (BuildConfig.DEBUG && showUpdatePreview) {
+        AppUpdatePreview(onDismiss = { showUpdatePreview = false })
     }
 }
 

@@ -88,69 +88,104 @@ internal fun rememberUpdateCheck(hint: TvHintState, checkOnLaunch: Boolean = fal
             message = "请允许此应用安装更新后重试"
         }
     }
+
+    fun requestInstall(release: ReleaseApk) {
+        if (download != null) return
+        message = null
+        if (context.canInstallUpdates()) {
+            startDownload(release)
+        } else {
+            try {
+                installPermission.launch(Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    "package:${context.packageName}".toUri(),
+                ))
+            } catch (_: Exception) {
+                message = "无法打开安装权限设置"
+            }
+        }
+    }
+
     LaunchedEffect(Unit) { if (checkOnLaunch && !BuildConfig.DEBUG) check(manual = false) }
 
     update?.let { release ->
-        val cancelFocus = remember { FocusRequester() }
-        val installFocus = remember { FocusRequester() }
-        val dismiss = {
-            download?.cancel()
-            update = null
-            message = null
+        val description = when {
+            BuildConfig.DEBUG -> "调试版无法使用正式版安装包覆盖安装。"
+            message != null -> message.orEmpty()
+            download != null -> "正在下载更新…"
+            else -> "当前 v${BuildConfig.VERSION_NAME} · ${release.abi} 安装包"
         }
-        TvDialog(
-            visible = true,
-            onDismissRequest = dismiss,
-            title = "发现新版本 v${release.version}",
-            icon = TvIcons.RefreshCw,
-            content = {
-                val description = when {
-                    BuildConfig.DEBUG -> "调试版无法使用正式版安装包覆盖安装。"
-                    message != null -> message.orEmpty()
-                    download != null -> "正在下载更新…"
-                    else -> "当前 v${BuildConfig.VERSION_NAME} · ${release.abi} 安装包"
-                }
-                Text(description, style = TvType.body, color = if (message == null) TvColors.TextSecondary else TvColors.Error)
+        AppUpdateDialog(
+            version = release.version,
+            description = description,
+            isDownloading = download != null,
+            isError = message != null,
+            onDismiss = {
+                download?.cancel()
+                update = null
+                message = null
             },
-            actions = {
-                LaunchedEffect(release) { cancelFocus.requestFocus() }
-                TvActionButton(
-                    icon = null,
-                    label = if (BuildConfig.DEBUG) "关闭" else "取消",
-                    onClick = dismiss,
-                    labelMode = TvLabelMode.Always,
-                    modifier = Modifier.focusRequester(cancelFocus).focusProperties { right = if (BuildConfig.DEBUG) FocusRequester.Cancel else installFocus },
-                )
-                if (!BuildConfig.DEBUG) {
-                    TvActionButton(
-                        icon = null,
-                        label = if (download == null) "下载并安装" else "正在下载",
-                        onClick = {
-                            if (download == null) {
-                                message = null
-                                if (context.canInstallUpdates()) {
-                                    startDownload(release)
-                                } else {
-                                    try {
-                                        installPermission.launch(Intent(
-                                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                            "package:${context.packageName}".toUri(),
-                                        ))
-                                    } catch (_: Exception) {
-                                        message = "无法打开安装权限设置"
-                                    }
-                                }
-                            }
-                        },
-                        tone = TvActionTone.Primary,
-                        labelMode = TvLabelMode.Always,
-                        modifier = Modifier.focusRequester(installFocus).focusProperties { left = cancelFocus },
-                    )
-                }
-            },
+            onInstall = if (BuildConfig.DEBUG) null else { { requestInstall(release) } },
         )
     }
     return { check(manual = true) }
+}
+
+@Composable
+internal fun AppUpdatePreview(onDismiss: () -> Unit) {
+    var installClicked by remember { mutableStateOf(false) }
+    val currentVersion = BuildConfig.VERSION_NAME.removeSuffix("-debug")
+    val abi = deviceReleaseAbi.ifEmpty { "universal" }
+    AppUpdateDialog(
+        version = "9.9.9",
+        description = if (installClicked) "预览模式，不会下载或安装更新。" else "当前 v$currentVersion · $abi 安装包（预览）",
+        onDismiss = onDismiss,
+        onInstall = { installClicked = true },
+    )
+}
+
+@Composable
+private fun AppUpdateDialog(
+    version: String,
+    description: String,
+    onDismiss: () -> Unit,
+    onInstall: (() -> Unit)?,
+    isDownloading: Boolean = false,
+    isError: Boolean = false,
+) {
+    val cancelFocus = remember { FocusRequester() }
+    val installFocus = remember { FocusRequester() }
+    TvDialog(
+        visible = true,
+        onDismissRequest = onDismiss,
+        title = "发现新版本 v$version",
+        icon = TvIcons.RefreshCw,
+        content = {
+            Text(description, style = TvType.body, color = if (isError) TvColors.Error else TvColors.TextSecondary)
+        },
+        actions = {
+            LaunchedEffect(version) { cancelFocus.requestFocus() }
+            TvActionButton(
+                icon = null,
+                label = if (onInstall == null) "关闭" else "取消",
+                onClick = onDismiss,
+                labelMode = TvLabelMode.Always,
+                modifier = Modifier.focusRequester(cancelFocus).focusProperties {
+                    right = if (onInstall == null) FocusRequester.Cancel else installFocus
+                },
+            )
+            if (onInstall != null) {
+                TvActionButton(
+                    icon = null,
+                    label = if (isDownloading) "正在下载" else "下载并安装",
+                    onClick = onInstall,
+                    tone = TvActionTone.Primary,
+                    labelMode = TvLabelMode.Always,
+                    modifier = Modifier.focusRequester(installFocus).focusProperties { left = cancelFocus },
+                )
+            }
+        },
+    )
 }
 
 private fun Context.canInstallUpdates(): Boolean =

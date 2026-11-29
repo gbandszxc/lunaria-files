@@ -96,6 +96,27 @@ class SettingsActivityTest {
     }
 
     @Test
+    fun updatePreviewFollowsCheckUpdateAndSimulatesInstallInTheDialog() {
+        waitForDisplayMenuFocused()
+        composeRule.onNode(hasText("关于") and hasClickAction()).performClick()
+        sendKey(Key.DirectionRight)
+        sendKey(Key.DirectionDown)
+
+        val preview = composeRule.onNode(hasText("预览更新样式") and hasClickAction())
+        preview.assertIsFocused()
+        sendKey(Key.DirectionCenter)
+
+        val cancel = composeRule.onNodeWithContentDescription("取消")
+        cancel.assertIsFocused()
+        cancel.performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("下载并安装").assertIsFocused().performClick()
+        composeRule.onNodeWithText("预览模式，不会下载或安装更新。").assertExists()
+
+        cancel.performClick()
+        preview.assertIsFocused()
+    }
+
+    @Test
     fun thirdPartyCreditsSupportRemoteFocusAcrossPanels() {
         waitForDisplayMenuFocused()
         val credits = composeRule.onNode(hasText("第三方致谢") and hasClickAction())
