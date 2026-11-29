@@ -46,6 +46,7 @@ internal class VlcVideoPlayer(
     private var notifyFirstFrame = false
     private var pendingSeek: Long? = null
     private var lastSpuTrack = -1
+    private var preferredSpuTrack: Int? = null
     private var durationMs = C.TIME_UNSET
     private val handler = Handler(Looper.getMainLooper())
     private val checkFirstFrame = object : Runnable {
@@ -69,17 +70,28 @@ internal class VlcVideoPlayer(
         }
     }
 
-    val hasEmbeddedSubtitles: Boolean get() = (player?.spuTracksCount ?: 0) > 1
+    var onSubtitleTracksChanged: (() -> Unit)? = null
+    val selectedSubtitleId: String? get() = player?.spuTrack?.takeIf { it != -1 }?.let { "vlc:$it" }
+    val subtitleTracks: List<EmbeddedVideoSubtitle>
+        get() = player?.spuTracks.orEmpty().filter { it.id != -1 }.mapIndexed { index, track ->
+            val title = track.name.orEmpty()
+            EmbeddedVideoSubtitle("vlc:${track.id}", title.ifBlank { "字幕轨 ${index + 1}" }, embeddedSubtitleLanguage(title, null))
+        }
 
-    fun setEmbeddedSubtitlesEnabled(enabled: Boolean) {
-        if (useExternalSubtitles == !enabled) return
+    fun selectSubtitleTrack(id: String?, enabled: Boolean) {
+        val preferred = id?.removePrefix("vlc:")?.toIntOrNull()
+        if (useExternalSubtitles == !enabled && preferredSpuTrack == preferred) return
         useExternalSubtitles = !enabled
-        val nativePlayer = player ?: return
-        if (enabled) {
-            val track = lastSpuTrack.takeIf { it != -1 } ?: nativePlayer.spuTracks?.firstOrNull { it.id != -1 }?.id
-            if (track != null) nativePlayer.setSpuTrack(track)
-        } else {
+        preferredSpuTrack = preferred
+        player?.let(::applySubtitleSelection)
+    }
+
+    private fun applySubtitleSelection(nativePlayer: MediaPlayer) {
+        if (useExternalSubtitles) {
             hideEmbeddedSubtitles(nativePlayer)
+        } else {
+            val track = preferredSpuTrack ?: lastSpuTrack
+            if (track != -1 && nativePlayer.spuTrack != track) nativePlayer.setSpuTrack(track)
         }
     }
 
@@ -267,13 +279,17 @@ internal class VlcVideoPlayer(
         when (event.type) {
             MediaPlayer.Event.Playing, MediaPlayer.Event.Paused -> {
                 state = Player.STATE_READY
-                if (useExternalSubtitles) hideEmbeddedSubtitles(nativePlayer)
+                applySubtitleSelection(nativePlayer)
+                onSubtitleTracksChanged?.invoke()
                 if (parameters.speed != 1f) nativePlayer.setRate(parameters.speed)
                 if (event.type == MediaPlayer.Event.Playing && !shouldPlay && !renderedFrame) nativePlayer.volume = 0
                 applyPendingSeek()
             }
             MediaPlayer.Event.SeekableChanged -> applyPendingSeek()
-            MediaPlayer.Event.ESAdded -> if (useExternalSubtitles) hideEmbeddedSubtitles(nativePlayer)
+            MediaPlayer.Event.ESAdded, MediaPlayer.Event.ESDeleted, MediaPlayer.Event.ESSelected -> {
+                if (event.type != MediaPlayer.Event.ESSelected) applySubtitleSelection(nativePlayer)
+                onSubtitleTracksChanged?.invoke()
+            }
             MediaPlayer.Event.LengthChanged -> durationMs = event.lengthChanged
             MediaPlayer.Event.Vout -> Unit
             MediaPlayer.Event.EndReached -> state = Player.STATE_ENDED

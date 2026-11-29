@@ -6,9 +6,6 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.Tracks
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
@@ -60,9 +57,9 @@ internal fun createMediaCodecVideoPlayer(
         .build()
 }
 
-/** VLC owns video and audio; the same Matroska extractor still supplies ASS packets. */
+/** VLC plays video and audio while the Matroska extractor supplies subtitle tracks. */
 @OptIn(UnstableApi::class)
-internal fun createAssSubtitleReader(context: Context, media: StreamingMedia, subtitles: AssSubtitles): ExoPlayer =
+internal fun createVideoSubtitleReader(context: Context, media: StreamingMedia, subtitles: AssSubtitles): ExoPlayer =
     ExoPlayer.Builder(context)
         .setMediaSourceFactory(DefaultMediaSourceFactory(FileSourceDataSource.Factory(media), subtitles.extractorsFactory()))
         .build().apply {
@@ -70,17 +67,6 @@ internal fun createAssSubtitleReader(context: Context, media: StreamingMedia, su
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
                 .build()
-            addListener(object : Player.Listener {
-                override fun onTracksChanged(tracks: Tracks) {
-                    if (tracks.selectedAssFormat() != null) return
-                    val group = tracks.groups.firstOrNull {
-                        it.type == C.TRACK_TYPE_TEXT && it.getTrackFormat(0).codecs == MimeTypes.TEXT_SSA
-                    } ?: return
-                    trackSelectionParameters = trackSelectionParameters.buildUpon()
-                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
-                        .build()
-                }
-            })
             setMediaItem(MediaItem.fromUri(media.uri))
         }
 

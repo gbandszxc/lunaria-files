@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
@@ -23,6 +24,7 @@ import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.matchVideoSubtitles
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
+import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -117,6 +119,56 @@ class SubtitlePickerDialogTest {
                 assertEquals(next.handle, selected?.file?.handle)
                 assertEquals(ExternalVideoSubtitle.Plain(listOf(TimedTextCue(1_000, 3_000, "繁體字幕"))), selected?.content)
             }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun videoAutoplaysAndSwitchesBetweenEmbeddedTracksAndAutomaticSidecar() {
+        val root = File(composeRule.activity.cacheDir, "subtitle-picker-${UUID.randomUUID()}")
+        try {
+            root.mkdirs()
+            val name = "embedded-ass-srt.mkv"
+            val assets = InstrumentationRegistry.getInstrumentation().context.assets
+            assets.open("video/$name").use { input ->
+                File(root, name).outputStream().use { output -> input.copyTo(output) }
+            }
+            val source = LocalFileSource(root)
+            val sidecar = "embedded-ass-srt.cht.srt"
+            File(root, sidecar).writeText("1\n00:00:00,000 --> 00:00:14,000\n已加载外挂字幕")
+            fun file(name: String, kind: FileKind) = FileItem(
+                name, FileHandle(source.key, source.kind, name), kind, File(root, name).length(), null,
+            )
+            val video = file(name, FileKind.Video)
+            val external = file(sidecar, FileKind.Other)
+            val state = PreviewState(
+                media = StreamingMedia(source, video),
+                videoSubtitle = LoadedVideoSubtitle(external, ExternalVideoSubtitle.Plain(listOf(TimedTextCue(0, 14_000, "已加载外挂字幕")))),
+                videoSubtitleMatches = matchVideoSubtitles(video, listOf(external)),
+            )
+            composeRule.setContent {
+                TvTheme { VideoPreview(name, state, onPrevious = {}, onNext = {}, onBack = {}, onRetry = {}) }
+            }
+
+            composeRule.onNodeWithContentDescription("视频预览，点击显示控制栏，左右滑动切换视频").performClick()
+            clickWhenVisible("暂停")
+            waitForText("播放")
+            clickWhenVisible("字幕")
+            composeRule.onNodeWithContentDescription(sidecar).assertIsSelected().assertIsFocused()
+            composeRule.onNodeWithContentDescription("CHS")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "内嵌 / 简体中文"))
+                .performClick()
+            waitForText("简体中文")
+            clickWhenVisible("字幕")
+            composeRule.onNodeWithContentDescription("CHS").assertIsSelected().assertIsFocused()
+            clickWhenVisible("Dialogue")
+            waitForText("英语")
+            clickWhenVisible("字幕")
+            composeRule.onNodeWithContentDescription("Dialogue").assertIsSelected().assertIsFocused()
+            clickWhenVisible(sidecar)
+            waitForText("已加载外挂字幕")
+            waitForText("播放")
         } finally {
             root.deleteRecursively()
         }

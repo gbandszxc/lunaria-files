@@ -60,26 +60,30 @@ internal fun SubtitlePickerDialog(
     onDismiss: () -> Unit,
     matches: List<VideoSubtitleMatch> = emptyList(),
     active: FileHandle? = null,
+    embeddedTracks: List<EmbeddedVideoSubtitle> = emptyList(),
+    activeEmbeddedId: String? = null,
+    onSelectEmbedded: (String) -> Unit = {},
 ) {
     val source = media.source
     val context = LocalContext.current
     var browsing by remember { mutableStateOf(false) }
-    val showMatches = matches.isNotEmpty() && !browsing
+    val hasChoices = matches.isNotEmpty() || embeddedTracks.isNotEmpty()
+    val showChoices = hasChoices && !browsing
     val matchedFiles = remember(matches) { matches.map(VideoSubtitleMatch::file) }
     val languages = remember(matches) { matches.associate { it.file.handle to it.language } }
     var path by remember { mutableStateOf(media.item.handle.path.substringBeforeLast('/', "")) }
-    var selected by remember(path, showMatches) { mutableStateOf<FileItem?>(null) }
-    var selectionError by remember(path, showMatches) { mutableStateOf<String?>(null) }
+    var selected by remember(path, showChoices) { mutableStateOf<FileItem?>(null) }
+    var selectionError by remember(path, showChoices) { mutableStateOf<String?>(null) }
     var needsLocalAccess by remember {
         mutableStateOf(source.kind == SourceKind.Local && Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager())
     }
     val localAccess = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (Build.VERSION.SDK_INT >= 30) needsLocalAccess = !Environment.isExternalStorageManager()
     }
-    var entries by remember(path, needsLocalAccess, showMatches) { mutableStateOf<List<FileItem>?>(null) }
-    var directoryError by remember(path, needsLocalAccess, showMatches) { mutableStateOf(false) }
-    LaunchedEffect(path, needsLocalAccess, showMatches) {
-        if (showMatches) return@LaunchedEffect
+    var entries by remember(path, needsLocalAccess, showChoices) { mutableStateOf<List<FileItem>?>(null) }
+    var directoryError by remember(path, needsLocalAccess, showChoices) { mutableStateOf(false) }
+    LaunchedEffect(path, needsLocalAccess, showChoices) {
+        if (showChoices) return@LaunchedEffect
         try {
             entries = source.list(path).filter {
                 it.kind == FileKind.Directory || VideoSubtitleFormat.fromName(it.name) != null
@@ -114,21 +118,23 @@ internal fun SubtitlePickerDialog(
     TvDialog(
         visible = true,
         onDismissRequest = {
-            if (browsing && matches.isNotEmpty()) browsing = false else onDismiss()
+            if (browsing && hasChoices) browsing = false else onDismiss()
         },
         title = "选择字幕",
         icon = TvIcons.FileText,
         width = 520.dp,
         content = {
-            Text(
-                text = if (showMatches) "同名字幕" else "${source.title} / $path",
-                modifier = Modifier.padding(bottom = TvSpacing.xs),
-                style = TvType.meta,
-                color = TvColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-            )
-            if (!showMatches && path.isNotEmpty()) {
+            if (!showChoices) {
+                Text(
+                    text = "${source.title} / $path",
+                    modifier = Modifier.padding(bottom = TvSpacing.xs),
+                    style = TvType.meta,
+                    color = TvColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                )
+            }
+            if (!showChoices && path.isNotEmpty()) {
                 TvMenuItem(
                     icon = TvIcons.FolderUp,
                     label = "上一级",
@@ -137,23 +143,43 @@ internal fun SubtitlePickerDialog(
                     onClick = { path = path.substringBeforeLast('/', "") },
                 )
             }
-            val files = if (showMatches) matchedFiles else entries
-            val initialIndex = if (showMatches) matchedFiles.indexOfFirst { it.handle == active }.coerceAtLeast(0) else 0
+            val files = if (showChoices) matchedFiles else entries
+            val tracks = if (showChoices) embeddedTracks else emptyList()
+            val initialIndex = tracks.indexOfFirst { it.id == activeEmbeddedId }.takeIf { it >= 0 }
+                ?: files?.indexOfFirst { it.handle == active }?.takeIf { showChoices && it >= 0 }?.let { tracks.size + it }
+                ?: 0
             when {
                 directoryError -> PickerMessage("无法读取此目录", error = true)
                 files == null -> Box(Modifier.fillMaxWidth().padding(TvSpacing.sm), contentAlignment = Alignment.Center) {
                     TvSpinner(size = 24.dp)
                 }
-                files.isEmpty() -> PickerMessage("此目录没有子目录或 ASS、SSA、SRT 字幕")
-                else -> key(path, needsLocalAccess, showMatches) {
+                files.isEmpty() && tracks.isEmpty() -> PickerMessage("此目录没有子目录或 ASS、SSA、SRT 字幕")
+                else -> key(path, needsLocalAccess, showChoices) {
                     LazyColumn(
                         Modifier.fillMaxWidth().weight(1f, fill = false),
                         state = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex),
                     ) {
-                        itemsIndexed(files, key = { _, item -> item.handle.path }) { index, item ->
+                        itemsIndexed(tracks, key = { _, track -> "track:${track.id}" }) { index, track ->
+                            val isActive = track.id == activeEmbeddedId
+                            val description = track.language?.let { "内嵌 / $it" } ?: "内嵌"
+                            TvMenuItem(
+                                icon = if (isActive) TvIcons.Check else TvIcons.FileText,
+                                label = track.title,
+                                selected = isActive,
+                                trailing = description,
+                                modifier = Modifier.fillMaxWidth().semantics {
+                                    this.selected = isActive
+                                    stateDescription = description
+                                },
+                                labelOverflow = TextOverflow.MiddleEllipsis,
+                                focusRequester = if (index == initialIndex) firstEntryFocus else null,
+                                onClick = { if (isActive) onDismiss() else onSelectEmbedded(track.id) },
+                            )
+                        }
+                        itemsIndexed(files, key = { _, item -> "file:${item.handle.path}" }) { index, item ->
                             val isDirectory = item.kind == FileKind.Directory
                             val isActive = !isDirectory && item.handle == active
-                            val language = languages[item.handle] ?: "未标注语言".takeIf { showMatches }
+                            val language = languages[item.handle] ?: "未标注语言".takeIf { showChoices }
                             TvMenuItem(
                                 icon = when {
                                     isDirectory -> TvIcons.Folder
@@ -170,7 +196,7 @@ internal fun SubtitlePickerDialog(
                                     }
                                 },
                                 labelOverflow = TextOverflow.MiddleEllipsis,
-                                focusRequester = if (index == initialIndex) firstEntryFocus else null,
+                                focusRequester = if (tracks.size + index == initialIndex) firstEntryFocus else null,
                                 onClick = {
                                     if (isDirectory) {
                                         path = item.handle.path
@@ -188,9 +214,9 @@ internal fun SubtitlePickerDialog(
             }
             selectionError?.let { PickerMessage(it, error = true) }
             if (selected != null) PickerMessage("正在加载字幕…")
-            LaunchedEffect(path, files, directoryError, needsLocalAccess, showMatches) {
+            LaunchedEffect(path, files, tracks, directoryError, needsLocalAccess, showChoices) {
                 val target = when {
-                    !files.isNullOrEmpty() -> firstEntryFocus
+                    tracks.isNotEmpty() || !files.isNullOrEmpty() -> firstEntryFocus
                     files == null && !directoryError && path.isNotEmpty() -> parentFocus
                     needsLocalAccess -> accessFocus
                     path.isNotEmpty() -> parentFocus
@@ -201,7 +227,7 @@ internal fun SubtitlePickerDialog(
             }
         },
         actions = {
-            if (!showMatches && needsLocalAccess) {
+            if (!showChoices && needsLocalAccess) {
                 TvActionButton(
                     icon = null,
                     label = "授权访问所有文件",
@@ -219,12 +245,12 @@ internal fun SubtitlePickerDialog(
                     },
                 )
             }
-            if (matches.isNotEmpty()) {
+            if (hasChoices) {
                 TvActionButton(
                     icon = null,
-                    label = if (showMatches) "浏览文件" else "同名字幕",
+                    label = if (showChoices) "浏览文件" else "字幕列表",
                     labelMode = TvLabelMode.Always,
-                    onClick = { browsing = showMatches },
+                    onClick = { browsing = showChoices },
                 )
             }
             TvActionButton(

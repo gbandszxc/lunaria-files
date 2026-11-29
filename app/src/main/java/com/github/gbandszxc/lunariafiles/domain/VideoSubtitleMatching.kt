@@ -63,7 +63,7 @@ private val subtitleLanguages = buildMap {
     aliases("繁体中文 / 英语", "繁英", "繁英双语")
 }
 
-private fun subtitleLanguage(suffix: String): String? {
+internal fun subtitleLanguage(suffix: String): String? {
     val tags = subtitleTags(suffix)
     val languages = buildSet {
         var index = 0

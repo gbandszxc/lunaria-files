@@ -151,7 +151,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 - 默认按系统硬解、系统软解、LibVLC 软解顺序尝试。优先软解时，将两种软解放在硬解之前。当前解码路径缺失、解析失败或解码出错时会尝试后续路径，保留进度、播放状态和倍速。
 - LibVLC 使用本机只读文件描述符或 Android 8.0 起可用的 SMB 代理文件描述符。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。Android 6.0–7.1 的 SMB 视频使用设备自带的解码器。
 - LibVLC 3.7.8 以 VideoLAN 发布的独立原生动态库随 APK 打包，授权文本位于 `assets/licenses/libvlc-lgpl-2.1.txt`。源码与构建来源参见 [libvlcjni](https://code.videolan.org/videolan/libvlcjni) 和 [VLC](https://code.videolan.org/videolan/vlc)。授权信息参见 [Maven 发布记录](https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.8/libvlc-all-3.7.8.pom)。
-- Matroska 解复用保留 ASS/SSA 轨的样式和时间戳，并交给 libass 生成独立字幕层。视频仍可使用硬解。回退到 LibVLC 时，已识别的内封 ASS 继续由独立字幕读取器推进，渲染跟随视频时钟。外挂 ASS/SSA 直接交给同一渲染层。样式字体与行内 `\fn` 统一为 APK 内嵌 MiSans，渲染分辨率上限为 1080p。渲染器来源为 [libass-android 0.5.1](https://github.com/peerless2012/libass-android/tree/v0.5.1)，原生依赖及授权见 `assets/licenses/ass-third-party.txt`。
+- Matroska 解复用保留 ASS/SSA 轨的样式和时间戳，并交给 libass 生成独立字幕层。通过 Media3 的轨道选择接口切换内封字幕，菜单与同名外挂共用。视频回退到 LibVLC 时，独立读取器提供 Matroska 字幕轨并跟随视频时钟。读取器没有可用轨道时使用 LibVLC 的原生字幕轨。外挂 ASS/SSA 直接交给同一渲染层。样式字体与行内 `\fn` 统一为 APK 内嵌 MiSans，渲染分辨率上限为 1080p。渲染器来源为 [libass-android 0.5.1](https://github.com/peerless2012/libass-android/tree/v0.5.1)，原生依赖及授权见 `assets/licenses/ass-third-party.txt`。
 - 编码支持弹窗查询与 Media3 播放器相同的系统解码器列表，分别回显硬解、软解的设备报告。
 
 ### 音频播放
@@ -285,7 +285,7 @@ app/src/main/java/com/github/gbandszxc/lunariafiles/
 2. **权限演进**：本地文件改为 SAF / MediaStore 优先，减少对传统外部存储权限的依赖。
 3. **文件操作**：复制、移动、删除文件。
 4. **连接增强**：增加服务器收藏与最近连接入口。
-5. **媒体增强**：支持更多歌词 / 字幕格式与字幕轨选择。
+5. **媒体增强**：支持更多歌词 / 字幕格式。
 6. **测试**：扩充连接管理、设置、数据库迁移和 D-pad 导航的设备端回归覆盖。
 
 也欢迎通过 Issue 或 PR 提出新的方向。

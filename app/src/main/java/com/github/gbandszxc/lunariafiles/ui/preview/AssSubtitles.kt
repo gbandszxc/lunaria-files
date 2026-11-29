@@ -18,7 +18,6 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
-import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
@@ -68,10 +67,7 @@ internal class AssSubtitles(private val resources: Resources) {
     }
 
     @Synchronized
-    fun selectEmbedded(format: Format?): AssTrack? = embeddedTracks[format?.id]
-
-    @Synchronized
-    fun hasEmbeddedTracks(): Boolean = embeddedTracks.isNotEmpty()
+    fun selectEmbedded(format: Format?): AssTrack? = embeddedTracks[format?.takeIf { it.codecs == MimeTypes.TEXT_SSA }?.id]
 
     @Synchronized
     fun sidecar(script: String): AssTrack? {
@@ -143,13 +139,6 @@ private fun miSansFamily(font: String) = if (font.trimStart().startsWith('@')) "
 
 private fun useMiSansInAssDialogue(dialogue: String): String = assOverride.replace(dialogue) { block ->
     assFontTag.replace(block.value) { tag -> "\\fn${miSansFamily(tag.groupValues[1])}" }
-}
-
-@UnstableApi
-internal fun Tracks.selectedAssFormat(): Format? = groups.firstNotNullOfOrNull { group ->
-    (0 until group.length).firstNotNullOfOrNull { index ->
-        group.getTrackFormat(index).takeIf { group.isTrackSelected(index) && it.codecs == MimeTypes.TEXT_SSA }
-    }
 }
 
 @UnstableApi
