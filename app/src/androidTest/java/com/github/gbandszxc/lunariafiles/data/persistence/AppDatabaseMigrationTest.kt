@@ -9,6 +9,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.security.KeyStore
 import java.util.UUID
+import com.github.gbandszxc.lunariafiles.data.FileHandle
+import com.github.gbandszxc.lunariafiles.data.FileItem
+import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.SourceKind
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -85,6 +89,13 @@ class AppDatabaseMigrationTest {
         assertEquals("Movies", runBlocking {
             database.browserNavigationDao().locationFor("smb:nas")
         }?.path)
+        runBlocking {
+            val history = FileOpenHistoryRepository(database)
+            assertTrue(history.entries.first().isEmpty())
+            val item = FileItem("notes.txt", FileHandle("local", SourceKind.Local, "notes.txt"), FileKind.Text, null, null)
+            history.record(item, "Local", 12L)
+            assertEquals("notes.txt", history.entries.first().single().name)
+        }
         database.close()
 
         val secretBytes = legacyPassword.toByteArray(Charsets.UTF_8)

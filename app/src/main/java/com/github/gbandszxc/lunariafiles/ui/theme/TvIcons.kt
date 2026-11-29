@@ -157,6 +157,14 @@ object TvIcons {
 
     // ---- 导航与方向 ----
 
+    val History: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.History",
+            stroke("M3 12a9 9 0 1 0 2.64-6.36L3 8"),
+            stroke("M3 3v5h5M12 7v5l4 2"),
+        )
+    }
+
     val ArrowLeft: ImageVector by lazy {
         tvIcon(
             "TvIcon.ArrowLeft",

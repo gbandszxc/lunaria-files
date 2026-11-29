@@ -17,7 +17,7 @@
 
 ## 架构总览
 
-Lunaria Files 使用 Jetpack Compose 构建界面，并按职责拆分为三个 Activity。文件浏览和媒体预览状态由 `MainViewModel` 集中管理，连接与设置页面直接依赖各自的 Repository：
+Lunaria Files 使用 Jetpack Compose 构建界面，并按职责拆分为四个 Activity。文件浏览和媒体预览状态由 `MainViewModel` 集中管理，连接与设置页面直接依赖各自的 Repository：
 
 ```text
 Application
@@ -26,11 +26,14 @@ Application
 │       ├── LocalFileSource / SmbFileSource
 │       ├── ThumbnailRepository / PreviewMetadataRepository
 │       └── Room Repository
+├── FileOpenHistoryActivity
+│   └── FileOpenHistoryRepository
 ├── ConnectionManagementActivity
 │   └── SmbConnectionRepository
 └── SettingsActivity
     ├── DisplaySettingsRepository
     ├── PlaybackSettingsRepository
+    ├── FileOpenHistoryRepository
     └── CacheRepository
 ```
 
@@ -49,8 +52,10 @@ Application
 | `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级等） |
 | `browser_locations` | 每个本机 / SMB 来源的最近目录与访问时间 |
 | `browser_focus_anchors` | 每级目录最后进入的子目录，用于恢复 D-pad 焦点 |
+| `file_open_history` | 最近 200 条文件打开事件，包含来源、路径、类别与时间 |
 
-- 删除 SMB 连接时，连接与其最近目录、焦点锚点在同一 SQLite 事务中删除。
+- 版本 2 自动迁移至版本 3，新增打开历史表。进入图片、音频、视频预览或成功读取文本时记录一次，预览内切换文件同样记录。写入与淘汰最旧记录在同一事务；重复打开保留独立事件。设置可清空全部历史。
+- 删除 SMB 连接时，连接与其最近目录、焦点锚点及打开历史在同一 SQLite 事务中删除。
 - 首次切换到 SQLite 不迁移旧 DataStore；旧文件保留但不再读取，新数据库使用默认设置和空连接列表。
 - 视频解码优先级由 `PlaybackSettingsRepository` 读写。缺失或无法识别的值默认优先硬解，复用 `AppPreferenceEntity` 与 `AppPreferenceDao`，无需迁移。
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
@@ -252,6 +257,7 @@ app/src/main/java/com/github/gbandszxc/lunariafiles/
 ├── ui/              Compose 屏幕、组件与主题
 ├── viewmodel/       浏览、导航和预览状态
 ├── MainActivity.kt
+├── FileOpenHistoryActivity.kt
 ├── ConnectionManagementActivity.kt
 └── SettingsActivity.kt
 ```

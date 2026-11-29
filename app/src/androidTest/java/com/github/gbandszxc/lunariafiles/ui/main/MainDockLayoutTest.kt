@@ -116,6 +116,8 @@ class MainDockLayoutTest {
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("连接管理").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("历史").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("设置").assertIsFocused()
 
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -246,6 +248,7 @@ class MainDockLayoutTest {
                         onOpenSmb = {},
                         onNetworkHub = {},
                         onConnections = {},
+                        onHistory = {},
                         onSettings = {},
                         browserViewMode = null,
                         onToggleView = {},
@@ -615,6 +618,7 @@ class MainDockLayoutTest {
                         onOpenSmb = {},
                         onNetworkHub = {},
                         onConnections = {},
+                        onHistory = {},
                         onSettings = {},
                         browserViewMode = viewMode,
                         onToggleView = {
@@ -668,6 +672,7 @@ class MainDockLayoutTest {
                     onOpenSmb = {},
                     onNetworkHub = {},
                     onConnections = {},
+                    onHistory = {},
                     onSettings = {},
                     browserViewMode = null,
                     onToggleView = {},

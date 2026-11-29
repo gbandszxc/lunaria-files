@@ -1,9 +1,9 @@
 package com.github.gbandszxc.lunariafiles.viewmodel
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.FileSource
@@ -15,6 +15,7 @@ import com.github.gbandszxc.lunariafiles.data.cacheKey
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavigationRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
+import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
@@ -271,6 +272,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val displaySettings = DisplaySettingsRepository(app)
     private val playbackSettings = PlaybackSettingsRepository(app)
     private val navigation = BrowserNavigationRepository(app)
+    private val history = FileOpenHistoryRepository(app)
     private val thumbnails = ThumbnailRepository(app)
     private val previewMetadata = PreviewMetadataRepository()
     private val audioLyrics = AudioLyricsRepository()
@@ -554,7 +556,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 openBrowser(item.handle.sourceKey, item.handle.path)
             }
             FileKind.Image -> prepareImage(item, previewItems(_state.value.browser.items, _state.value.browserSort, item))
-            FileKind.Text -> prepareText(item.handle, item.name)
+            FileKind.Text -> prepareText(item)
             FileKind.Audio -> prepareMedia(item, isAudio = true, items = previewItems(_state.value.browser.items, _state.value.browserSort, item))
             FileKind.Video -> prepareMedia(item, isAudio = false, items = previewItems(_state.value.browser.items, _state.value.browserSort, item))
             FileKind.Other -> showError("暂不支持打开此文件类型")
@@ -729,6 +731,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun prepareImage(item: FileItem, items: List<FileItem>) {
         val source = sources[item.handle.sourceKey] ?: return showError("文件源不存在")
+        recordFileOpen(item, source.title)
         val screen = Screen.ImageViewer(item.handle.sourceKey, item.handle.path, item.name)
         viewModelScope.launch {
             navigation.recordFocusAnchor(
@@ -759,16 +762,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun prepareText(handle: FileHandle, name: String) {
+    private fun recordFileOpen(item: FileItem, sourceTitle: String) {
+        val openedAtMillis = System.currentTimeMillis()
+        viewModelScope.launch {
+            try {
+                history.record(item, sourceTitle, openedAtMillis)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("FileOpenHistory", "Unable to record file open: ${error.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun prepareText(item: FileItem) {
+        val handle = item.handle
         val source = sources[handle.sourceKey] ?: return showError("文件源不存在")
-        val screen = Screen.TextPreview(handle.sourceKey, handle.path, name)
+        val screen = Screen.TextPreview(handle.sourceKey, handle.path, item.name)
         previewJob?.cancel()
         _state.update { it.copy(screen = screen, preview = PreviewState(loading = true)) }
         previewJob = viewModelScope.launch {
             try {
                 val bytes = source.readPrefix(handle.path, 1024 * 1024 + 1)
                 val preview = PreviewState(text = bytes.take(1024 * 1024).toByteArray().toString(Charsets.UTF_8), truncated = bytes.size > 1024 * 1024)
-                if (_state.value.screen == screen) _state.update { it.copy(preview = preview) }
+                if (_state.value.screen == screen) {
+                    _state.update { it.copy(preview = preview) }
+                    recordFileOpen(item, source.title)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -783,6 +803,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             prepareAudio(source, item, items)
             return
         }
+        recordFileOpen(item, source.title)
         val screen: Screen = Screen.VideoPreview(item.handle.sourceKey, item.handle.path, item.name)
         viewModelScope.launch {
             navigation.recordFocusAnchor(
@@ -815,6 +836,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 音频分支：立即展示播放器并开始播放，封面与歌词随后异步补齐。
      */
     private fun prepareAudio(source: FileSource, item: FileItem, items: List<FileItem>) {
+        recordFileOpen(item, source.title)
         val screen = Screen.AudioPreview(item.handle.sourceKey, item.handle.path, item.name)
         viewModelScope.launch {
             navigation.recordFocusAnchor(

@@ -1,6 +1,7 @@
 package com.github.gbandszxc.lunariafiles.data.persistence
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -62,6 +63,9 @@ interface SmbConnectionDao {
 
     @Query("DELETE FROM smb_connections WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM smb_connections WHERE id = :id)")
+    suspend fun exists(id: String): Boolean
 }
 
 @Dao
@@ -104,14 +108,16 @@ interface BrowserNavigationDao {
 }
 
 @Database(
-    entities = [SmbConnectionEntity::class, AppPreferenceEntity::class, BrowserLocationEntity::class, BrowserFocusAnchorEntity::class],
-    version = 2,
+    entities = [SmbConnectionEntity::class, AppPreferenceEntity::class, BrowserLocationEntity::class, BrowserFocusAnchorEntity::class, FileOpenHistoryEntry::class],
+    version = 3,
+    autoMigrations = [AutoMigration(from = 2, to = 3)],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun smbConnectionDao(): SmbConnectionDao
     abstract fun appPreferenceDao(): AppPreferenceDao
     abstract fun browserNavigationDao(): BrowserNavigationDao
+    abstract fun fileOpenHistoryDao(): FileOpenHistoryDao
 }
 
 object AppDatabaseProvider {
@@ -148,6 +154,7 @@ class SmbConnectionRepository internal constructor(
             connections.deleteById(id)
             navigation.deleteLocationsForSource("smb:$id")
             navigation.deleteFocusAnchorsForSource("smb:$id")
+            database.fileOpenHistoryDao().deleteForSource("smb:$id")
         }
     }
 }

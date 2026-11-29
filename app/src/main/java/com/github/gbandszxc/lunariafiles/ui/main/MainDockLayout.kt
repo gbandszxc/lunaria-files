@@ -102,6 +102,7 @@ internal class MainFocusNavigation {
     val sort = FocusRequester()
     val search = FocusRequester()
     val connections = FocusRequester()
+    val history = FocusRequester()
     val settings = FocusRequester()
     val back = FocusRequester()
     val path = FocusRequester()
@@ -185,6 +186,7 @@ internal fun MainDockLayout(
     onOpenSmb: (String) -> Unit,
     onNetworkHub: () -> Unit,
     onConnections: () -> Unit,
+    onHistory: () -> Unit,
     onSettings: () -> Unit,
     browserViewMode: BrowserViewMode?,
     onToggleView: () -> Unit,
@@ -228,6 +230,7 @@ internal fun MainDockLayout(
             onSortChange = onSortChange,
             onSearchQueryChange = onSearchQueryChange,
             onConnections = onConnections,
+            onHistory = onHistory,
             onSettings = onSettings,
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -274,6 +277,7 @@ private fun TopNavigationIsland(
     onSortChange: (BrowserSort) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onConnections: () -> Unit,
+    onHistory: () -> Unit,
     onSettings: () -> Unit,
 ) {
     val browserMode = !showNetworkHub && browserViewMode != null
@@ -392,9 +396,23 @@ private fun TopNavigationIsland(
                     up = FocusRequester.Cancel
                     down = downToPathOrContent
                     left = if (browserMode) navigation.search else navigation.networkSource
-                    right = navigation.settings
+                    right = navigation.history
                 }
                 .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.connections) },
+        )
+        TvActionButton(
+            icon = TvIcons.History,
+            label = "历史",
+            onClick = onHistory,
+            modifier = Modifier
+                .focusRequester(navigation.history)
+                .focusProperties {
+                    up = FocusRequester.Cancel
+                    down = downToPathOrContent
+                    left = navigation.connections
+                    right = navigation.settings
+                }
+                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.history) },
         )
         TvActionButton(
             icon = TvIcons.Settings,
@@ -405,7 +423,7 @@ private fun TopNavigationIsland(
                 .focusProperties {
                     up = FocusRequester.Cancel
                     down = downToPathOrContent
-                    left = navigation.connections
+                    left = navigation.history
                     right = FocusRequester.Cancel
                 }
                 .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.settings) },

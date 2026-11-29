@@ -3,6 +3,10 @@ package com.github.gbandszxc.lunariafiles.data.persistence
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.gbandszxc.lunariafiles.data.FileHandle
+import com.github.gbandszxc.lunariafiles.data.FileItem
+import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import kotlinx.coroutines.flow.first
@@ -57,17 +61,43 @@ class AppDatabaseTest {
     }
 
     @Test
-    fun deleting_connection_removes_its_navigation_records() = runBlocking {
+    fun deleting_connection_removes_its_navigation_and_history_records() = runBlocking {
         val repository = SmbConnectionRepository(database)
         repository.save(SmbConnectionInfo("nas", "NAS", "192.168.1.2", share = "media", username = "guest", password = ""))
         database.browserNavigationDao().upsertLocation(BrowserLocationEntity("smb:nas", "Movies", 10L))
         database.browserNavigationDao().upsertFocusAnchor(BrowserFocusAnchorEntity("smb:nas", "", "Movies", 11L))
 
+        val history = FileOpenHistoryRepository(database)
+        val smbFile = FileItem("video.mp4", FileHandle("smb:nas", SourceKind.Smb, "Movies/video.mp4"), FileKind.Video, null, null)
+        val localFile = smbFile.copy(handle = FileHandle("local", SourceKind.Local, "video.mp4"))
+        history.record(smbFile, "NAS", 10L)
+        history.record(localFile, "Local", 11L)
+        assertEquals(2, history.entries.first().size)
+
         repository.delete("nas")
+        history.record(smbFile, "NAS", 12L)
+
+        assertEquals(listOf("local"), history.entries.first().map { it.sourceKey })
 
         assertEquals(emptyList<SmbConnectionEntity>(), database.smbConnectionDao().observeAll().first())
         assertNull(database.browserNavigationDao().locationFor("smb:nas"))
         assertNull(database.browserNavigationDao().focusAnchorFor("smb:nas", ""))
+    }
+
+    @Test
+    fun open_history_keeps_latest_200_events_and_can_be_cleared() = runBlocking {
+        val repository = FileOpenHistoryRepository(database)
+        val item = FileItem("clip.mp4", FileHandle("local", SourceKind.Local, "clip.mp4"), FileKind.Video, null, null)
+
+        repeat(202) { repository.record(item, "Local", it.toLong()) }
+
+        val entries = repository.entries.first()
+        assertEquals((201L downTo 2L).toList(), entries.map { it.openedAtMillis })
+        assertTrue(entries.all { it.name == "clip.mp4" && it.kind == "Video" })
+
+        repository.clear()
+
+        assertTrue(repository.entries.first().isEmpty())
     }
 
     @Test

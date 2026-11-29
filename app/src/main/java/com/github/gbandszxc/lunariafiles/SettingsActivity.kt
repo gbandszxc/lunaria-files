@@ -64,11 +64,14 @@ import com.github.gbandszxc.lunariafiles.data.deviceReleaseAbi
 import com.github.gbandszxc.lunariafiles.data.fontScalePercent
 import com.github.gbandszxc.lunariafiles.data.nextFontScale
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.domain.CacheRepository
 import com.github.gbandszxc.lunariafiles.domain.Formatters
 import com.github.gbandszxc.lunariafiles.ui.components.AppUpdatePreview
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
+import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
+import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
@@ -94,6 +97,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import com.github.gbandszxc.lunariafiles.ui.theme.tvBackdrop
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLuminousFocus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private val SettingsSidebarWidth = 208.dp
@@ -113,6 +117,7 @@ class SettingsActivity : ComponentActivity() {
     private val displaySettings by lazy { DisplaySettingsRepository(applicationContext) }
     private val playbackSettings by lazy { PlaybackSettingsRepository(applicationContext) }
     private val cache by lazy { CacheRepository(applicationContext) }
+    private val history by lazy { FileOpenHistoryRepository(applicationContext) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -132,6 +137,7 @@ class SettingsActivity : ComponentActivity() {
                         onVideoDecoderChange = { preference -> lifecycleScope.launch { playbackSettings.setVideoDecoderPreference(preference) } },
                         cacheSize = { cache.sizeBytes() },
                         clearCache = { cache.clear() },
+                        clearHistory = { history.clear() },
                         onClose = ::finish,
                     )
                 }
@@ -150,6 +156,7 @@ private fun SettingsScreen(
     onVideoDecoderChange: (VideoDecoderPreference) -> Unit,
     cacheSize: suspend () -> Long,
     clearCache: suspend () -> Unit,
+    clearHistory: suspend () -> Unit,
     onClose: () -> Unit,
 ) {
     var section by remember { mutableStateOf(SettingsSection.Display) }
@@ -294,6 +301,16 @@ private fun SettingsScreen(
                                 SettingsSection.Cache -> CacheSettingsContent(
                                     cacheSize = cacheSize,
                                     clearCache = clearCache,
+                                    clearHistory = {
+                                        try {
+                                            clearHistory()
+                                            hint.show("已清空打开历史")
+                                        } catch (error: CancellationException) {
+                                            throw error
+                                        } catch (_: Exception) {
+                                            hint.show("清空打开历史失败，请重试")
+                                        }
+                                    },
                                     menuFocus = cacheMenuFocus,
                                     firstActionFocus = cacheContentFocus,
                                 )
@@ -648,10 +665,13 @@ private fun PlaybackSettingOptions(title: String, description: String, content: 
 private fun CacheSettingsContent(
     cacheSize: suspend () -> Long,
     clearCache: suspend () -> Unit,
+    clearHistory: suspend () -> Unit,
     menuFocus: FocusRequester,
     firstActionFocus: FocusRequester,
 ) {
     var size by remember { mutableStateOf<Long?>(null) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
+    val cancelFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { size = cacheSize() }
@@ -679,7 +699,41 @@ private fun CacheSettingsContent(
                 }
             },
         )
+        SettingsGroupDivider()
+        SettingsRow(
+            icon = TvIcons.History,
+            title = "清空打开历史",
+            description = "删除本机和 SMB 文件的打开记录。",
+            detail = "清空",
+            modifier = Modifier.focusProperties { left = menuFocus },
+            onClick = { confirmClearHistory = true },
+        )
     }
+
+    TvDialog(
+        visible = confirmClearHistory,
+        onDismissRequest = { confirmClearHistory = false },
+        title = "清空打开历史？",
+        content = {
+            Text("所有文件打开记录将被删除。", color = TvColors.TextSecondary, style = TvType.body)
+        },
+        actions = {
+            LaunchedEffect(Unit) { cancelFocus.requestFocus() }
+            TvActionButton(
+                null, "取消", { confirmClearHistory = false },
+                modifier = Modifier.focusRequester(cancelFocus),
+                labelMode = TvLabelMode.Always,
+            )
+            TvActionButton(
+                null, "清空", {
+                    confirmClearHistory = false
+                    scope.launch { clearHistory() }
+                },
+                tone = TvActionTone.Destructive,
+                labelMode = TvLabelMode.Always,
+            )
+        },
+    )
 }
 
 @Composable

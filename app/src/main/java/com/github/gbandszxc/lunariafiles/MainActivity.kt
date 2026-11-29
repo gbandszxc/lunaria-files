@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenSmb = viewModel::openSmb,
                                 onNetworkHub = viewModel::openNetworkHub,
                                 onConnections = { startActivity(Intent(this@MainActivity, ConnectionManagementActivity::class.java)) },
+                                onHistory = { startActivity(Intent(this@MainActivity, FileOpenHistoryActivity::class.java)) },
                                 onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
                                 browserViewMode = if (screen is Screen.Browser) state.browserViewMode else null,
                                 onToggleView = viewModel::toggleBrowserViewMode,
