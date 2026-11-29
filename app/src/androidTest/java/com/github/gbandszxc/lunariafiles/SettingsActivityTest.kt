@@ -95,6 +95,27 @@ class SettingsActivityTest {
     }
 
     @Test
+    fun codecSupportCanBeOpenedAndDismissedFromPlaybackSettings() {
+        waitForDisplayMenuFocused()
+        composeRule.onNode(hasText("播放设置") and hasClickAction()).performClick()
+
+        sendKey(Key.DirectionRight)
+        sendKey(Key.DirectionDown)
+        sendKey(Key.DirectionDown)
+        val detect = composeRule.onNode(hasText("编码支持") and hasClickAction())
+        detect.assertIsFocused()
+        sendKey(Key.DirectionCenter)
+
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("AV1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("系统硬解").assertExists()
+        composeRule.onNodeWithText("系统软解").assertExists()
+        composeRule.onNodeWithText("关闭").assertIsFocused().performClick()
+        detect.assertIsFocused()
+    }
+
+    @Test
     fun fontScaleStepperSupportsDpadBoundariesAndReset() {
         // 首帧由持久化比例门控，方向键依赖初始焦点已落到“显示设置”菜单。
         waitForDisplayMenuFocused()

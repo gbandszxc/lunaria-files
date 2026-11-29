@@ -73,6 +73,7 @@ import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.rememberUpdateCheck
 import com.github.gbandszxc.lunariafiles.ui.components.tvTabClick
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
+import com.github.gbandszxc.lunariafiles.ui.preview.VideoCodecSupportDialog
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvControlShape
@@ -526,6 +527,8 @@ private fun PlaybackSettingsContent(
     firstActionFocus: FocusRequester,
 ) {
     val seekFocus = remember { FocusRequester() }
+    val codecFocus = remember { FocusRequester() }
+    var showCodecSupport by remember { mutableStateOf(false) }
     SettingsGroup {
         PlaybackSettingOptions(
             title = "解码优先级",
@@ -570,11 +573,29 @@ private fun PlaybackSettingsContent(
                             if (index == 0) left = menuFocus
                             if (index == PlaybackSettingsRepository.SUPPORTED_SEEK_STEPS.lastIndex) right = FocusRequester.Cancel
                             up = firstActionFocus
-                            down = FocusRequester.Cancel
+                            down = codecFocus
                         },
                 )
             }
         }
+        SettingsGroupDivider()
+        SettingsRow(
+            icon = TvIcons.Info,
+            title = "编码支持",
+            description = "查看当前设备报告的视频硬解与软解能力。",
+            detail = "检测",
+            modifier = Modifier.focusRequester(codecFocus).focusProperties {
+                up = seekFocus
+                left = menuFocus
+                right = FocusRequester.Cancel
+                down = FocusRequester.Cancel
+            },
+            onClick = { showCodecSupport = true },
+        )
+    }
+    if (showCodecSupport) VideoCodecSupportDialog {
+        showCodecSupport = false
+        codecFocus.requestFocus()
     }
 }
 
