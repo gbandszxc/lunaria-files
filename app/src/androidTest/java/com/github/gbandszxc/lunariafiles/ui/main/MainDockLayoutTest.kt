@@ -33,6 +33,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.effectiveFontScale
 import com.github.gbandszxc.lunariafiles.domain.Formatters
@@ -450,6 +451,48 @@ class MainDockLayoutTest {
     }
 
     @Test
+    fun pathBarBackKeepsFocusUntilReturningToNetworkConnections() {
+        var directory by mutableStateOf("parent/child")
+        var loading by mutableStateOf(false)
+        var showNetworkHub by mutableStateOf(false)
+        setBrowserContent(
+            directoryPath = { directory },
+            directoryLoading = { loading },
+            networkHubVisible = { showNetworkHub },
+            connections = listOf(
+                SmbConnectionInfo("nas", "测试共享", "nas.local", share = "media", username = "", password = ""),
+            ),
+            onNavigateUp = {
+                if (directory.isEmpty()) {
+                    showNetworkHub = true
+                } else {
+                    directory = directory.substringBeforeLast('/', "")
+                    loading = true
+                }
+            },
+        )
+        composeRule.onNodeWithContentDescription("网络")
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+
+        val back = composeRule.onNodeWithContentDescription("返回上级")
+        back.assertIsFocused()
+        repeat(2) {
+            pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            composeRule.onNodeWithTag("browser-items").assertDoesNotExist()
+            back.assertIsFocused()
+            composeRule.runOnIdle { loading = false }
+            composeRule.onNodeWithTag("browser-items").assertExists()
+            back.assertIsFocused()
+        }
+
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNode(hasText("测试共享") and hasClickAction()).assertIsFocused()
+    }
+
+    @Test
     fun returnToTopKeepsNewFocusAfterLeavingContentDuringScroll() {
         setBrowserContent(BrowserViewMode.List, canNavigateUp = false, itemCount = 40)
         composeRule.onNodeWithTag("browser-items").performScrollToNode(hasText("folder-24"))
@@ -537,6 +580,8 @@ class MainDockLayoutTest {
         directoryPath: () -> String = { path },
         directoryLoading: () -> Boolean = { false },
         onNavigateUp: () -> Unit = {},
+        networkHubVisible: () -> Boolean = { false },
+        connections: List<SmbConnectionInfo> = emptyList(),
     ) {
         composeRule.setContent {
             var viewMode by remember { mutableStateOf(initialViewMode) }
@@ -563,8 +608,8 @@ class MainDockLayoutTest {
                 ) {
                     MainDockLayout(
                         networkSelected = networkSelected,
-                        showNetworkHub = false,
-                        connections = emptyList(),
+                        showNetworkHub = networkHubVisible(),
+                        connections = connections,
                         onLocal = { networkSelected = false },
                         onNetwork = { networkSelected = true },
                         onOpenSmb = {},

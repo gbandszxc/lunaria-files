@@ -111,8 +111,7 @@ internal class MainFocusNavigation {
     var networkSelected by mutableStateOf(false)
     var canNavigateUp by mutableStateOf(false)
     var contentAvailable by mutableStateOf(false)
-    var preservingContentFocus by mutableStateOf(false)
-        private set
+    private var transitionRegion by mutableStateOf<MainFocusRegion?>(null)
     private var lastRegion by mutableStateOf<MainFocusRegion?>(null)
     private var lastTopBar by mutableStateOf(localSource)
 
@@ -121,6 +120,12 @@ internal class MainFocusNavigation {
 
     val contentFocused: Boolean
         get() = lastRegion == MainFocusRegion.Content
+
+    val preservingFocus: Boolean
+        get() = transitionRegion != null
+
+    val restoringPathBackFocus: Boolean
+        get() = transitionRegion == MainFocusRegion.PathBar
 
     val selectedSource: FocusRequester
         get() = if (networkSelected) networkSource else localSource
@@ -148,13 +153,19 @@ internal class MainFocusNavigation {
     }
 
     fun preserveContentFocus() {
-        if (!contentFocused || preservingContentFocus) return
-        preservingContentFocus = true
-        if (!contentTransition.requestFocus()) preservingContentFocus = false
+        if (contentFocused) preserveFocus(MainFocusRegion.Content)
     }
 
-    fun releaseContentTransitionFocus() {
-        preservingContentFocus = false
+    fun preservePathBackFocus() = preserveFocus(MainFocusRegion.PathBar)
+
+    private fun preserveFocus(region: MainFocusRegion) {
+        if (preservingFocus) return
+        transitionRegion = region
+        if (!contentTransition.requestFocus()) releaseTransitionFocus()
+    }
+
+    fun releaseTransitionFocus() {
+        transitionRegion = null
     }
 }
 
@@ -220,15 +231,15 @@ internal fun MainDockLayout(
             onSettings = onSettings,
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            // 条目和加载占位切换时，用独立的焦点节点接住内容区焦点。
+            // 目录切换会重建浏览器，用独立的焦点节点接住路径栏或内容区焦点。
             Spacer(
                 Modifier.matchParentSize()
                     .focusRequester(navigation.contentTransition)
                     .focusProperties {
-                        canFocus = navigation.preservingContentFocus
+                        canFocus = navigation.preservingFocus
                         up = if (showNetworkHub) navigation.selectedSource else navigation.path
                     }
-                    .onFocusChanged { if (!it.isFocused) navigation.releaseContentTransitionFocus() }
+                    .onFocusChanged { if (!it.isFocused) navigation.releaseTransitionFocus() }
                     .focusable(),
             )
             if (showNetworkHub) {
@@ -601,9 +612,9 @@ private fun NetworkHub(
     val entryConnectionId = focusedConnectionId?.takeIf { id -> connections.any { it.id == id } }
         ?: connections.firstOrNull()?.id
     LaunchedEffect(Unit) {
-        if (!navigation.preservingContentFocus) return@LaunchedEffect
+        if (!navigation.preservingFocus) return@LaunchedEffect
         withFrameNanos { }
-        if (navigation.preservingContentFocus) navigation.content.requestFocus()
+        if (navigation.preservingFocus) navigation.content.requestFocus()
     }
     if (connections.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

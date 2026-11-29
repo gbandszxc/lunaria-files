@@ -188,8 +188,8 @@ internal fun BrowserScreen(
     val preview = focusedItem ?: visibleItems.firstOrNull()
     val defaultContentKey = defaultFocusedPath ?: NavigateUpFocusKey.takeIf { canNavigateUp }
     val contentAvailable = !state.loading && state.error == null && defaultContentKey != null
-    // 顶栏切换来源时仍恢复列表位置，等用户按向下键再进入内容区。
-    val autoFocusOnEntry = remember { !navigation.topBarFocused }
+    // 顶栏切换来源或路径栏返回上级时，等用户按向下键再进入内容区。
+    val autoFocusOnEntry = remember { !navigation.topBarFocused && !navigation.restoringPathBackFocus }
     val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && autoFocusOnEntry && !navigation.topBarFocused
     val emptyDirectoryHint = if (canNavigateUp) "返回上一级，或点击右上角刷新目录。" else "点击右上角刷新以重新检查文件。"
     val errorMessage = state.error
@@ -225,6 +225,14 @@ internal fun BrowserScreen(
     LaunchedEffect(fileInfoItem?.handle?.sourceKey, fileInfoItem?.handle?.path) {
         fileInfoItem?.let(onPreviewMetadataRequest)
     }
+    LaunchedEffect(Unit) {
+        if (!navigation.restoringPathBackFocus) return@LaunchedEffect
+        withFrameNanos { }
+        if (navigation.restoringPathBackFocus) {
+            val target = if (canNavigateUp) navigation.back else navigation.path
+            target.requestFocus()
+        }
+    }
 
     Column(
         Modifier.fillMaxSize(),
@@ -238,7 +246,10 @@ internal fun BrowserScreen(
             showPosition = isScrolledDown,
             searchLoading = searchLoading,
             navigation = navigation,
-            onNavigateUp = ::navigateUp,
+            onNavigateUp = {
+                navigation.preservePathBackFocus()
+                onNavigateUp()
+            },
             onOpenPath = onOpenPath,
         )
         Row(
