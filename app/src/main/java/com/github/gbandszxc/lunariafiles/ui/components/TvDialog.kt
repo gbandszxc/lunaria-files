@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -121,6 +122,7 @@ fun TvMenu(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     width: Dp = 268.dp,
+    slideFromStart: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
@@ -159,7 +161,7 @@ fun TvMenu(
                 animationSpec = TvMotion.panelSpring(motionEnabled),
                 label = "tv-menu-panel",
             )
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().onTvMenuKey(onDismissRequest)) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -170,14 +172,22 @@ fun TvMenu(
                 )
                 Column(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = TvMenuTopPadding, end = TvSpacing.xl)
+                        .align(if (slideFromStart) Alignment.CenterStart else Alignment.TopEnd)
+                        .then(
+                            if (slideFromStart) Modifier.fillMaxHeight()
+                                .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md)
+                            else Modifier.padding(top = TvMenuTopPadding, end = TvSpacing.xl),
+                        )
                         .width(width)
                         .then(modifier)
                         .graphicsLayer {
                             alpha = panelProgress.coerceIn(0f, 1f)
-                            scaleX = 0.94f + 0.06f * panelProgress
-                            scaleY = 0.94f + 0.06f * panelProgress
+                            if (slideFromStart) {
+                                translationX = -(size.width + with(density) { TvSpacing.xl.toPx() }) * (1f - panelProgress)
+                            } else {
+                                scaleX = 0.94f + 0.06f * panelProgress
+                                scaleY = 0.94f + 0.06f * panelProgress
+                            }
                         }
                         .tvLiquidGlass(TvDialogShape, tint = panelTint, elevationShadow = true)
                         .clip(TvDialogShape)

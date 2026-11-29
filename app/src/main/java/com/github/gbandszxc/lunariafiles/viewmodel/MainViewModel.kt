@@ -820,7 +820,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         previewJob?.cancel()
         _state.update { it.copy(screen = screen, previewItems = items, preview = PreviewState(loading = true)) }
         previewJob = viewModelScope.launch {
-            val siblings = _state.value.browser.items
+            val browserItems = _state.value.browser.items
+            val siblings = if (browserItems.any { it.handle == item.handle }) browserItems else try {
+                source.list(item.handle.path.substringBeforeLast('/', ""))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                items
+            }
+            if (_state.value.screen == screen) {
+                _state.update { it.copy(previewItems = previewItems(siblings, it.browserSort, item)) }
+            }
             val matches = matchVideoSubtitles(item, siblings)
             val subtitle = matches.firstNotNullOfOrNull { (file) ->
                 try {

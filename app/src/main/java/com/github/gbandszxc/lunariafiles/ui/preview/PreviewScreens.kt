@@ -1,5 +1,6 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -26,8 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -47,6 +50,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -59,6 +63,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -98,6 +103,7 @@ import coil3.request.allowHardware
 import coil3.request.transformations
 import coil3.size.Precision
 import com.github.gbandszxc.lunariafiles.R
+import com.github.gbandszxc.lunariafiles.isExitConfirmed
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
@@ -114,9 +120,14 @@ import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvChip
+import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
+import com.github.gbandszxc.lunariafiles.ui.components.TvMenu
+import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
 import com.github.gbandszxc.lunariafiles.ui.components.TvSeekBar
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
+import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
+import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvModalBlurController
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
@@ -795,41 +806,125 @@ internal fun textPages(text: String, linesPerPage: Int = 14): List<List<Numbered
 @Composable
 fun VideoPreview(
     name: String,
+    selectedPath: String,
     state: PreviewState,
+    videos: List<FileItem>,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onSelect: (FileItem) -> Unit,
     onBack: () -> Unit,
     onRetry: () -> Unit,
     seekStepSeconds: Int = 10,
     decoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
-) = when {
-    state.loading -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        TvSpinner(size = PreviewSpinnerSize)
+) {
+    var lastBackAt by remember(selectedPath) { mutableLongStateOf(0L) }
+    var showEpisodes by remember(selectedPath) { mutableStateOf(false) }
+    val hint = key(selectedPath) { rememberTvHintState() }
+    val loadingFocus = remember { FocusRequester() }
+
+    fun confirmExit() {
+        val now = SystemClock.elapsedRealtime()
+        if (isExitConfirmed(lastBackAt, now)) {
+            lastBackAt = 0L
+            onBack()
+        } else {
+            lastBackAt = now
+            hint.show("再按一次返回退出播放")
+        }
     }
-    state.error != null -> VideoErrorPanel(message = state.error, onBack = onBack, onRetry = onRetry)
-    state.media != null -> VideoPlayer(
-        name, state.media, state.videoSubtitle, state.videoSubtitleMatches, state.videoAudioMatches,
-        onPrevious, onNext, onBack, seekStepSeconds, decoderPreference,
-    )
-    else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        Column(
-            modifier = Modifier
-                .tvLiquidGlass(TvPanelShape, TvColors.GlassStrong, elevationShadow = true)
-                .padding(TvSpacing.xxl),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.lg),
+
+    fun openEpisodes() {
+        if (videos.isEmpty()) return
+        lastBackAt = 0L
+        hint.clear()
+        showEpisodes = true
+    }
+
+    BackHandler(onBack = ::confirmExit)
+    Box(Modifier.fillMaxSize().onTvMenuKey(::openEpisodes)) {
+        when {
+            state.loading -> Box(
+                Modifier.fillMaxSize().background(Color.Black).focusRequester(loadingFocus).focusable(),
+                contentAlignment = Alignment.Center,
+            ) {
+                LaunchedEffect(Unit) { loadingFocus.requestFocus() }
+                TvSpinner(size = PreviewSpinnerSize)
+            }
+            state.error != null -> VideoErrorPanel(message = state.error, onBack = ::confirmExit, onRetry = onRetry)
+            state.media != null -> VideoPlayer(
+                name = name,
+                media = state.media,
+                automaticSubtitle = state.videoSubtitle,
+                subtitleMatches = state.videoSubtitleMatches,
+                audioMatches = state.videoAudioMatches,
+                onPrevious = onPrevious,
+                onNext = onNext,
+                onBack = ::confirmExit,
+                onOpenEpisodes = ::openEpisodes,
+                seekStepSeconds = seekStepSeconds,
+                decoderPreference = decoderPreference,
+            )
+            else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                PreviewErrorPanel("没有可用的视频")
+            }
+        }
+        TvHintHost(hint, Modifier.align(Alignment.BottomCenter).padding(bottom = TvSpacing.xxl))
+    }
+    if (showEpisodes) {
+        VideoEpisodeMenu(videos, selectedPath, onDismiss = { showEpisodes = false }) { item ->
+            showEpisodes = false
+            if (item.handle.path != selectedPath) onSelect(item)
+        }
+    }
+}
+
+@Composable
+private fun VideoEpisodeMenu(
+    videos: List<FileItem>,
+    selectedPath: String,
+    onDismiss: () -> Unit,
+    onSelect: (FileItem) -> Unit,
+) {
+    val currentIndex = videos.indexOfFirst { it.handle.path == selectedPath }
+    val initialFocusIndex = currentIndex.coerceAtLeast(0)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFocusIndex)
+    val initialFocus = remember { FocusRequester() }
+    TvMenu(expanded = true, onDismissRequest = onDismiss, width = 340.dp, slideFromStart = true) {
+        Text(
+            text = "选集",
+            modifier = Modifier.padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
+            color = TvColors.TextPrimary,
+            style = TvType.sectionTitle,
+        )
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            state = listState,
+            contentPadding = PaddingValues(TvSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
         ) {
-            Icon(
-                imageVector = TvIcons.Film,
-                contentDescription = null,
-                tint = TvColors.TextMuted,
-                modifier = Modifier.size(48.dp),
-            )
-            Text(
-                text = "没有可用的视频",
-                color = TvColors.TextSecondary,
-                style = TvType.sectionTitle,
-            )
+            itemsIndexed(videos, key = { _, item -> item.handle.path }) { index, item ->
+                TvMenuItem(
+                    icon = if (index == currentIndex) TvIcons.Check else TvIcons.Film,
+                    label = item.name,
+                    selected = index == currentIndex,
+                    trailing = "当前".takeIf { index == currentIndex },
+                    onClick = { onSelect(item) },
+                    modifier = Modifier.fillMaxWidth().focusProperties {
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                        if (index == 0) up = FocusRequester.Cancel
+                        if (index == videos.lastIndex) down = FocusRequester.Cancel
+                    },
+                    focusRequester = initialFocus.takeIf { index == initialFocusIndex },
+                    labelOverflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        LaunchedEffect(Unit) {
+            repeat(5) {
+                withFrameNanos {}
+                if (initialFocus.requestFocus()) return@LaunchedEffect
+            }
         }
     }
 }
@@ -932,6 +1027,7 @@ private fun VideoPlayer(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onBack: () -> Unit,
+    onOpenEpisodes: () -> Unit,
     seekStepSeconds: Int,
     decoderPreference: VideoDecoderPreference,
 ) {
@@ -1016,6 +1112,7 @@ private fun VideoPlayer(
     val modeFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
+    val episodesFocus = remember { FocusRequester() }
     val audioFocus = remember { FocusRequester() }
     val subtitleFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
@@ -1259,11 +1356,13 @@ private fun VideoPlayer(
     } else null
     val subtitleText = plainCues.lastOrNull { position >= it.startMs && position < it.endMs }?.text
     val effectiveScaleMode = effectiveVideoScaleMode(scaleMode, videoSize)
-    BackHandler(enabled = showInfoDialog || controlsVisible) {
-        if (showInfoDialog) showInfoDialog = false else controlsVisible = false
+    fun leavePlayback() {
+        controlsVisible = false
+        onBack()
     }
+    BackHandler(enabled = controlsVisible, onBack = ::leavePlayback)
     Box(
-        Modifier.fillMaxSize().background(Color.Black).focusRequester(playerFocus).focusable()
+        Modifier.fillMaxSize().background(Color.Black).focusRequester(playerFocus)
             .onPreviewKeyEvent { event ->
                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                 when {
@@ -1276,22 +1375,12 @@ private fun VideoPlayer(
                         }
                         true
                     }
-                    event.type == KeyEventType.KeyDown && isOk -> true
-                    event.type == KeyEventType.KeyDown && !controlsVisible && event.key == Key.DirectionLeft -> {
-                        onPrevious()
-                        true
-                    }
-                    event.type == KeyEventType.KeyDown && !controlsVisible && event.key == Key.DirectionRight -> {
-                        onNext()
-                        true
-                    }
-                    event.type == KeyEventType.KeyDown && controlsVisible && event.key == Key.Back -> {
-                        controlsVisible = false
-                        true
-                    }
+                    event.type == KeyEventType.KeyDown && isOk && !controlsVisible -> true
+                    !controlsVisible -> player.handleVideoSeekKey(event, seekStepSeconds)
                     else -> false
                 }
-            },
+            }
+            .focusable(),
     ) {
         key(player) {
             VideoSurface(player, effectiveScaleMode, videoSize, density.density)
@@ -1387,13 +1476,13 @@ private fun VideoPlayer(
                     TvActionButton(
                         icon = TvIcons.ArrowLeft,
                         label = "返回",
-                        onClick = onBack,
+                        onClick = ::leavePlayback,
                         contentDescription = "返回",
                         modifier = Modifier.focusRequester(backFocus).focusProperties {
                             down = playFocus
                             up = FocusRequester.Cancel
                             left = FocusRequester.Cancel
-                            right = audioFocus
+                            right = episodesFocus
                         },
                     )
                     Spacer(Modifier.width(TvSpacing.lg))
@@ -1407,11 +1496,23 @@ private fun VideoPlayer(
                     )
                     Spacer(Modifier.width(TvSpacing.md))
                     TvActionButton(
+                        icon = TvIcons.List,
+                        label = "选集",
+                        onClick = onOpenEpisodes,
+                        modifier = Modifier.focusRequester(episodesFocus).focusProperties {
+                            left = backFocus
+                            right = audioFocus
+                            up = FocusRequester.Cancel
+                            down = playFocus
+                        },
+                    )
+                    Spacer(Modifier.width(TvSpacing.sm))
+                    TvActionButton(
                         icon = TvIcons.Music,
                         label = "音轨",
                         onClick = { trackPicker = VideoTrackKind.Audio },
                         modifier = Modifier.focusRequester(audioFocus).focusProperties {
-                            left = backFocus
+                            left = episodesFocus
                             right = subtitleFocus
                             up = FocusRequester.Cancel
                             down = playFocus
@@ -1694,8 +1795,8 @@ private fun MediaControls(
     lastControlsButton: MutableState<FocusRequester>,
 ) {
     val stepMs = seekStepSeconds * 1000L
-    val rewind = { player.seekTo((position - stepMs).coerceAtLeast(0)) }
-    val forward = { player.seekTo((position + stepMs).coerceAtMost(duration)) }
+    val rewind = { player.seekVideoBy(-stepMs) }
+    val forward = { player.seekVideoBy(stepMs) }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1811,8 +1912,6 @@ private fun MediaControls(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(format(position), color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1)
             Spacer(Modifier.width(TvSpacing.sm))
-            var holdStartTime by remember { mutableLongStateOf(0L) }
-            var lastDirectionKey by remember { mutableStateOf<Key?>(null) }
             TvSeekBar(
                 positionMs = position,
                 durationMs = duration,
@@ -1820,41 +1919,14 @@ private fun MediaControls(
                 bufferedMs = player.bufferedPosition,
                 modifier = Modifier.weight(1f).focusRequester(seekFocus)
                     .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyUp) {
-                            if (event.key == Key.DirectionLeft || event.key == Key.DirectionRight) {
-                                holdStartTime = 0L
-                                lastDirectionKey = null
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionUp -> {
+                                lastControlsButton.value.requestFocus()
+                                true
                             }
-                            false
-                        } else if (event.type == KeyEventType.KeyDown) {
-                            when (event.key) {
-                                Key.DirectionUp -> {
-                                    lastControlsButton.value.requestFocus()
-                                    true
-                                }
-                                Key.DirectionDown -> true
-                                Key.DirectionLeft, Key.DirectionRight -> {
-                                    if (duration <= 0) return@onPreviewKeyEvent false
-                                    val now = android.os.SystemClock.uptimeMillis()
-                                    if (lastDirectionKey != event.key || holdStartTime == 0L || now - holdStartTime > 600L && event.nativeKeyEvent.repeatCount == 0) {
-                                        holdStartTime = now
-                                        lastDirectionKey = event.key
-                                    }
-                                    val holdDurationMs = (now - holdStartTime).coerceAtLeast(0L)
-                                    val gradientStepMs = when {
-                                        holdDurationMs < 800L -> stepMs
-                                        holdDurationMs < 2000L -> (stepMs * 2).coerceAtLeast(20_000L)
-                                        holdDurationMs < 4000L -> 60_000L
-                                        else -> 120_000L
-                                    }
-                                    val delta = if (event.key == Key.DirectionLeft) -gradientStepMs else gradientStepMs
-                                    player.seekTo((player.currentPosition + delta).coerceIn(0L, duration))
-                                    true
-                                }
-                                else -> false
-                            }
-                        } else {
-                            false
+                            Key.DirectionDown -> true
+                            else -> player.handleVideoSeekKey(event, seekStepSeconds)
                         }
                     },
             )
@@ -1862,6 +1934,31 @@ private fun MediaControls(
             Text(format(duration), color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1)
         }
     }
+}
+
+private fun Player.handleVideoSeekKey(event: KeyEvent, stepSeconds: Int): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    val direction = when (event.key) {
+        Key.DirectionLeft -> -1
+        Key.DirectionRight -> 1
+        else -> return false
+    }
+    val nativeEvent = event.nativeKeyEvent
+    val heldMs = nativeEvent.eventTime - nativeEvent.downTime
+    val stepMs = stepSeconds * 1_000L
+    val delta = when {
+        nativeEvent.repeatCount == 0 || heldMs < 800L -> stepMs
+        heldMs < 2_000L -> (stepMs * 2).coerceAtLeast(20_000L)
+        heldMs < 4_000L -> 60_000L
+        else -> 120_000L
+    }
+    seekVideoBy(direction * delta)
+    return true
+}
+
+private fun Player.seekVideoBy(delta: Long) {
+    val total = duration
+    if (total > 0 && isCurrentMediaItemSeekable) seekTo((currentPosition + delta).coerceIn(0L, total))
 }
 
 private fun format(ms: Long): String {

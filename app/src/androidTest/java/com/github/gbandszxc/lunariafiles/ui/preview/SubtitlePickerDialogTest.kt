@@ -149,7 +149,10 @@ class SubtitlePickerDialogTest {
                 videoSubtitleMatches = matchVideoSubtitles(video, listOf(external)),
             )
             composeRule.setContent {
-                TvTheme { VideoPreview(name, state, onPrevious = {}, onNext = {}, onBack = {}, onRetry = {}) }
+                TvTheme {
+                    VideoPreview(name, video.handle.path, state, listOf(video),
+                        onPrevious = {}, onNext = {}, onSelect = {}, onBack = {}, onRetry = {})
+                }
             }
 
             composeRule.onNodeWithContentDescription("视频预览，点击显示控制栏，左右滑动切换视频").performClick()
@@ -198,7 +201,10 @@ class SubtitlePickerDialogTest {
                 videoSubtitle = LoadedVideoSubtitle(initialSubtitle, ExternalVideoSubtitle.Plain(listOf(TimedTextCue(0, 20_000, "示例字幕")))),
             )
             composeRule.setContent {
-                TvTheme { VideoPreview(video.name, state, onPrevious = {}, onNext = {}, onBack = {}, onRetry = {}) }
+                TvTheme {
+                    VideoPreview(video.name, video.handle.path, state, listOf(video),
+                        onPrevious = {}, onNext = {}, onSelect = {}, onBack = {}, onRetry = {})
+                }
             }
 
             composeRule.onNodeWithContentDescription("视频预览，点击显示控制栏，左右滑动切换视频").performClick()

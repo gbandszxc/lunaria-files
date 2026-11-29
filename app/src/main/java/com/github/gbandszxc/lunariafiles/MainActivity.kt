@@ -179,9 +179,12 @@ class MainActivity : ComponentActivity() {
                             )
                             is Screen.VideoPreview -> VideoPreview(
                                 name = screen.name,
+                                selectedPath = screen.path,
                                 state = state.preview,
+                                videos = state.previewItems,
                                 onPrevious = { viewModel.movePreviewItem(-1) },
                                 onNext = { viewModel.movePreviewItem(1) },
+                                onSelect = viewModel::selectPreviewItem,
                                 onBack = viewModel::goBack,
                                 onRetry = viewModel::retryPreview,
                                 seekStepSeconds = state.seekStepSeconds,
