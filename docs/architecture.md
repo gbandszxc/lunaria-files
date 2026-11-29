@@ -211,7 +211,7 @@ java.home=C\:\\path\\to\\jdk-17
 Release 使用 `com.github.gbandszxc.lunariafiles` application ID，Debug 使用 `com.github.gbandszxc.lunariafiles.debug`，可与 Release 同时安装。Debug APK 位于 `app/build/outputs/apk/debug/`。
 设备测试脚本只使用 `adb install -r` 覆盖安装并直接调用 instrumentation，不执行 uninstall。
 
-Release 默认启用 R8 代码压缩、混淆和资源压缩，输出独立 ABI APK 和包含 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 的通用 APK。
+Release 默认启用 R8 代码压缩、混淆和资源压缩，生成 `arm64-v8a` APK 和通用 APK。通用 APK 包含 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64`，Debug 为这四种 ABI 分别生成 APK，同时生成通用包。
 
 ```powershell
 .\gradlew.bat :app:assembleRelease

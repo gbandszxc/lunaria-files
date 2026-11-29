@@ -86,6 +86,9 @@ androidComponents {
                 .firstOrNull { it.filterType.name == "ABI" }
                 ?.identifier
                 ?: "universal"
+            if (variant.buildType == "release" && architecture != "arm64-v8a" && architecture != "universal") {
+                output.enabled.set(false)
+            }
             output.outputFileName.set("lunaria-files-${variant.name}-$appVersionName-$architecture.apk")
         }
     }
