@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -66,8 +67,11 @@ import com.github.gbandszxc.lunariafiles.data.nextFontScale
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.RecycleBinRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.RecycleSettings
 import com.github.gbandszxc.lunariafiles.domain.CacheRepository
 import com.github.gbandszxc.lunariafiles.domain.Formatters
+import com.github.gbandszxc.lunariafiles.ui.browser.FileInputDialog
 import com.github.gbandszxc.lunariafiles.ui.components.AppUpdatePreview
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
@@ -109,6 +113,7 @@ private val SettingsDescriptionStyle = TvType.meta
 private enum class SettingsSection(val title: String) {
     Display("显示设置"),
     Playback("播放设置"),
+    Files("文件管理"),
     Cache("缓存设置"),
     About("关于"),
     Credits("第三方致谢"),
@@ -117,6 +122,7 @@ private enum class SettingsSection(val title: String) {
 class SettingsActivity : ComponentActivity() {
     private val displaySettings by lazy { DisplaySettingsRepository(applicationContext) }
     private val playbackSettings by lazy { PlaybackSettingsRepository(applicationContext) }
+    private val recycleBin by lazy { RecycleBinRepository(applicationContext) }
     private val cache by lazy { CacheRepository(applicationContext) }
     private val history by lazy { FileOpenHistoryRepository(applicationContext) }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,6 +132,7 @@ class SettingsActivity : ComponentActivity() {
                 val fontScale: Float? by displaySettings.fontScale.collectAsState(initial = null)
                 val seekStepSeconds by playbackSettings.seekStepSeconds.collectAsState(initial = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS)
                 val videoDecoderPreference by playbackSettings.videoDecoderPreference.collectAsState(initial = VideoDecoderPreference.HardwareFirst)
+                val recycleSettings by recycleBin.settings.collectAsState(initial = RecycleSettings())
                 TvDisplayScale(fontScale = fontScale) {
                     val displayScale = checkNotNull(fontScale).coerceIn(0.8f, 1.2f)
                     BackHandler { finish() }
@@ -136,6 +143,8 @@ class SettingsActivity : ComponentActivity() {
                         onSeekStepChange = { seconds -> lifecycleScope.launch { playbackSettings.setSeekStepSeconds(seconds) } },
                         videoDecoderPreference = videoDecoderPreference,
                         onVideoDecoderChange = { preference -> lifecycleScope.launch { playbackSettings.setVideoDecoderPreference(preference) } },
+                        recycleSettings = recycleSettings,
+                        onRecycleSettingsChange = recycleBin::save,
                         cacheSize = { cache.sizeBytes() },
                         clearCache = { cache.clear() },
                         clearHistory = { history.clear() },
@@ -155,6 +164,8 @@ private fun SettingsScreen(
     onSeekStepChange: (Int) -> Unit,
     videoDecoderPreference: VideoDecoderPreference,
     onVideoDecoderChange: (VideoDecoderPreference) -> Unit,
+    recycleSettings: RecycleSettings,
+    onRecycleSettingsChange: suspend (RecycleSettings) -> Unit,
     cacheSize: suspend () -> Long,
     clearCache: suspend () -> Unit,
     clearHistory: suspend () -> Unit,
@@ -163,6 +174,8 @@ private fun SettingsScreen(
     var section by remember { mutableStateOf(SettingsSection.Display) }
     val displayMenuFocus = remember { FocusRequester() }
     val playbackMenuFocus = remember { FocusRequester() }
+    val filesMenuFocus = remember { FocusRequester() }
+    val recycleActionFocus = remember { FocusRequester() }
     val cacheMenuFocus = remember { FocusRequester() }
     val aboutMenuFocus = remember { FocusRequester() }
     val creditsMenuFocus = remember { FocusRequester() }
@@ -177,6 +190,7 @@ private fun SettingsScreen(
     val sectionContentFocus = when (section) {
         SettingsSection.Display -> if (percentage > 80) decreaseFontFocus else increaseFontFocus
         SettingsSection.Playback -> playbackActionFocus
+        SettingsSection.Files -> recycleActionFocus
         SettingsSection.Cache -> cacheContentFocus
         SettingsSection.About -> aboutActionFocus
         SettingsSection.Credits -> creditsActionFocus
@@ -184,6 +198,7 @@ private fun SettingsScreen(
     val sectionMenuFocus = when (section) {
         SettingsSection.Display -> displayMenuFocus
         SettingsSection.Playback -> playbackMenuFocus
+        SettingsSection.Files -> filesMenuFocus
         SettingsSection.Cache -> cacheMenuFocus
         SettingsSection.About -> aboutMenuFocus
         SettingsSection.Credits -> creditsMenuFocus
@@ -191,6 +206,7 @@ private fun SettingsScreen(
     val context = LocalContext.current
     val githubUrl = "https://github.com/gbandszxc/lunaria-files"
     val hint = rememberTvHintState()
+    val scope = rememberCoroutineScope()
     val checkUpdate = rememberUpdateCheck(hint)
 
     LaunchedEffect(Unit) { displayMenuFocus.requestFocus() }
@@ -234,6 +250,14 @@ private fun SettingsScreen(
                         focusRequester = playbackMenuFocus,
                         rightFocus = sectionContentFocus,
                         onClick = { section = SettingsSection.Playback },
+                    )
+                    SettingsMenuItem(
+                        icon = TvIcons.Folder,
+                        text = SettingsSection.Files.title,
+                        selected = section == SettingsSection.Files,
+                        focusRequester = filesMenuFocus,
+                        rightFocus = sectionContentFocus,
+                        onClick = { section = SettingsSection.Files },
                     )
                     SettingsMenuItem(
                         icon = TvIcons.Database,
@@ -305,6 +329,22 @@ private fun SettingsScreen(
                                     onVideoDecoderChange = onVideoDecoderChange,
                                     menuFocus = playbackMenuFocus,
                                     firstActionFocus = playbackActionFocus,
+                                )
+                                SettingsSection.Files -> FileSettingsContent(
+                                    settings = recycleSettings,
+                                    menuFocus = filesMenuFocus,
+                                    firstActionFocus = recycleActionFocus,
+                                    onChange = { settings ->
+                                        scope.launch {
+                                            try {
+                                                onRecycleSettingsChange(settings)
+                                            } catch (error: CancellationException) {
+                                                throw error
+                                            } catch (_: Exception) {
+                                                hint.show("无法更新回收站，请重试")
+                                            }
+                                        }
+                                    },
                                 )
                                 SettingsSection.Cache -> CacheSettingsContent(
                                     cacheSize = cacheSize,
@@ -833,6 +873,14 @@ private val thirdPartyCredits = listOf(
         "DCE/RPC", "Rapid7 · SMB 共享枚举 · BSD 3-Clause",
         "https://opensource.org/license/bsd-3-clause",
     ),
+    ThirdPartyCredit(
+        "Zip4j", "Srikanth Reddy Lingala 与贡献者 · ZIP 解压 · Apache 2.0",
+        "https://github.com/srikanth-lingala/zip4j/blob/master/LICENSE",
+    ),
+    ThirdPartyCredit(
+        "7-Zip-JBinding-4Android", "Igor Pavlov、Boris Brodski、Fredrik Claesson · RAR 与 7z 解压 · LGPL 2.1 / unRAR",
+        "https://github.com/omicronapps/7-Zip-JBinding-4Android/blob/Release-16.02-2.03/License.txt",
+    ),
 )
 
 @Composable
@@ -861,6 +909,52 @@ private fun CreditsContent(
                 onClick = { onOpenLicense(credit.licenseUrl) },
             )
         }
+    }
+}
+
+@Composable
+private fun FileSettingsContent(
+    settings: RecycleSettings,
+    menuFocus: FocusRequester,
+    firstActionFocus: FocusRequester,
+    onChange: (RecycleSettings) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    val retentionFocus = remember { FocusRequester() }
+    SettingsGroup {
+        SettingsRow(
+            icon = TvIcons.Trash2,
+            title = "回收站",
+            description = "保留本机已删除的文件。网络文件将永久删除。",
+            detail = if (settings.enabled) "已开启" else "已关闭",
+            modifier = Modifier.focusRequester(firstActionFocus).focusProperties { left = menuFocus },
+            onClick = { onChange(settings.copy(enabled = !settings.enabled)) },
+        )
+        SettingsGroupDivider()
+        SettingsRow(
+            icon = TvIcons.History,
+            title = "自动删除时间",
+            description = "可设为 0–90 天。设为 0 天时立即清理。",
+            detail = "${settings.days} 天",
+            enabled = settings.enabled,
+            modifier = Modifier.focusRequester(retentionFocus).focusProperties { left = menuFocus },
+            onClick = { editing = true },
+        )
+    }
+    if (editing) {
+        FileInputDialog(
+            title = "自动删除时间",
+            label = "保留天数（0–90）",
+            action = "保存",
+            initial = settings.days.toString(),
+            keyboard = KeyboardType.Number,
+            valid = { value -> value.toIntOrNull() in 0..90 },
+            onDismiss = { editing = false },
+            onSubmit = { value ->
+                editing = false
+                onChange(settings.copy(days = value.toInt()))
+            },
+        )
     }
 }
 

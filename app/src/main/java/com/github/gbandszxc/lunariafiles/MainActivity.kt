@@ -2,17 +2,20 @@ package com.github.gbandszxc.lunariafiles
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -23,16 +26,32 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
 import com.github.gbandszxc.lunariafiles.domain.FileSourceImageFetcher
 import com.github.gbandszxc.lunariafiles.domain.ImageModelKeyer
 import com.github.gbandszxc.lunariafiles.ui.browser.BrowserScreen
+import com.github.gbandszxc.lunariafiles.ui.browser.FileBusyDialog
+import com.github.gbandszxc.lunariafiles.ui.browser.FileCancelButton
+import com.github.gbandszxc.lunariafiles.ui.browser.FileClipboardDialog
+import com.github.gbandszxc.lunariafiles.ui.browser.FileDialogText
+import com.github.gbandszxc.lunariafiles.ui.browser.FileInputDialog
+import com.github.gbandszxc.lunariafiles.ui.browser.RecycleBinScreen
+import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
+import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
+import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
+import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.rememberUpdateCheck
@@ -43,6 +62,7 @@ import com.github.gbandszxc.lunariafiles.ui.preview.ImageViewer
 import com.github.gbandszxc.lunariafiles.ui.preview.TextPreview
 import com.github.gbandszxc.lunariafiles.ui.preview.VideoPreview
 import com.github.gbandszxc.lunariafiles.ui.theme.TvDisplayScale
+import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
 import com.github.gbandszxc.lunariafiles.viewmodel.Screen
@@ -53,12 +73,20 @@ class MainActivity : ComponentActivity() {
     private val viewModel by viewModels<MainViewModel>()
     private var lastGrantedMediaPermissions: Set<String>? = null
     private var lastBackPressedAt = 0L
+    private var localAccessPrompt by mutableStateOf(false)
+    private var pendingLocalAction: (() -> Unit)? = null
 
     /** Activity 级一次性提示（退出确认等），由 Compose 中的 TvHintHost 展示。 */
     private val uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     private val mediaPermissionsLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         lastGrantedMediaPermissions = grantedMediaPermissions()
         viewModel.onMediaPermissionsChanged()
+    }
+    private val legacyWritePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        finishLocalAccessRequest()
+    }
+    private val fileAccessSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        finishLocalAccessRequest()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,6 +101,12 @@ class MainActivity : ComponentActivity() {
             TvTheme {
                 val state by viewModel.state.collectAsState()
                 val audio by viewModel.audioState.collectAsState()
+                val management = viewModel.fileManagement
+                val fileState by management.state.collectAsState()
+                var clipboardOpen by remember { mutableStateOf(false) }
+                LaunchedEffect(state.screen, fileState.recycleSettings.enabled) {
+                    if (state.screen == Screen.RecycleBin && !fileState.recycleSettings.enabled) viewModel.openLocal()
+                }
                 val audioActions = remember(viewModel) {
                     AudioPlayerActions(
                         onPrevious = viewModel::playPreviousAudio,
@@ -107,7 +141,7 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) { viewModel.uiMessages.collect { hint.show(it) } }
                     Box(Modifier.fillMaxSize()) {
                         when (val screen = state.screen) {
-                            is Screen.Browser, Screen.Network -> MainDockLayout(
+                            is Screen.Browser, Screen.Network, Screen.RecycleBin -> MainDockLayout(
                                 networkSelected = screen is Screen.Network || (screen is Screen.Browser && screen.sourceKey.startsWith("smb:")),
                                 showNetworkHub = screen is Screen.Network,
                                 connections = state.smbConnections,
@@ -126,7 +160,11 @@ class MainActivity : ComponentActivity() {
                                 onSortChange = viewModel::setBrowserSort,
                                 browserSearchQuery = state.browserSearchQuery,
                                 onSearchQueryChange = viewModel::setBrowserSearchQuery,
-                                onSystemBack = { confirmExit() },
+                                onSystemBack = { if (screen == Screen.RecycleBin) viewModel.goBack() else confirmExit() },
+                                recycleSelected = screen == Screen.RecycleBin,
+                                onRecycle = viewModel::openRecycleBin.takeIf { fileState.recycleSettings.enabled },
+                                clipboardCount = fileState.clipboard.size,
+                                onClipboard = { clipboardOpen = true },
                             ) { focusNavigation ->
                                 if (screen is Screen.Browser) {
                                     // 目录/来源切换时重建浏览器面板：列表滚动状态以锚点初始值重建，
@@ -153,8 +191,21 @@ class MainActivity : ComponentActivity() {
                                             onPreviewMetadataRequest = viewModel::requestBrowserPreviewMetadata,
                                             onThumbnailVisible = viewModel::requestThumbnail,
                                             onThumbnailHidden = viewModel::releaseThumbnail,
+                                            management = management,
+                                            managementTarget = screen,
+                                            recycleLocal = fileState.recycleSettings.retainDeletedFiles,
+                                            onLocalAccess = ::withLocalAccess,
                                         )
                                     }
+                                } else if (screen == Screen.RecycleBin) {
+                                    RecycleBinScreen(
+                                        navigation = focusNavigation,
+                                        loading = fileState.recycleLoading,
+                                        entries = fileState.recycleEntries,
+                                        days = fileState.recycleSettings.days,
+                                        onRestore = { entry -> withLocalAccess(true) { management.restore(entry) } },
+                                        onDelete = { entry -> withLocalAccess(true) { management.deleteRecycled(entry) } },
+                                    )
                                 }
                             }
                             is Screen.ImageViewer -> ImageViewer(
@@ -194,6 +245,50 @@ class MainActivity : ComponentActivity() {
                                 decoderPreference = state.videoDecoderPreference,
                             )
                         }
+                        if (clipboardOpen) {
+                            val target = (state.screen as? Screen.Browser)?.takeIf(management::canPaste)
+                            val sourceLabel = if (target?.sourceKey == "local") "本机" else "网络"
+                            FileClipboardDialog(
+                                entries = fileState.clipboard,
+                                destination = target?.let { listOf(sourceLabel, it.path).filter(String::isNotEmpty).joinToString(" / ") },
+                                onDismiss = { clipboardOpen = false },
+                                onPaste = { handles ->
+                                    if (target != null) {
+                                        val local = target.sourceKey == "local" || handles.any { it.sourceKind == SourceKind.Local }
+                                        withLocalAccess(local) { management.paste(target, handles) }
+                                    }
+                                },
+                            )
+                        }
+                        fileState.busy?.let { FileBusyDialog(it) }
+                        if (fileState.busy == null) fileState.password?.let { prompt ->
+                            FileInputDialog(
+                                title = "输入压缩包密码",
+                                label = "密码",
+                                action = "解压",
+                                message = if (prompt.incorrect) "密码不正确，请重试。" else prompt.item.name,
+                                keyboard = KeyboardType.Password,
+                                onDismiss = management::dismissPassword,
+                                onSubmit = management::answerPassword,
+                                valid = String::isNotEmpty,
+                            )
+                        }
+                        if (localAccessPrompt) {
+                            val cancelFocus = remember { FocusRequester() }
+                            TvDialog(true, ::cancelLocalAccess, "本机文件访问", icon = TvIcons.HardDrive, content = {
+                                FileDialogText("操作本机文件需要授权访问所有文件。")
+                                LaunchedEffect(Unit) { cancelFocus.requestFocus() }
+                            }, actions = {
+                                FileCancelButton(::cancelLocalAccess, cancelFocus)
+                                TvActionButton(
+                                    icon = TvIcons.Check,
+                                    label = "前往授权",
+                                    tone = TvActionTone.Primary,
+                                    labelMode = TvLabelMode.Always,
+                                    onClick = ::launchLocalAccess,
+                                )
+                            })
+                        }
                         TvHintHost(
                             state = hint,
                             modifier = Modifier
@@ -213,6 +308,45 @@ class MainActivity : ComponentActivity() {
         val granted = grantedMediaPermissions()
         if (lastGrantedMediaPermissions?.let { it != granted } == true) viewModel.onMediaPermissionsChanged()
         lastGrantedMediaPermissions = granted
+    }
+
+    private fun withLocalAccess(required: Boolean, action: () -> Unit) {
+        if (!required || canManageLocalFiles(this)) {
+            action()
+        } else {
+            pendingLocalAction = action
+            localAccessPrompt = true
+        }
+    }
+
+    private fun cancelLocalAccess() {
+        pendingLocalAction = null
+        localAccessPrompt = false
+    }
+
+    @SuppressLint("InlinedApi")
+    private fun launchLocalAccess() {
+        localAccessPrompt = false
+        if (Build.VERSION.SDK_INT < 30) {
+            legacyWritePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        try {
+            fileAccessSettings.launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, "package:$packageName".toUri()))
+        } catch (_: ActivityNotFoundException) {
+            try {
+                fileAccessSettings.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            } catch (_: ActivityNotFoundException) {
+                pendingLocalAction = null
+                uiMessages.tryEmit("此设备无法打开文件访问授权设置")
+            }
+        }
+    }
+
+    private fun finishLocalAccessRequest() {
+        val action = pendingLocalAction ?: return
+        pendingLocalAction = null
+        if (canManageLocalFiles(this)) action() else uiMessages.tryEmit("未授权本机文件访问")
     }
 
     private fun requestMissingMediaPermissions() {

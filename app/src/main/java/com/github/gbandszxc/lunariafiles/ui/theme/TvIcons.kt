@@ -434,6 +434,25 @@ object TvIcons {
         tvIcon("TvIcon.Check", stroke("M20 6 9 17l-5-5"))
     }
 
+    val Clipboard: ImageVector by lazy {
+        tvIcon("TvIcon.Clipboard", stroke("M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"),
+            stroke("M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z"))
+    }
+
+    val Scissors: ImageVector by lazy {
+        tvIcon("TvIcon.Scissors", stroke("M6 6m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0"),
+            stroke("M6 18m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0"), stroke("M8 8l12 12M14 14l6-6M8 16l4-4"))
+    }
+
+    val Copy: ImageVector by lazy {
+        tvIcon("TvIcon.Copy", stroke("M8 8h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2ZM16 8V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h4"))
+    }
+
+    val Archive: ImageVector by lazy {
+        tvIcon("TvIcon.Archive", stroke("M4 3h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"),
+            stroke("M4 10v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9M10 14h4"))
+    }
+
     val X: ImageVector by lazy {
         tvIcon(
             "TvIcon.X",

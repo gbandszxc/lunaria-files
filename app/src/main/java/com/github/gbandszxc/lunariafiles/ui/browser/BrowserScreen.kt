@@ -79,6 +79,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -89,19 +90,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.gbandszxc.lunariafiles.data.FileItem
+import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.data.isArchive
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.Formatters
 import com.github.gbandszxc.lunariafiles.shouldNavigateUp
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvChip
-import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
-import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
 import com.github.gbandszxc.lunariafiles.ui.components.TvMetaRow
 import com.github.gbandszxc.lunariafiles.ui.components.TvSkeleton
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
+import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
 import com.github.gbandszxc.lunariafiles.ui.main.MainFocusNavigation
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
@@ -124,7 +127,9 @@ import com.github.gbandszxc.lunariafiles.viewmodel.BrowserPreviewMetadataState
 import com.github.gbandszxc.lunariafiles.viewmodel.BrowserSort
 import com.github.gbandszxc.lunariafiles.viewmodel.BrowserState
 import com.github.gbandszxc.lunariafiles.viewmodel.BrowserViewMode
+import com.github.gbandszxc.lunariafiles.viewmodel.FileManagement
 import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
+import com.github.gbandszxc.lunariafiles.viewmodel.Screen
 import com.github.gbandszxc.lunariafiles.viewmodel.filterAndSortBrowserItems
 import java.io.File
 import java.util.Locale
@@ -157,9 +162,17 @@ internal fun BrowserScreen(
     onPreviewMetadataRequest: (FileItem) -> Unit,
     onThumbnailVisible: (FileItem) -> Unit,
     onThumbnailHidden: (FileItem) -> Unit,
+    management: FileManagement? = null,
+    managementTarget: Screen.Browser? = null,
+    recycleLocal: Boolean = true,
+    onLocalAccess: (Boolean, () -> Unit) -> Unit = { _, action -> action() },
 ) {
     var contextMenuItem by remember { mutableStateOf<FileItem?>(null) }
     var fileInfoItem by remember { mutableStateOf<FileItem?>(null) }
+    var selection by remember { mutableStateOf<Set<FileHandle>>(emptySet()) }
+    var rangeStart by remember { mutableStateOf<FileHandle?>(null) }
+    var confirmation by remember { mutableStateOf<FileConfirmation?>(null) }
+    var compressItems by remember { mutableStateOf<List<FileItem>>(emptyList()) }
     var initialFocusConsumed by remember(path, focusAnchorPath) { mutableStateOf(false) }
     var isScrolledDown by remember(path, viewMode) { mutableStateOf(false) }
     var showBackToTop by remember(path, viewMode) { mutableStateOf(false) }
@@ -172,6 +185,7 @@ internal fun BrowserScreen(
     val visibleItems = remember(searchableItems, searchQuery, sort) {
         filterAndSortBrowserItems(searchableItems, searchQuery, sort)
     }
+    val selectableItems = remember(visibleItems, management) { visibleItems.filter { management?.canSelect(it) == true } }
     val defaultFocusedPath = remember(visibleItems, focusAnchorPath) {
         visibleItems.firstOrNull { it.handle.path == focusAnchorPath }?.handle?.path
             ?: visibleItems.firstOrNull()?.handle?.path
@@ -194,7 +208,40 @@ internal fun BrowserScreen(
     val emptyDirectoryHint = if (canNavigateUp) "返回上一级，或点击右上角刷新目录。" else "点击右上角刷新以重新检查文件。"
     val errorMessage = state.error
 
+    LaunchedEffect(selectableItems) {
+        val visible = selectableItems.mapTo(hashSetOf()) { it.handle }
+        selection = selection.intersect(visible)
+        if (rangeStart !in visible) rangeStart = null
+    }
+
+    fun toggleItem(item: FileItem) {
+        val handle = item.handle
+        selection = if (handle in selection) selection - handle else selection + handle
+    }
+
+    fun applyRange(item: FileItem) {
+        val start = rangeStart ?: return
+        selection = selection + selectedRange(selectableItems, start, item.handle).map { it.handle }
+        rangeStart = null
+    }
+
     fun openItem(item: FileItem) {
+        if (management?.canSelect(item) == true) {
+            when {
+                rangeStart != null -> {
+                    applyRange(item)
+                    return
+                }
+                selection.isNotEmpty() -> {
+                    toggleItem(item)
+                    return
+                }
+                item.isArchive() -> {
+                    contextMenuItem = item
+                    return
+                }
+            }
+        }
         if (item.kind == FileKind.Directory) navigation.preserveContentFocus()
         onOpen(item)
     }
@@ -219,6 +266,9 @@ internal fun BrowserScreen(
     ) {
         if (backNavigatesUp) navigateUp() else triggerScrollToTop()
     }
+    BackHandler(enabled = selection.isNotEmpty() || rangeStart != null) {
+        if (rangeStart != null) rangeStart = null else selection = emptySet()
+    }
     LaunchedEffect(preview?.handle?.sourceKey, preview?.handle?.path) {
         preview?.let(onPreviewMetadataRequest)
     }
@@ -242,6 +292,8 @@ internal fun BrowserScreen(
             path = path,
             canNavigateUp = canNavigateUp,
             itemCount = if (state.loading || state.error != null) null else visibleItems.size,
+            selectedCount = selection.size,
+            choosingRange = rangeStart != null,
             focusedItemIndex = focusedItemIndex,
             showPosition = isScrolledDown,
             searchLoading = searchLoading,
@@ -265,6 +317,7 @@ internal fun BrowserScreen(
                     errorMessage != null -> ErrorPanel(errorMessage)
                     viewMode == BrowserViewMode.List -> BrowserList(
                         visibleItems = visibleItems,
+                        selection = selection,
                         directoryEmpty = state.items.isEmpty(),
                         searchLoading = searchLoading,
                         canNavigateUp = canNavigateUp,
@@ -291,6 +344,7 @@ internal fun BrowserScreen(
                     )
                     else -> BrowserGrid(
                         visibleItems = visibleItems,
+                        selection = selection,
                         directoryEmpty = state.items.isEmpty(),
                         searchLoading = searchLoading,
                         canNavigateUp = canNavigateUp,
@@ -389,51 +443,91 @@ internal fun BrowserScreen(
         }
     }
 
-    if (contextMenuItem != null) {
-        val target = contextMenuItem!!
-        TvDialog(
-            visible = true,
-            onDismissRequest = { contextMenuItem = null },
-            title = "操作",
-            icon = TvIcons.Info,
-            width = 300.dp,
-            content = {
-                val itemFocus = remember { FocusRequester() }
-                LaunchedEffect(Unit) { itemFocus.requestFocus() }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
-                ) {
-                    TvMenuItem(
-                        icon = TvIcons.Info,
-                        label = "文件信息",
-                        focusRequester = itemFocus,
-                        onClick = {
-                            val selected = target
-                            contextMenuItem = null
-                            fileInfoItem = selected
-                        },
-                    )
-                    if (isScrolledDown) {
-                        TvMenuItem(
-                            icon = TvIcons.ArrowUpToLine,
-                            label = "回到顶部",
-                            onClick = {
-                                contextMenuItem = null
-                                triggerScrollToTop()
-                            },
-                        )
+    contextMenuItem?.let { target ->
+        val chosen = if (selection.isEmpty()) listOf(target) else selectableItems.filter { it.handle in selection }
+        val options = buildList {
+            add(FileMenuAction("文件信息", TvIcons.Info) { fileInfoItem = target })
+            if (management != null && managementTarget != null && target in selectableItems && chosen.isNotEmpty()) {
+                add(FileMenuAction(if (target.handle in selection) "取消选中" else "选中", TvIcons.Check) { toggleItem(target) })
+                add(FileMenuAction("全选", TvIcons.List) {
+                    selection = selectableItems.mapTo(hashSetOf()) { it.handle }
+                    rangeStart = null
+                })
+                if (selectableItems.size > 1) {
+                    add(FileMenuAction(if (rangeStart == null) "连续选" else "选到此处", TvIcons.ArrowUpDown) {
+                        if (rangeStart == null) rangeStart = target.handle else applyRange(target)
+                    })
+                }
+                add(FileMenuAction("剪切", TvIcons.Scissors) {
+                    management.addToClipboard(chosen, cut = true)
+                    selection = emptySet()
+                    rangeStart = null
+                })
+                add(FileMenuAction("复制", TvIcons.Copy) {
+                    management.addToClipboard(chosen, cut = false)
+                    selection = emptySet()
+                    rangeStart = null
+                })
+                add(FileMenuAction("删除", TvIcons.Trash2) {
+                    val containsLocal = chosen.any { it.handle.sourceKind == SourceKind.Local }
+                    val movesToTrash = recycleLocal && containsLocal
+                    val targetText = if (chosen.size == 1) "「${chosen.single().name}」" else "已选的 ${chosen.size} 项"
+                    val body = if (movesToTrash) "${targetText}将移到回收站。" else {
+                        val prefix = if (containsLocal) "" else "网络位置中的"
+                        "${prefix}${targetText}将永久删除，无法还原。"
+                    }
+                    confirmation = FileConfirmation("删除文件", body, if (movesToTrash) "移到回收站" else "永久删除") {
+                        onLocalAccess(containsLocal) {
+                            selection = emptySet()
+                            rangeStart = null
+                            management.delete(chosen, recycleLocal)
+                        }
+                    }
+                })
+                if (management.canPaste(managementTarget)) {
+                    add(FileMenuAction("压缩为 ZIP", TvIcons.Archive) { compressItems = chosen })
+                    if (chosen.size == 1 && chosen.single().isArchive()) {
+                        val archive = chosen.single()
+                        add(FileMenuAction("智能解压", TvIcons.Folder) {
+                            onLocalAccess(archive.handle.sourceKind == SourceKind.Local) {
+                                selection = emptySet()
+                                rangeStart = null
+                                management.extract(managementTarget, archive)
+                            }
+                        })
                     }
                 }
+                if (selection.isNotEmpty() || rangeStart != null) {
+                    add(FileMenuAction("清除选择", TvIcons.X) { selection = emptySet(); rangeStart = null })
+                }
+            }
+            if (isScrolledDown) add(FileMenuAction("回到顶部", TvIcons.ArrowUpToLine, ::triggerScrollToTop))
+        }
+        val title = if (selection.isEmpty()) "操作" else "已选 ${selection.size} 项"
+        FileActionsDialog(title, target.name, options) { contextMenuItem = null }
+    }
+
+    confirmation?.let { FileConfirmationDialog(it) { confirmation = null } }
+    if (compressItems.isNotEmpty() && management != null && managementTarget != null) {
+        val items = compressItems
+        val name = items.singleOrNull()?.let {
+            if (it.kind == FileKind.Directory) it.name else it.name.substringBeforeLast('.', it.name).ifBlank { it.name }
+        } ?: "压缩文件"
+        FileInputDialog(
+            title = "压缩为 ZIP",
+            label = "压缩包名称",
+            action = "压缩",
+            initial = "$name.zip",
+            onDismiss = { compressItems = emptyList() },
+            onSubmit = { entry ->
+                compressItems = emptyList()
+                onLocalAccess(items.any { it.handle.sourceKind == SourceKind.Local }) {
+                    selection = emptySet()
+                    rangeStart = null
+                    management.compress(managementTarget, items, entry.trim())
+                }
             },
-            actions = {
-                TvActionButton(
-                    icon = TvIcons.X,
-                    label = "取消",
-                    onClick = { contextMenuItem = null },
-                    labelMode = TvLabelMode.Always,
-                )
-            },
+            valid = { entry -> entry.isNotBlank() && entry.none { it == '/' || it == '\\' || it == ':' } },
         )
     }
 
@@ -460,6 +554,8 @@ private fun BrowserPathBar(
     path: String,
     canNavigateUp: Boolean,
     itemCount: Int?,
+    selectedCount: Int,
+    choosingRange: Boolean,
     focusedItemIndex: Int?,
     showPosition: Boolean,
     searchLoading: Boolean,
@@ -500,6 +596,8 @@ private fun BrowserPathBar(
             modifier = Modifier.weight(1f),
         )
         val countText = when {
+            choosingRange -> "连续选 · 移到末项后按确认"
+            selectedCount > 0 -> "已选 $selectedCount 项"
             searchLoading -> "搜索中…"
             itemCount != null && showPosition && focusedItemIndex != null && focusedItemIndex in 0 until itemCount ->
                 "${focusedItemIndex + 1} / $itemCount 项"
@@ -692,6 +790,7 @@ private fun BreadcrumbPathField(
 @Composable
 private fun BrowserList(
     visibleItems: List<FileItem>,
+    selection: Set<FileHandle>,
     directoryEmpty: Boolean,
     searchLoading: Boolean,
     canNavigateUp: Boolean,
@@ -833,6 +932,7 @@ private fun BrowserList(
                 val position = index + if (canNavigateUp) 1 else 0
                 FileRow(
                     item = item,
+                    selected = item.handle in selection,
                     thumbnail = thumbnails[MainViewModel.thumbKey(item)],
                     onThumbnailVisible = onThumbnailVisible,
                     onThumbnailHidden = onThumbnailHidden,
@@ -863,6 +963,7 @@ private fun BrowserList(
 @Composable
 private fun BrowserGrid(
     visibleItems: List<FileItem>,
+    selection: Set<FileHandle>,
     directoryEmpty: Boolean,
     searchLoading: Boolean,
     canNavigateUp: Boolean,
@@ -1020,6 +1121,7 @@ private fun BrowserGrid(
                     val isRightEdge = position % columns == columns - 1 || position == totalItems - 1
                     FileTile(
                         item = item,
+                        selected = item.handle in selection,
                         thumbnail = thumbnails[MainViewModel.thumbKey(item)],
                         onThumbnailVisible = onThumbnailVisible,
                         onThumbnailHidden = onThumbnailHidden,
@@ -1170,6 +1272,7 @@ private fun contentFocusModifier(
 @Composable
 private fun FileRow(
     item: FileItem,
+    selected: Boolean,
     thumbnail: File?,
     onThumbnailVisible: (FileItem) -> Unit,
     onThumbnailHidden: (FileItem) -> Unit,
@@ -1181,7 +1284,9 @@ private fun FileRow(
     onLongClick: () -> Unit,
 ) {
     FocusPillRow(
-        modifier = Modifier.fillMaxWidth().then(focusModifier),
+        modifier = Modifier.fillMaxWidth().then(focusModifier)
+            .semantics { this.selected = selected }
+            .onTvMenuKey(onLongClick),
         initiallyFocused = initiallyFocused,
         onInitialFocus = onInitialFocus,
         onFocus = onFocus,
@@ -1196,6 +1301,7 @@ private fun FileRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (selected) Icon(TvIcons.Check, null, tint = if (focused) TvColors.OnFocus else TvColors.Accent)
             MediaThumb(
                 item = item,
                 thumbnail = thumbnail,
@@ -1356,6 +1462,7 @@ private fun NavigateUpTile(
 @Composable
 private fun FileTile(
     item: FileItem,
+    selected: Boolean,
     thumbnail: File?,
     onThumbnailVisible: (FileItem) -> Unit,
     onThumbnailHidden: (FileItem) -> Unit,
@@ -1367,7 +1474,9 @@ private fun FileTile(
     onLongClick: () -> Unit,
 ) {
     FocusPosterTile(
-        modifier = Modifier.fillMaxWidth().then(focusModifier),
+        modifier = Modifier.fillMaxWidth().then(focusModifier)
+            .semantics { this.selected = selected }
+            .onTvMenuKey(onLongClick),
         initiallyFocused = initiallyFocused,
         onInitialFocus = onInitialFocus,
         onFocus = onFocus,
@@ -1387,7 +1496,7 @@ private fun FileTile(
                         pressed = pressed,
                         style = TvFocusStyle.OpticalFrame,
                         idleTint = Color.Transparent,
-                        idleRimColor = TvColors.OutlineVariant,
+                        idleRimColor = if (selected) TvColors.Accent else TvColors.OutlineVariant,
                         idleRimWidth = 0.75.dp,
                         scaleOnFocus = 1.06f,
                         focusFrameWidth = 2.dp,
@@ -1411,7 +1520,7 @@ private fun FileTile(
                 overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
             Text(
-                text = gridMeta(item),
+                text = if (selected) "已选 · ${gridMeta(item)}" else gridMeta(item),
                 color = if (focused) TvColors.TextSecondary else TvColors.TextMuted,
                 style = TvType.meta,
                 maxLines = 1,

@@ -11,6 +11,7 @@ import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.SmbFileSource
 import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.data.WritableFileSource
 import com.github.gbandszxc.lunariafiles.data.cacheKey
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavigationRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
@@ -57,6 +58,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 sealed interface Screen {
     data object Network : Screen
+    data object RecycleBin : Screen
     data class Browser(val sourceKey: String, val path: String) : Screen
     data class ImageViewer(val sourceKey: String, val path: String, val name: String) : Screen
     data class TextPreview(val sourceKey: String, val path: String, val name: String) : Screen
@@ -222,7 +224,7 @@ internal fun navigateBack(
     restore: (MainUiState) -> Unit,
 ) {
     when (val screen = state.screen) {
-        Screen.Network -> openLocal()
+        Screen.Network, Screen.RecycleBin -> openLocal()
         is Screen.Browser -> {
             val parent = screen.path.trim('/').substringBeforeLast('/', "")
             when {
@@ -317,6 +319,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 一次性 UI 提示（由 Activity 的 TvHintHost 展示），不承担业务状态。 */
     private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
+    internal val fileManagement = FileManagement(
+        scope = viewModelScope,
+        app = app,
+        source = { sources[it] as? WritableFileSource },
+        filesChanged = {
+            browserCache.clear()
+            if (_state.value.screen is Screen.Browser) refresh()
+        },
+        showMessage = { _uiMessages.tryEmit(it) },
+    )
     private var audioController: AudioPlaybackController? = null
     private var audioStateJob: Job? = null
 
@@ -353,6 +365,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     sources["smb:${info.id}"] = SmbFileSource(info)
                     thumbnailSources["smb:${info.id}"] = SmbFileSource(info)
                 }
+                fileManagement.removeMissingSources()
                 _state.update { it.copy(smbConnections = connections) }
             }
         }
@@ -389,6 +402,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(screen = Screen.Network, preview = PreviewState()) }
     }
 
+    internal fun openRecycleBin() {
+        if (!fileManagement.state.value.recycleSettings.enabled) return
+        browserJob?.cancel()
+        searchJob?.cancel()
+        browserMetadataJob?.cancel()
+        previewJob?.cancel()
+        cancelThumbnailRequests()
+        _state.update { it.copy(screen = Screen.RecycleBin, preview = PreviewState()) }
+        fileManagement.refreshRecycleBin()
+    }
+
     fun openLocal() {
         viewModelScope.launch {
             openBrowser(local.key, navigation.locationFor(local.key)?.path.orEmpty())
@@ -407,6 +431,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
+        if (_state.value.screen == Screen.RecycleBin) {
+            fileManagement.refreshRecycleBin()
+            return
+        }
         val screen = _state.value.screen as? Screen.Browser ?: return
         viewModelScope.launch { openBrowser(screen.sourceKey, screen.path, forceRefresh = true) }
     }

@@ -98,10 +98,12 @@ private enum class MainFocusRegion { TopBar, PathBar, Content }
 internal class MainFocusNavigation {
     val localSource = FocusRequester()
     val networkSource = FocusRequester()
+    val recycleSource = FocusRequester()
     val view = FocusRequester()
     val refresh = FocusRequester()
     val sort = FocusRequester()
     val search = FocusRequester()
+    val clipboard = FocusRequester()
     val connections = FocusRequester()
     val history = FocusRequester()
     val settings = FocusRequester()
@@ -111,6 +113,7 @@ internal class MainFocusNavigation {
     val contentTransition = FocusRequester()
 
     var networkSelected by mutableStateOf(false)
+    var recycleSelected by mutableStateOf(false)
     var canNavigateUp by mutableStateOf(false)
     var contentAvailable by mutableStateOf(false)
     private var transitionRegion by mutableStateOf<MainFocusRegion?>(null)
@@ -130,7 +133,11 @@ internal class MainFocusNavigation {
         get() = transitionRegion == MainFocusRegion.PathBar
 
     val selectedSource: FocusRequester
-        get() = if (networkSelected) networkSource else localSource
+        get() = when {
+            recycleSelected -> recycleSource
+            networkSelected -> networkSource
+            else -> localSource
+        }
 
     val topBarTarget: FocusRequester
         get() = lastTopBar
@@ -198,6 +205,10 @@ internal fun MainDockLayout(
     browserSearchQuery: String = "",
     onSearchQueryChange: (String) -> Unit = {},
     onSystemBack: (contentFocused: Boolean) -> Unit = {},
+    recycleSelected: Boolean = false,
+    onRecycle: (() -> Unit)? = null,
+    clipboardCount: Int = 0,
+    onClipboard: (() -> Unit)? = null,
     content: @Composable (MainFocusNavigation) -> Unit,
 ) {
     val navigation = remember { MainFocusNavigation() }
@@ -205,6 +216,7 @@ internal fun MainDockLayout(
     BackHandler { onSystemBack(navigation.contentFocused) }
     SideEffect {
         navigation.networkSelected = networkSelected
+        navigation.recycleSelected = recycleSelected
         if (showNetworkHub) {
             navigation.contentAvailable = true
             navigation.canNavigateUp = false
@@ -235,6 +247,10 @@ internal fun MainDockLayout(
             onConnections = onConnections,
             onHistory = onHistory,
             onSettings = onSettings,
+            recycleSelected = recycleSelected,
+            onRecycle = onRecycle,
+            clipboardCount = clipboardCount,
+            onClipboard = onClipboard,
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // 目录切换会重建浏览器，用独立的焦点节点接住路径栏或内容区焦点。
@@ -266,7 +282,8 @@ internal fun MainDockLayout(
     if (showQuickActions) {
         val firstActionFocus = remember { FocusRequester() }
         val firstAction = if (showNetworkHub) onConnections else onRefresh
-        TvMenu(expanded = true, onDismissRequest = { showQuickActions = false }) {
+        TvMenu(expanded = true, onDismissRequest = { showQuickActions = false },
+            modifier = Modifier.onTvMenuKey { showQuickActions = false }) {
             LaunchedEffect(Unit) { firstActionFocus.requestFocus() }
             TvMenuItem(
                 icon = if (showNetworkHub) TvIcons.Settings else TvIcons.RefreshCw,
@@ -277,7 +294,7 @@ internal fun MainDockLayout(
                     firstAction()
                 },
             )
-            if (!showNetworkHub) {
+            if (!showNetworkHub && !recycleSelected) {
                 TvMenuItem(
                     icon = TvIcons.List,
                     label = "切换列表 / 网格",
@@ -324,9 +341,20 @@ private fun TopNavigationIsland(
     onConnections: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
+    recycleSelected: Boolean,
+    onRecycle: (() -> Unit)?,
+    clipboardCount: Int,
+    onClipboard: (() -> Unit)?,
 ) {
     val browserMode = !showNetworkHub && browserViewMode != null
     val downToPathOrContent = if (browserMode) navigation.path else navigation.contentTarget
+    val afterSources = when {
+        browserMode -> navigation.view
+        onClipboard != null -> navigation.clipboard
+        else -> navigation.connections
+    }
+    val lastSource = if (onRecycle != null) navigation.recycleSource else navigation.networkSource
+    val afterSearch = if (onClipboard != null) navigation.clipboard else navigation.connections
 
     Row(
         modifier = Modifier
@@ -338,11 +366,12 @@ private fun TopNavigationIsland(
     ) {
         TvSegmentedPill(
             modifier = Modifier.testTag("source-bar"),
-            options = listOf(
+            options = buildList {
+                add(
                 TvSegmentedOption(
                     label = "本机",
                     icon = TvIcons.HardDrive,
-                    selected = !networkSelected,
+                    selected = !networkSelected && !recycleSelected,
                     onClick = onLocal,
                     modifier = Modifier
                         .focusRequester(navigation.localSource)
@@ -354,6 +383,8 @@ private fun TopNavigationIsland(
                         }
                         .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.localSource) },
                 ),
+                )
+                add(
                 TvSegmentedOption(
                     label = "网络",
                     icon = TvIcons.Server,
@@ -365,11 +396,27 @@ private fun TopNavigationIsland(
                             up = FocusRequester.Cancel
                             down = downToPathOrContent
                             left = navigation.localSource
-                            right = if (browserMode) navigation.view else navigation.connections
+                            right = if (onRecycle != null) navigation.recycleSource else afterSources
                         }
                         .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.networkSource) },
                 ),
-            ),
+                )
+                if (onRecycle != null) add(TvSegmentedOption(
+                    label = "回收站",
+                    icon = TvIcons.Trash2,
+                    selected = recycleSelected,
+                    onClick = onRecycle,
+                    modifier = Modifier
+                        .focusRequester(navigation.recycleSource)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            down = downToPathOrContent
+                            left = navigation.networkSource
+                            right = afterSources
+                        }
+                        .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.recycleSource) },
+                ))
+            },
         )
 
         Spacer(Modifier.weight(1f))
@@ -390,7 +437,7 @@ private fun TopNavigationIsland(
                     .focusProperties {
                         up = FocusRequester.Cancel
                         down = navigation.path
-                        left = navigation.networkSource
+                        left = lastSource
                         right = navigation.refresh
                     }
                     .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.view) },
@@ -421,6 +468,7 @@ private fun TopNavigationIsland(
             TopSearchField(
                 query = browserSearchQuery,
                 navigation = navigation,
+                rightFocus = afterSearch,
                 onQueryChange = onSearchQueryChange,
             )
             Box(
@@ -428,6 +476,26 @@ private fun TopNavigationIsland(
                     .width(1.dp)
                     .height(18.dp)
                     .background(TvColors.Divider),
+            )
+        }
+
+        if (onClipboard != null) {
+            TvActionButton(
+                icon = TvIcons.Clipboard,
+                label = "剪切板",
+                contentDescription = if (clipboardCount == 0) "剪切板为空" else "剪切板，$clipboardCount 项",
+                enabled = clipboardCount > 0,
+                labelMode = TvLabelMode.Never,
+                onClick = onClipboard,
+                modifier = Modifier
+                    .focusRequester(navigation.clipboard)
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        down = downToPathOrContent
+                        left = if (browserMode) navigation.search else lastSource
+                        right = navigation.connections
+                    }
+                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.clipboard) },
             )
         }
 
@@ -440,7 +508,7 @@ private fun TopNavigationIsland(
                 .focusProperties {
                     up = FocusRequester.Cancel
                     down = downToPathOrContent
-                    left = if (browserMode) navigation.search else navigation.networkSource
+                    left = if (onClipboard != null) navigation.clipboard else if (browserMode) navigation.search else lastSource
                     right = navigation.history
                 }
                 .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.connections) },
@@ -542,6 +610,7 @@ private fun TopSortMenuButton(
 private fun TopSearchField(
     query: String,
     navigation: MainFocusNavigation,
+    rightFocus: FocusRequester,
     onQueryChange: (String) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -605,7 +674,7 @@ private fun TopSearchField(
                     up = FocusRequester.Cancel
                     down = navigation.contentOrPathTarget
                     left = navigation.sort
-                    right = navigation.connections
+                    right = rightFocus
                 }
                 .onFocusChanged {
                     focused = it.isFocused
@@ -623,7 +692,7 @@ private fun TopSearchField(
                             }
                         Key.DirectionRight ->
                             if (queryValue.selection.max >= queryValue.text.length) {
-                                navigation.connections.requestFocus()
+                                rightFocus.requestFocus()
                                 true
                             } else {
                                 false
