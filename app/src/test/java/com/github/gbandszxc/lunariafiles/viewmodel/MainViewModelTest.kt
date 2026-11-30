@@ -73,6 +73,20 @@ class MainViewModelTest {
 
         assertEquals(listOf(nested, result), searchDirectoryTree(source, "", listOf(root, nested), "movie"))
     }
+
+    @Test
+    fun `audio found by recursive search uses its own directory and browser sort`() = runBlocking {
+        fun track(directory: String, name: String) = FileItem(
+            name, FileHandle("local", SourceKind.Local, "$directory/$name"), FileKind.Audio, null, null,
+        )
+        val selected = track("Music/Album", "02.mp3")
+        val sibling = track("Music/Album", "01.mp3")
+        val other = track("Music", "03.mp3")
+        val source = DirectorySource(mapOf("Music" to listOf(other), "Music/Album" to listOf(selected, sibling)))
+
+        val directoryItems = mediaDirectoryItems(source, selected, listOf(other), listOf(selected))
+        assertEquals(listOf(sibling, selected), previewItems(directoryItems, BrowserSort(), selected))
+    }
     @Test
     fun entered_path_stays_in_current_source() {
         assertEquals("Movies/2024", resolveBrowserPath("Movies", "2024"))

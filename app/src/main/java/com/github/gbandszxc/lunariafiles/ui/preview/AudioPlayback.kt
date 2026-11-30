@@ -25,7 +25,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class AudioPlayMode(val label: String) {
-    Sequential("顺序播放"),
+    Sequential("列表非循环"),
     RepeatOne("单曲循环"),
     RepeatAll("列表循环"),
     Shuffle("随机播放");

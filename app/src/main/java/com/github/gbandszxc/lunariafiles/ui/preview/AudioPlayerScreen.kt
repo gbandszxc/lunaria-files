@@ -68,6 +68,7 @@ import coil3.request.transformations
 import coil3.size.Scale
 import coil3.size.Size
 import coil3.transform.Transformation
+import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
@@ -75,6 +76,7 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvChip
+import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvSeekBar
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
@@ -102,8 +104,11 @@ private const val AudioAmbientRadiusPx = 12
 @Composable
 fun AudioPreview(
     name: String,
+    selectedPath: String,
     state: PreviewState,
     audio: AudioPlaybackState,
+    tracks: List<FileItem>,
+    onSelectTrack: (FileItem) -> Unit,
     actions: AudioPlayerActions,
 ) {
     val title = audio.title.ifBlank { name }
@@ -130,14 +135,17 @@ fun AudioPreview(
     var overlay by remember { mutableStateOf(AudioOverlay.None) }
     var showSleepTimer by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
     var pendingFocus by remember { mutableStateOf<FocusRequester?>(null) }
 
     val playFocus = remember { FocusRequester() }
     val coverFocus = remember { FocusRequester() }
     val lyricsButtonFocus = remember { FocusRequester() }
     val sleepTimerFocus = remember { FocusRequester() }
+    val queueFocus = remember { FocusRequester() }
 
-    val hasMedia = state.media != null
+    val hasMedia = state.media != null && !state.loading && state.error == null
+    val canOpenQueue = hasMedia && tracks.isNotEmpty()
     LaunchedEffect(hasMedia) { if (hasMedia) playFocus.requestFocus() }
     LaunchedEffect(overlay, showSleepTimer, showInfoDialog, pendingFocus) {
         if (overlay == AudioOverlay.None && !showSleepTimer && !showInfoDialog) {
@@ -161,7 +169,7 @@ fun AudioPreview(
     BackHandler(enabled = overlay == AudioOverlay.Lyrics) { closeOverlay(lyricsButtonFocus) }
 
     Box(Modifier.fillMaxSize().onTvMenuKey {
-        if (hasMedia && overlay == AudioOverlay.None) showSleepTimer = true
+        if (canOpenQueue && overlay == AudioOverlay.None) showQueue = true
     }.tvBackdrop()) {
         if (overlay == AudioOverlay.None) AudioAmbient(ambientArtwork)
         Column(
@@ -169,7 +177,16 @@ fun AudioPreview(
                 .fillMaxSize()
                 .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.lg),
         ) {
-            AudioTopBar(title = title, subtitle = subtitle, onBack = actions.onBack, onInfo = { showInfoDialog = true })
+            AudioTopBar(
+                title = title,
+                subtitle = subtitle,
+                queueFocus = queueFocus,
+                coverFocus = if (hasMedia) coverFocus else FocusRequester.Cancel,
+                canOpenQueue = canOpenQueue,
+                onBack = actions.onBack,
+                onOpenQueue = { showQueue = true },
+                onInfo = { showInfoDialog = true },
+            )
             when {
                 state.loading -> Box(
                     Modifier.weight(1f).fillMaxWidth(),
@@ -196,6 +213,7 @@ fun AudioPreview(
                     actions = actions,
                     playFocus = playFocus,
                     coverFocus = coverFocus,
+                    queueFocus = queueFocus,
                     lyricsButtonFocus = lyricsButtonFocus,
                     sleepTimerFocus = sleepTimerFocus,
                     onOpenCover = { overlay = AudioOverlay.Cover },
@@ -226,6 +244,12 @@ fun AudioPreview(
         }
     }
 
+    if (showQueue && canOpenQueue) {
+        MediaQueueMenu("选曲", tracks, selectedPath, TvIcons.Music, onDismiss = { showQueue = false }) { item ->
+            showQueue = false
+            if (item.handle.path != selectedPath) onSelectTrack(item)
+        }
+    }
     if (showSleepTimer) {
         SleepTimerDialog(
             remainingMs = audio.sleepTimerRemainingMs,
@@ -267,12 +291,15 @@ fun AudioPreview(
     }
 }
 
-/** 顶栏彻底去框：独立悬浮圆形返回与信息按钮 + 飘浮标题信息。 */
 @Composable
 private fun AudioTopBar(
     title: String,
     subtitle: String,
+    queueFocus: FocusRequester,
+    coverFocus: FocusRequester,
+    canOpenQueue: Boolean,
     onBack: () -> Unit,
+    onOpenQueue: () -> Unit,
     onInfo: () -> Unit,
 ) {
     val backFocus = remember { FocusRequester() }
@@ -286,7 +313,7 @@ private fun AudioTopBar(
             label = "返回",
             onClick = onBack,
             modifier = Modifier.focusRequester(backFocus).focusProperties {
-                right = infoFocus
+                right = queueFocus
             },
         )
         Spacer(Modifier.width(TvSpacing.lg))
@@ -310,11 +337,23 @@ private fun AudioTopBar(
         }
         Spacer(Modifier.width(TvSpacing.md))
         TvActionButton(
+            icon = TvIcons.List,
+            label = "选曲",
+            onClick = onOpenQueue,
+            enabled = canOpenQueue,
+            modifier = Modifier.focusRequester(queueFocus).focusProperties {
+                left = backFocus
+                right = infoFocus
+                down = coverFocus
+            },
+        )
+        Spacer(Modifier.width(TvSpacing.sm))
+        TvActionButton(
             icon = TvIcons.Info,
             label = "信息",
             onClick = onInfo,
             modifier = Modifier.focusRequester(infoFocus).focusProperties {
-                left = backFocus
+                left = queueFocus
                 right = FocusRequester.Cancel
             },
         )
@@ -361,6 +400,7 @@ private fun AudioBody(
     actions: AudioPlayerActions,
     playFocus: FocusRequester,
     coverFocus: FocusRequester,
+    queueFocus: FocusRequester,
     lyricsButtonFocus: FocusRequester,
     sleepTimerFocus: FocusRequester,
     onOpenCover: () -> Unit,
@@ -390,6 +430,7 @@ private fun AudioBody(
                     onOpen = onOpenCover,
                     focusRequester = coverFocus,
                     playFocusRequester = playFocus,
+                    queueFocusRequester = queueFocus,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f, matchHeightConstraintsFirst = true),
@@ -457,7 +498,6 @@ private fun AudioBody(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
                 ) {
-                    TvChip(text = audio.playMode.label)
                     if (timerMinutes > 0) {
                         TvChip(text = "定时 $timerMinutes 分", accent = true)
                     }
@@ -499,6 +539,7 @@ private fun AudioBody(
                         icon = playModeIcon(audio.playMode),
                         label = audio.playMode.label,
                         onClick = actions.onCyclePlayMode,
+                        labelMode = TvLabelMode.Always,
                         modifier = Modifier.focusProperties { up = seekFocus },
                     )
                     TvActionButton(
@@ -544,6 +585,7 @@ private fun CoverPane(
     onOpen: () -> Unit,
     focusRequester: FocusRequester,
     playFocusRequester: FocusRequester,
+    queueFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -568,7 +610,10 @@ private fun CoverPane(
             .clip(TvPanelShape)
             .onFocusChanged { focused = it.isFocused }
             .focusRequester(focusRequester)
-            .focusProperties { down = playFocusRequester }
+            .focusProperties {
+                up = queueFocusRequester
+                down = playFocusRequester
+            }
             .focusable()
             .tvClickable(
                 onClick = onOpen,

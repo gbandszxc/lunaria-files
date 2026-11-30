@@ -62,6 +62,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -930,7 +931,7 @@ fun VideoPreview(
         TvHintHost(hint, Modifier.align(Alignment.BottomCenter).padding(bottom = TvSpacing.xxl))
     }
     if (showEpisodes) {
-        VideoEpisodeMenu(videos, selectedPath, onDismiss = { showEpisodes = false }) { item ->
+        MediaQueueMenu("选集", videos, selectedPath, TvIcons.Film, onDismiss = { showEpisodes = false }) { item ->
             showEpisodes = false
             if (item.handle.path != selectedPath) onSelect(item)
         }
@@ -938,19 +939,21 @@ fun VideoPreview(
 }
 
 @Composable
-private fun VideoEpisodeMenu(
-    videos: List<FileItem>,
+internal fun MediaQueueMenu(
+    title: String,
+    entries: List<FileItem>,
     selectedPath: String,
+    itemIcon: ImageVector,
     onDismiss: () -> Unit,
     onSelect: (FileItem) -> Unit,
 ) {
-    val currentIndex = videos.indexOfFirst { it.handle.path == selectedPath }
+    val currentIndex = entries.indexOfFirst { it.handle.path == selectedPath }
     val initialFocusIndex = currentIndex.coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFocusIndex)
     val initialFocus = remember { FocusRequester() }
     TvMenu(expanded = true, onDismissRequest = onDismiss, width = 340.dp, slideFromStart = true) {
         Text(
-            text = "选集",
+            text = title,
             modifier = Modifier.padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
             color = TvColors.TextPrimary,
             style = TvType.sectionTitle,
@@ -961,9 +964,9 @@ private fun VideoEpisodeMenu(
             contentPadding = PaddingValues(TvSpacing.xs),
             verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
         ) {
-            itemsIndexed(videos, key = { _, item -> item.handle.path }) { index, item ->
+            itemsIndexed(entries, key = { _, item -> item.handle.path }) { index, item ->
                 TvMenuItem(
-                    icon = if (index == currentIndex) TvIcons.Check else TvIcons.Film,
+                    icon = if (index == currentIndex) TvIcons.Check else itemIcon,
                     label = item.name,
                     selected = index == currentIndex,
                     trailing = "当前".takeIf { index == currentIndex },
@@ -972,7 +975,7 @@ private fun VideoEpisodeMenu(
                         left = FocusRequester.Cancel
                         right = FocusRequester.Cancel
                         if (index == 0) up = FocusRequester.Cancel
-                        if (index == videos.lastIndex) down = FocusRequester.Cancel
+                        if (index == entries.lastIndex) down = FocusRequester.Cancel
                     },
                     focusRequester = initialFocus.takeIf { index == initialFocusIndex },
                     labelOverflow = TextOverflow.Ellipsis,

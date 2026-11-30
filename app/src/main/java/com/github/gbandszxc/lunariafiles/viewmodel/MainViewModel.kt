@@ -165,6 +165,22 @@ internal fun previewItems(items: List<FileItem>, sort: BrowserSort, selected: Fi
         if (it.any { item -> item.handle == selected.handle }) it else listOf(selected)
     }
 
+internal suspend fun mediaDirectoryItems(
+    source: FileSource,
+    selected: FileItem,
+    browserItems: List<FileItem>,
+    fallback: List<FileItem>,
+): List<FileItem> {
+    if (browserItems.any { it.handle == selected.handle }) return browserItems
+    return try {
+        source.list(selected.handle.path.substringBeforeLast('/', ""))
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        fallback
+    }
+}
+
 private fun compareFileNames(left: FileItem, right: FileItem): Int =
     left.name.lowercase(Locale.ROOT).compareTo(right.name.lowercase(Locale.ROOT))
 
@@ -820,14 +836,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         previewJob?.cancel()
         _state.update { it.copy(screen = screen, previewItems = items, preview = PreviewState(loading = true)) }
         previewJob = viewModelScope.launch {
-            val browserItems = _state.value.browser.items
-            val siblings = if (browserItems.any { it.handle == item.handle }) browserItems else try {
-                source.list(item.handle.path.substringBeforeLast('/', ""))
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                items
-            }
+            val siblings = mediaDirectoryItems(source, item, _state.value.browser.items, items)
             if (_state.value.screen == screen) {
                 _state.update { it.copy(previewItems = previewItems(siblings, it.browserSort, item)) }
             }
@@ -852,9 +861,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * 音频分支：立即展示播放器并开始播放，封面与歌词随后异步补齐。
-     */
     private fun prepareAudio(source: FileSource, item: FileItem, items: List<FileItem>) {
         recordFileOpen(item, source.title)
         val screen = Screen.AudioPreview(item.handle.sourceKey, item.handle.path, item.name)
@@ -867,16 +873,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         val media = StreamingMedia(source, item)
+        val current = _state.value
+        val browserItems = current.browser.items
+        // 跨目录搜索命中时先补齐队列，以免短音频播完时还无法续播下一首。
+        val loadingQueue = current.screen !is Screen.AudioPreview && browserItems.none { it.handle == item.handle }
         previewJob?.cancel()
+        val preview = PreviewState(media = media, lyricsLoading = true)
         _state.update {
             it.copy(
                 screen = screen,
                 previewItems = items,
-                preview = PreviewState(media = media, lyricsLoading = true),
+                preview = preview.copy(loading = loadingQueue),
             )
         }
-        ensureAudioController().load(media)
+        if (!loadingQueue) ensureAudioController().load(media)
         previewJob = viewModelScope.launch {
+            val siblings = mediaDirectoryItems(source, item, browserItems, items)
+            if (loadingQueue) {
+                if (_state.value.screen != screen) return@launch
+                _state.update { it.copy(previewItems = previewItems(siblings, it.browserSort, item), preview = preview) }
+                ensureAudioController().load(media)
+            }
             try {
                 val cover = thumbnails.thumbnailFile(source, item)
                 if (cover != null && _state.value.screen == screen) {
@@ -889,7 +906,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             // 歌词异常不写入 preview.error，按无歌词处理。
             val lyrics = try {
-                audioLyrics.load(source, item, companionFile(item, "lrc"))
+                val lrcName = "${item.name.substringBeforeLast('.', item.name)}.lrc"
+                audioLyrics.load(source, item, siblings.firstOrNull { it.name.equals(lrcName, ignoreCase = true) })
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -906,13 +924,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
-        }
-    }
-
-    private fun companionFile(item: FileItem, extension: String): FileItem? {
-        val base = item.name.substringBeforeLast('.', item.name)
-        return _state.value.browser.items.firstOrNull {
-            it.name.equals("$base.$extension", ignoreCase = true) && it.handle.path.substringBeforeLast('/', "") == item.handle.path.substringBeforeLast('/', "")
         }
     }
 

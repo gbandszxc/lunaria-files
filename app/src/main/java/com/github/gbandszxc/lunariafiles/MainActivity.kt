@@ -173,8 +173,11 @@ class MainActivity : ComponentActivity() {
                             is Screen.TextPreview -> TextPreview(screen.name, state.preview, viewModel::goBack)
                             is Screen.AudioPreview -> AudioPreview(
                                 name = screen.name,
+                                selectedPath = screen.path,
                                 state = state.preview,
                                 audio = audio,
+                                tracks = state.previewItems,
+                                onSelectTrack = viewModel::selectPreviewItem,
                                 actions = audioActions,
                             )
                             is Screen.VideoPreview -> VideoPreview(
