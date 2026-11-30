@@ -1,6 +1,7 @@
 package com.github.gbandszxc.lunariafiles.viewmodel
 
 import android.app.Application
+import android.content.Intent
 import com.github.gbandszxc.lunariafiles.data.ArchivePasswordRequired
 import com.github.gbandszxc.lunariafiles.data.FileArchives
 import com.github.gbandszxc.lunariafiles.data.FileHandle
@@ -9,6 +10,7 @@ import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.FileOperations
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.WritableFileSource
+import com.github.gbandszxc.lunariafiles.data.installAndroidPackage
 import com.github.gbandszxc.lunariafiles.data.isAtOrWithin
 import com.github.gbandszxc.lunariafiles.data.persistence.RecycleBinRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.RecycleCleanupService
@@ -34,7 +36,7 @@ internal data class FileManagementState(
 
 internal class FileManagement(
     private val scope: CoroutineScope,
-    app: Application,
+    private val app: Application,
     private val source: (String) -> WritableFileSource?,
     private val filesChanged: () -> Unit,
     private val showMessage: (String) -> Unit,
@@ -55,6 +57,9 @@ internal class FileManagement(
     fun canSelect(item: FileItem): Boolean =
         !item.isReparsePoint && source(item.handle.sourceKey)?.canModify(item.handle.path) == true
     fun canPaste(target: Screen.Browser): Boolean = source(target.sourceKey)?.location(target.path) != null
+
+    suspend fun installPackage(item: FileItem, confirm: (Intent) -> Unit): Int =
+        installAndroidPackage(app, requireSource(item), item, confirm)
 
     fun addToClipboard(items: List<FileItem>, cut: Boolean) {
         val added = topLevelItems(items.filter(::canSelect)).map { ClipboardFile(it, cut) }

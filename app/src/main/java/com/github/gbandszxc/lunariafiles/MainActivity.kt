@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
@@ -37,7 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.data.UnsupportedPackageContents
 import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
 import com.github.gbandszxc.lunariafiles.domain.FileSourceImageFetcher
 import com.github.gbandszxc.lunariafiles.domain.ImageModelKeyer
@@ -66,8 +70,11 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
 import com.github.gbandszxc.lunariafiles.viewmodel.Screen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel by viewModels<MainViewModel>()
@@ -75,6 +82,8 @@ class MainActivity : ComponentActivity() {
     private var lastBackPressedAt = 0L
     private var localAccessPrompt by mutableStateOf(false)
     private var pendingLocalAction: (() -> Unit)? = null
+    private var pendingPackageInstall: FileItem? = null
+    private var packageInstallJob: Job? = null
 
     /** Activity 级一次性提示（退出确认等），由 Compose 中的 TvHintHost 展示。 */
     private val uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -87,6 +96,12 @@ class MainActivity : ComponentActivity() {
     }
     private val fileAccessSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         finishLocalAccessRequest()
+    }
+    private val packageInstallSettings = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val item = pendingPackageInstall ?: return@registerForActivityResult
+        pendingPackageInstall = null
+        if (canInstallPackages()) startPackageInstall(item)
+        else uiMessages.tryEmit("请允许 Lunaria Files 安装未知应用后重试")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -195,6 +210,7 @@ class MainActivity : ComponentActivity() {
                                             managementTarget = screen,
                                             recycleLocal = fileState.recycleSettings.retainDeletedFiles,
                                             onLocalAccess = ::withLocalAccess,
+                                            onInstallPackage = ::requestPackageInstall,
                                         )
                                     }
                                 } else if (screen == Screen.RecycleBin) {
@@ -317,6 +333,51 @@ class MainActivity : ComponentActivity() {
         } else {
             pendingLocalAction = action
             localAccessPrompt = true
+        }
+    }
+
+    private fun canInstallPackages(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+
+    private fun requestPackageInstall(item: FileItem) {
+        if (packageInstallJob?.isActive == true || pendingPackageInstall != null) return
+        if (canInstallPackages()) {
+            startPackageInstall(item)
+        } else {
+            pendingPackageInstall = item
+            try {
+                packageInstallSettings.launch(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()),
+                )
+            } catch (_: ActivityNotFoundException) {
+                pendingPackageInstall = null
+                uiMessages.tryEmit("此设备无法打开安装权限设置")
+            }
+        }
+    }
+
+    private fun startPackageInstall(item: FileItem) {
+        packageInstallJob = lifecycleScope.launch {
+            uiMessages.tryEmit("正在准备安装包…")
+            val message = try {
+                when (viewModel.fileManagement.installPackage(item) { startActivity(it) }) {
+                    PackageInstaller.STATUS_SUCCESS -> "安装成功"
+                    PackageInstaller.STATUS_FAILURE_ABORTED -> "已取消安装"
+                    PackageInstaller.STATUS_FAILURE_INVALID -> "安装包无效，请检查 APK 或分包是否完整"
+                    PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "安装包与当前设备不兼容"
+                    PackageInstaller.STATUS_FAILURE_CONFLICT -> "安装包与已安装的应用冲突"
+                    PackageInstaller.STATUS_FAILURE_STORAGE -> "存储空间不足，无法安装"
+                    PackageInstaller.STATUS_FAILURE_BLOCKED -> "系统阻止了安装，请检查安装权限"
+                    else -> "安装失败，请检查安装包后重试"
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: UnsupportedPackageContents) {
+                error.message.orEmpty()
+            } catch (_: Exception) {
+                "无法读取安装包或启动系统安装器"
+            }
+            uiMessages.tryEmit(message)
         }
     }
 

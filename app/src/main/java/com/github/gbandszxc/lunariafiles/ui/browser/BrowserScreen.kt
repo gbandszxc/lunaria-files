@@ -93,6 +93,7 @@ import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.data.isAndroidPackage
 import com.github.gbandszxc.lunariafiles.data.isArchive
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.Formatters
@@ -166,6 +167,7 @@ internal fun BrowserScreen(
     managementTarget: Screen.Browser? = null,
     recycleLocal: Boolean = true,
     onLocalAccess: (Boolean, () -> Unit) -> Unit = { _, action -> action() },
+    onInstallPackage: ((FileItem) -> Unit)? = null,
 ) {
     var contextMenuItem by remember { mutableStateOf<FileItem?>(null) }
     var fileInfoItem by remember { mutableStateOf<FileItem?>(null) }
@@ -447,6 +449,13 @@ internal fun BrowserScreen(
         val chosen = if (selection.isEmpty()) listOf(target) else selectableItems.filter { it.handle in selection }
         val options = buildList {
             add(FileMenuAction("文件信息", TvIcons.Info) { fileInfoItem = target })
+            if (onInstallPackage != null && target.isAndroidPackage() &&
+                (selection.isEmpty() || selection.size == 1 && target.handle in selection) && rangeStart == null
+            ) {
+                add(FileMenuAction("安装", TvIcons.Archive) {
+                    onLocalAccess(target.handle.sourceKind == SourceKind.Local) { onInstallPackage(target) }
+                })
+            }
             if (management != null && managementTarget != null && target in selectableItems && chosen.isNotEmpty()) {
                 add(FileMenuAction(if (target.handle in selection) "取消选中" else "选中", TvIcons.Check) { toggleItem(target) })
                 add(FileMenuAction("全选", TvIcons.List) {
