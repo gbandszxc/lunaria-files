@@ -476,27 +476,25 @@ private fun BrowserPathBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
-        if (canNavigateUp) {
-            TvActionButton(
-                icon = TvIcons.ArrowLeft,
-                label = "返回上级",
-                onClick = onNavigateUp,
-                compact = true,
-                labelMode = TvLabelMode.Never,
-                modifier = Modifier
-                    .focusRequester(navigation.back)
-                    .focusProperties {
-                        up = navigation.topBarTarget
-                        down = navigation.contentTarget
-                        left = FocusRequester.Cancel
-                        right = navigation.path
-                    }
-                    .onFocusChanged { if (it.isFocused) navigation.focusPathBar() },
-            )
-        }
+        TvActionButton(
+            icon = TvIcons.ArrowLeft,
+            label = "返回上级",
+            onClick = onNavigateUp,
+            enabled = canNavigateUp,
+            compact = true,
+            labelMode = TvLabelMode.Never,
+            modifier = Modifier
+                .focusRequester(navigation.back)
+                .focusProperties {
+                    up = navigation.topBarTarget
+                    down = navigation.contentTarget
+                    left = FocusRequester.Cancel
+                    right = navigation.path
+                }
+                .onFocusChanged { if (it.isFocused) navigation.focusPathBar() },
+        )
         BreadcrumbPathField(
             path = path,
-            canNavigateUp = canNavigateUp,
             navigation = navigation,
             onOpenPath = onOpenPath,
             modifier = Modifier.weight(1f),
@@ -523,7 +521,6 @@ private fun BrowserPathBar(
 @Composable
 private fun BreadcrumbPathField(
     path: String,
-    canNavigateUp: Boolean,
     navigation: MainFocusNavigation,
     onOpenPath: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -563,8 +560,6 @@ private fun BreadcrumbPathField(
         }
     }
 
-    val leftTarget = if (canNavigateUp) navigation.back else FocusRequester.Cancel
-
     Box(
         modifier = modifier
             .height(TvSizes.pathBar)
@@ -583,7 +578,7 @@ private fun BreadcrumbPathField(
             .focusProperties {
                 up = navigation.topBarTarget
                 down = navigation.contentTarget
-                left = leftTarget
+                left = navigation.back
                 right = FocusRequester.Cancel
             }
             .onFocusChanged {
@@ -631,7 +626,7 @@ private fun BreadcrumbPathField(
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when (event.key) {
                                 Key.DirectionLeft ->
-                                    if (enteredPath.selection.min <= 0 && canNavigateUp) {
+                                    if (enteredPath.selection.min <= 0) {
                                         navigation.back.requestFocus()
                                         true
                                     } else {

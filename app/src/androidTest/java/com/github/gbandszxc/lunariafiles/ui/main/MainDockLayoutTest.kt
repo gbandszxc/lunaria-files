@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -136,6 +137,19 @@ class MainDockLayoutTest {
         composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.onNodeWithContentDescription("本机").assertIsFocused()
+    }
+
+    @Test
+    fun rootUpButtonStaysVisibleAndDoesNotNavigate() {
+        var navigations = 0
+        setBrowserContent(path = "", canNavigateUp = false, onNavigateUp = { navigations++ })
+        pressKey(KeyEvent.KEYCODE_DPAD_UP)
+        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.onNodeWithContentDescription("返回上级").assertIsFocused().assertIsNotEnabled()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(0, navigations) }
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
     }
 
     @Test
