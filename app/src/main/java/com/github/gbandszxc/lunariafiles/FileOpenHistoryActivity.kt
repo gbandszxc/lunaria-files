@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -153,8 +153,10 @@ private fun FileOpenHistoryScreen(entries: List<FileOpenHistoryEntry>?, onBack: 
         } else {
             key(category, page) {
                 LazyColumn(Modifier.fillMaxWidth()) {
-                    items(filtered.drop(page * HistoryPageSize).take(HistoryPageSize), key = { it.id }) { entry ->
-                        HistoryRow(entry)
+                    itemsIndexed(filtered.drop(page * HistoryPageSize).take(HistoryPageSize), key = { _, entry -> entry.id }) { index, entry ->
+                        HistoryRow(entry, Modifier.focusProperties {
+                            if (index == 0) up = categoryFocus
+                        })
                     }
                 }
             }
@@ -163,13 +165,13 @@ private fun FileOpenHistoryScreen(entries: List<FileOpenHistoryEntry>?, onBack: 
 }
 
 @Composable
-private fun HistoryRow(entry: FileOpenHistoryEntry) {
+private fun HistoryRow(entry: FileOpenHistoryEntry, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
     val timestamp = remember(entry.openedAtMillis) {
         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.openedAtMillis))
     }
     Column(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
             .tvLuminousFocus(
                 shape = TvControlShape,
                 focused = focused,

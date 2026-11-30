@@ -207,7 +207,12 @@ private fun PreviewControlsVisibility(
 }
 
 @Composable
-private fun PreviewErrorPanel(message: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
+private fun PreviewErrorPanel(
+    message: String,
+    modifier: Modifier = Modifier,
+    onInfo: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
+) {
     Column(
         modifier = modifier
             .tvLiquidGlass(TvPanelShape, TvColors.GlassOverlay, elevationShadow = true)
@@ -229,16 +234,30 @@ private fun PreviewErrorPanel(message: String, modifier: Modifier = Modifier, on
         )
         if (onRetry != null) {
             val retryFocus = remember { FocusRequester() }
+            val infoFocus = remember { FocusRequester() }
             LaunchedEffect(retryFocus) { retryFocus.requestFocus() }
-            TvActionButton(
-                icon = TvIcons.RefreshCw,
-                label = "重试",
-                onClick = onRetry,
-                labelMode = TvLabelMode.Always,
-                tone = TvActionTone.Primary,
-                contentDescription = "重试",
-                modifier = Modifier.focusRequester(retryFocus),
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.md)) {
+                TvActionButton(
+                    icon = TvIcons.RefreshCw,
+                    label = "重试",
+                    onClick = onRetry,
+                    labelMode = TvLabelMode.Always,
+                    tone = TvActionTone.Primary,
+                    contentDescription = "重试",
+                    modifier = Modifier.focusRequester(retryFocus).focusProperties {
+                        if (onInfo != null) right = infoFocus
+                    },
+                )
+                if (onInfo != null) {
+                    TvActionButton(
+                        icon = TvIcons.Info,
+                        label = "信息",
+                        onClick = onInfo,
+                        labelMode = TvLabelMode.Always,
+                        modifier = Modifier.focusRequester(infoFocus).focusProperties { left = retryFocus },
+                    )
+                }
+            }
         }
     }
 }
@@ -289,13 +308,17 @@ fun ImageViewer(
     val imageInfoFocus = remember { FocusRequester() }
     val filmstripState = rememberLazyListState()
     val selectedFilmIndex = remember(images, selectedPath) { images.indexOfFirst { it.handle.path == selectedPath } }
+    val filmstripFocus = if (selectedFilmIndex >= 0) selectedFilmFocusRequester else FocusRequester.Cancel
     val placeholder = images.getOrNull(selectedFilmIndex)?.let { thumbnails[MainViewModel.thumbKey(it)] }
 
     LaunchedEffect(controlsVisible, loadFailed) {
         if (!controlsVisible && !loadFailed) viewerFocusRequester.requestFocus()
     }
     LaunchedEffect(controlsVisible, selectedFilmIndex) {
-        if (controlsVisible && selectedFilmIndex >= 0 && filmstripState.layoutInfo.visibleItemsInfo.none { it.index == selectedFilmIndex }) {
+        if (!controlsVisible) return@LaunchedEffect
+        if (selectedFilmIndex < 0) {
+            imageBackFocus.requestFocus()
+        } else if (filmstripState.layoutInfo.visibleItemsInfo.none { it.index == selectedFilmIndex }) {
             filmstripState.scrollToItem(selectedFilmIndex)
         }
     }
@@ -329,7 +352,7 @@ fun ImageViewer(
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .onTvMenuKey { if (state.image != null) showInfoDialog = true }
-            .focusRequester(viewerFocusRequester).focusable()
+            .focusRequester(viewerFocusRequester)
             .onPreviewKeyEvent { event ->
                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                 when {
@@ -347,14 +370,10 @@ fun ImageViewer(
                         controlsVisible = false
                         true
                     }
-                    event.type == KeyEventType.KeyDown && controlsVisible && event.key == Key.DirectionDown &&
-                        filmstripState.layoutInfo.visibleItemsInfo.any { it.index == selectedFilmIndex } -> {
-                        selectedFilmFocusRequester.requestFocus()
-                        true
-                    }
                     else -> false
                 }
-            },
+            }
+            .focusable(),
     ) {
         if (!loaded && placeholder != null) {
             AsyncImage(model = placeholder, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -385,7 +404,9 @@ fun ImageViewer(
                 },
         )
         if (loadFailed) {
-            PreviewErrorPanel("图片加载失败", Modifier.align(Alignment.Center)) { retryAttempt++ }
+            PreviewErrorPanel("图片加载失败", Modifier.align(Alignment.Center), onInfo = { showInfoDialog = true }) {
+                retryAttempt++
+            }
         }
         PreviewControlsVisibility(visible = controlsVisible) {
             Column(Modifier.fillMaxSize()) {
@@ -411,6 +432,7 @@ fun ImageViewer(
                             left = FocusRequester.Cancel
                             right = imageInfoFocus
                             up = FocusRequester.Cancel
+                            down = filmstripFocus
                         },
                     )
                     Spacer(Modifier.width(TvSpacing.lg))
@@ -433,6 +455,7 @@ fun ImageViewer(
                             left = imageBackFocus
                             right = FocusRequester.Cancel
                             up = FocusRequester.Cancel
+                            down = filmstripFocus
                         },
                     )
                 }
@@ -461,6 +484,7 @@ fun ImageViewer(
                                 thumbnail = thumbnails[MainViewModel.thumbKey(item)],
                                 selected = item.handle.path == selectedPath,
                                 focusRequester = if (item.handle.path == selectedPath) selectedFilmFocusRequester else null,
+                                infoFocus = imageInfoFocus,
                                 onSelect = { onSelect(item) },
                             )
                         }
@@ -487,6 +511,7 @@ private fun ImageFilmstripItem(
     thumbnail: java.io.File?,
     selected: Boolean,
     focusRequester: FocusRequester?,
+    infoFocus: FocusRequester,
     onSelect: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -509,6 +534,7 @@ private fun ImageFilmstripItem(
             .clip(TvControlShape)
             .onFocusChanged { focused = it.isFocused }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .focusProperties { up = infoFocus }
             .focusable()
             .tvClickable(onClick = onSelect)
             .semantics { contentDescription = item.name },
@@ -824,6 +850,9 @@ fun VideoPreview(
     var showEpisodes by remember(selectedPath) { mutableStateOf(false) }
     val hint = key(selectedPath) { rememberTvHintState() }
     val loadingFocus = remember { FocusRequester() }
+    val fallbackEpisodeFocus = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
+    val showFallbackEpisodeButton = videos.isNotEmpty() && (state.loading || state.error != null || state.media == null)
 
     fun confirmExit() {
         val now = SystemClock.elapsedRealtime()
@@ -850,10 +879,15 @@ fun VideoPreview(
                 Modifier.fillMaxSize().background(Color.Black).focusRequester(loadingFocus).focusable(),
                 contentAlignment = Alignment.Center,
             ) {
-                LaunchedEffect(Unit) { loadingFocus.requestFocus() }
                 TvSpinner(size = PreviewSpinnerSize)
             }
-            state.error != null -> VideoErrorPanel(message = state.error, onBack = ::confirmExit, onRetry = onRetry)
+            state.error != null -> VideoErrorPanel(
+                message = state.error,
+                retryFocus = retryFocus,
+                episodesFocus = if (showFallbackEpisodeButton) fallbackEpisodeFocus else FocusRequester.Cancel,
+                onBack = ::confirmExit,
+                onRetry = onRetry,
+            )
             state.media != null -> VideoPlayer(
                 name = name,
                 media = state.media,
@@ -869,6 +903,28 @@ fun VideoPreview(
             )
             else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 PreviewErrorPanel("没有可用的视频")
+            }
+        }
+        if (showFallbackEpisodeButton) {
+            TvActionButton(
+                icon = TvIcons.List,
+                label = "选集",
+                onClick = ::openEpisodes,
+                labelMode = TvLabelMode.Always,
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md)
+                    .focusRequester(fallbackEpisodeFocus)
+                    .focusProperties {
+                        down = if (!state.loading && state.error != null) retryFocus else FocusRequester.Cancel
+                    },
+            )
+        }
+        LaunchedEffect(state.loading, state.error, showFallbackEpisodeButton) {
+            when {
+                !state.loading && state.error != null -> retryFocus.requestFocus()
+                showFallbackEpisodeButton -> fallbackEpisodeFocus.requestFocus()
+                state.loading -> loadingFocus.requestFocus()
+                else -> Unit
             }
         }
         TvHintHost(hint, Modifier.align(Alignment.BottomCenter).padding(bottom = TvSpacing.xxl))
@@ -933,10 +989,14 @@ private fun VideoEpisodeMenu(
 }
 
 @Composable
-private fun VideoErrorPanel(message: String, onBack: () -> Unit, onRetry: () -> Unit) {
-    val retryFocus = remember { FocusRequester() }
+private fun VideoErrorPanel(
+    message: String,
+    retryFocus: FocusRequester,
+    episodesFocus: FocusRequester,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+) {
     val backFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { retryFocus.requestFocus() }
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier
@@ -968,7 +1028,7 @@ private fun VideoErrorPanel(message: String, onBack: () -> Unit, onRetry: () -> 
                     modifier = Modifier.focusRequester(retryFocus).focusProperties {
                         left = FocusRequester.Cancel
                         right = backFocus
-                        up = FocusRequester.Cancel
+                        up = episodesFocus
                         down = FocusRequester.Cancel
                     },
                 )
@@ -981,7 +1041,7 @@ private fun VideoErrorPanel(message: String, onBack: () -> Unit, onRetry: () -> 
                     modifier = Modifier.focusRequester(backFocus).focusProperties {
                         left = retryFocus
                         right = FocusRequester.Cancel
-                        up = FocusRequester.Cancel
+                        up = episodesFocus
                         down = FocusRequester.Cancel
                     },
                 )

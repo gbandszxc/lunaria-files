@@ -90,6 +90,37 @@ class MainDockLayoutTest {
         pressKey(KeyEvent.KEYCODE_MENU)
         composeRule.onNodeWithContentDescription("刷新目录").assertDoesNotExist()
         refresh.assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        val quickActions = composeRule.onNodeWithContentDescription("快捷操作")
+        quickActions.assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_ENTER)
+        composeRule.onNodeWithContentDescription("刷新目录").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_BACK)
+        quickActions.assertIsFocused()
+    }
+
+    @Test
+    fun fileActionsInPathBarOpenInfoForLastFocusedGridItemUsingEnter() {
+        setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false, itemCount = 3)
+        val secondItem = composeRule.onNode(hasText("folder-1") and hasClickAction())
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        secondItem.assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_UP)
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        val actions = composeRule.onNodeWithContentDescription("文件操作")
+        actions.assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_ENTER)
+        composeRule.onNodeWithContentDescription("文件信息").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_ENTER)
+        composeRule.onNodeWithTag("file-info-content").assertExists()
+        composeRule.onNode(hasText("folder-1") and hasAnyAncestor(hasTestTag("file-info-content"))).assertExists()
+        pressKey(KeyEvent.KEYCODE_BACK)
+        actions.assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        secondItem.assertIsFocused()
     }
 
     @Test
@@ -126,6 +157,8 @@ class MainDockLayoutTest {
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("网络").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("快捷操作").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("切换为列表视图").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
@@ -139,7 +172,6 @@ class MainDockLayoutTest {
         composeRule.onNodeWithContentDescription("历史").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("设置").assertIsFocused()
-
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
@@ -177,6 +209,10 @@ class MainDockLayoutTest {
         composeRule.onNode(hasText("去配置") and hasClickAction()).assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.onNodeWithContentDescription("网络").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("快捷操作").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_ENTER)
+        composeRule.onNodeWithContentDescription("管理连接").assertIsFocused()
     }
 
     @Test

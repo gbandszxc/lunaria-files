@@ -51,10 +51,11 @@ class VideoPreviewRemoteTest {
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithContentDescription(episodes[40].name).assertIsFocused()
         pressKey(KeyEvent.KEYCODE_BACK)
-        composeRule.onNodeWithText("选集").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription(current.name).assertDoesNotExist()
         composeRule.onNodeWithText("再按一次返回退出播放").assertDoesNotExist()
 
-        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("选集").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_ENTER)
         composeRule.onNodeWithContentDescription(current.name).assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -65,6 +66,32 @@ class VideoPreviewRemoteTest {
         composeRule.runOnIdle { assertEquals(0, exits) }
         pressKey(KeyEvent.KEYCODE_BACK)
         composeRule.runOnIdle { assertEquals(1, exits) }
+    }
+
+    @Test
+    fun errorScreenOffersEpisodeSelectionWithUpAndEnter() {
+        val video = FileItem("episode.mp4", FileHandle("local", SourceKind.Local, "episode.mp4"), FileKind.Video, null, null)
+        composeRule.setContent {
+            TvTheme {
+                VideoPreview(
+                    name = video.name,
+                    selectedPath = video.handle.path,
+                    state = PreviewState(error = "无法准备视频"),
+                    videos = listOf(video),
+                    onPrevious = {},
+                    onNext = {},
+                    onSelect = {},
+                    onBack = {},
+                    onRetry = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("重试").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_UP)
+        composeRule.onNodeWithContentDescription("选集").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_ENTER)
+        composeRule.onNodeWithContentDescription(video.name).assertIsFocused()
     }
 
     private fun pressKey(keyCode: Int) {
