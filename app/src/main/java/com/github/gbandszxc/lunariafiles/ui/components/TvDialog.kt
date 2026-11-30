@@ -45,6 +45,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -80,6 +81,7 @@ fun TvDialog(
     width: Dp = 460.dp,
     dismissible: Boolean = true,
     titleTrailing: (@Composable () -> Unit)? = null,
+    titleMaxLines: Int = Int.MAX_VALUE,
     onPreviewKeyEvent: ((KeyEvent) -> Boolean)? = null,
     content: @Composable ColumnScope.() -> Unit,
     actions: @Composable RowScope.() -> Unit,
@@ -105,6 +107,7 @@ fun TvDialog(
                 icon = icon,
                 width = width,
                 titleTrailing = titleTrailing,
+                titleMaxLines = titleMaxLines,
                 previewKeyHandler = onPreviewKeyEvent,
                 content = content,
                 actions = actions,
@@ -216,6 +219,7 @@ private fun DialogPanel(
     icon: ImageVector?,
     width: Dp,
     titleTrailing: (@Composable () -> Unit)?,
+    titleMaxLines: Int,
     previewKeyHandler: ((KeyEvent) -> Boolean)?,
     content: @Composable ColumnScope.() -> Unit,
     actions: @Composable RowScope.() -> Unit,
@@ -288,13 +292,13 @@ private fun DialogPanel(
                 }
                 Text(
                     text = title,
+                    modifier = if (titleTrailing == null) Modifier else Modifier.weight(1f),
                     color = TvColors.TextPrimary,
                     style = TvType.sectionTitle,
+                    maxLines = titleMaxLines,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                if (titleTrailing != null) {
-                    Spacer(Modifier.weight(1f))
-                    titleTrailing()
-                }
+                titleTrailing?.invoke()
             }
             Spacer(Modifier.height(14.dp))
             Column(

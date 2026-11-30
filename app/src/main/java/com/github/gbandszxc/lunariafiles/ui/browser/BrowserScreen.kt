@@ -503,8 +503,9 @@ internal fun BrowserScreen(
             }
             if (isScrolledDown) add(FileMenuAction("回到顶部", TvIcons.ArrowUpToLine, ::triggerScrollToTop))
         }
-        val title = if (selection.isEmpty()) "操作" else "已选 ${selection.size} 项"
-        FileActionsDialog(title, options) { contextMenuItem = null }
+        FileActionsDialog(target.name, options, icon = fileKindIcon(target.kind), selectionCount = selection.size) {
+            contextMenuItem = null
+        }
     }
 
     confirmation?.let { FileConfirmationDialog(it) { confirmation = null } }

@@ -62,36 +62,55 @@ internal fun FileActionsDialog(
     title: String,
     options: List<FileMenuAction>,
     description: String? = null,
+    icon: ImageVector = TvIcons.Folder,
+    selectionCount: Int = 0,
     onDismiss: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
-    TvDialog(true, onDismiss, title, icon = TvIcons.Folder, width = 460.dp, content = {
-        Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()).padding(vertical = TvSpacing.xs),
-            verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
-        ) {
-            if (description != null) {
-                Text(description, color = TvColors.TextSecondary, style = TvType.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            options.chunked(2).forEachIndexed { row, pair ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
-                    pair.forEachIndexed { column, action ->
-                        TvMenuItem(
-                            icon = action.icon,
-                            label = action.label,
-                            focusRequester = first.takeIf { row == 0 && column == 0 },
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                onDismiss()
-                                action.run()
-                            },
-                        )
+    TvDialog(
+        visible = true,
+        onDismissRequest = onDismiss,
+        title = title,
+        icon = icon,
+        titleMaxLines = 2,
+        titleTrailing = if (selectionCount > 0) {
+            { Text("已选 $selectionCount 项", color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1) }
+        } else null,
+        content = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(vertical = TvSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+            ) {
+                if (description != null) {
+                    Text(
+                        text = description,
+                        color = TvColors.TextSecondary,
+                        style = TvType.body,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                options.chunked(2).forEachIndexed { row, pair ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
+                        pair.forEachIndexed { column, action ->
+                            TvMenuItem(
+                                icon = action.icon,
+                                label = action.label,
+                                focusRequester = first.takeIf { row == 0 && column == 0 },
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onDismiss()
+                                    action.run()
+                                },
+                            )
+                        }
                     }
                 }
             }
-        }
-        LaunchedEffect(Unit) { first.requestFocus() }
-    }, actions = { FileCancelButton(onDismiss) })
+            LaunchedEffect(Unit) { first.requestFocus() }
+        },
+        actions = { FileCancelButton(onDismiss) },
+    )
 }
 
 @Composable
