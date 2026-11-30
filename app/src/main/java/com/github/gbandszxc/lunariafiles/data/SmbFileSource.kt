@@ -173,7 +173,7 @@ internal fun smbServerShareItems(
     .sortedBy { it.name.lowercase() }
     .toList()
 
-class SmbFileSource(private val info: SmbConnectionInfo) : FileSource, AutoCloseable {
+class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, AutoCloseable {
     override val key = "smb:${info.id}"
     override val kind = SourceKind.Smb
     override val title = info.name
@@ -202,7 +202,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : FileSource, AutoClose
                 withShare(shareName) { lease ->
                     generation = lease.generation
                     lease.share.list(relativePath)
-                        .filterNot { it.fileName == "." || it.fileName == ".." }
+                        .filterNot { it.fileName == "." || it.fileName == ".." || it.fileName.startsWith(FileStagePrefix) }
                         .map { entry ->
                             val isDirectory = (entry.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value) != 0L
                             val childPath = join(path, entry.fileName)
@@ -212,6 +212,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : FileSource, AutoClose
                                 kind = FileTypeDetector.detect(entry.fileName, isDirectory),
                                 size = if (isDirectory) null else entry.endOfFile,
                                 modifiedAtMillis = entry.lastWriteTime.toEpochMillis(),
+                                    isReparsePoint = (entry.fileAttributes and FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.value) != 0L,
                             )
                         }
                         .sortedWith(compareBy<FileItem> { it.kind != FileKind.Directory }.thenBy { it.name.lowercase() })
@@ -249,8 +250,61 @@ class SmbFileSource(private val info: SmbConnectionInfo) : FileSource, AutoClose
 
     override suspend fun openStream(path: String): InputStream = openStream(path, null)
 
-    override suspend fun openStream(path: String, sizeHint: Long?): InputStream {
-        val stream = SmbInputStream(path, sizeHint, currentCoroutineContext()[Job])
+    override fun location(path: String): FileLocation? {
+        if (info.share.isBlank() && path.isBlank()) return null
+        val (share, relative) = resolveSmbSharePath(info.share, path)
+        return FileLocation("${info.host.lowercase()}:${info.port}/${share.lowercase()}", relative.lowercase())
+    }
+
+    override suspend fun exists(path: String): Boolean = atWritablePath(path) { share, relative ->
+        try {
+            share.getFileInformation(relative)
+            true
+        } catch (error: SMBApiException) {
+            when (error.status) {
+                NtStatus.STATUS_NO_SUCH_FILE, NtStatus.STATUS_OBJECT_NAME_NOT_FOUND, NtStatus.STATUS_OBJECT_PATH_NOT_FOUND -> false
+                else -> throw error
+            }
+        }
+    }
+
+    override suspend fun createDirectory(path: String) = atWritablePath(path, DiskShare::mkdir)
+
+    override suspend fun writeNew(path: String, write: suspend (OutputStream) -> Unit) = withContext(Dispatchers.IO) {
+        val file = atWritablePath(path) { share, relative ->
+            share.openFile(relative, EnumSet.of(AccessMask.GENERIC_WRITE), null,
+                SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_CREATE, null)
+        }
+        file.use { it.outputStream.buffered(64 * 1024).use { output -> write(output) } }
+    }
+
+    override suspend fun move(from: String, to: String) = atWritablePath(from) { share, relative ->
+        require(canModify(to) && location(from)?.volume == location(to)?.volume) { "无法跨共享目录直接移动" }
+        val target = resolveSmbSharePath(info.share, to).second.replace('/', '\\')
+        share.open(relative, EnumSet.of(AccessMask.DELETE), null, SMB2ShareAccess.ALL,
+            SMB2CreateDisposition.FILE_OPEN, null).use { it.rename(target, false) }
+    }
+
+    override suspend fun delete(path: String, directory: Boolean) = atWritablePath(path) { share, relative ->
+        if (directory) share.rmdir(relative, false) else share.rm(relative)
+    }
+
+    private suspend fun <T> atWritablePath(path: String, action: (DiskShare, String) -> T): T = withContext(Dispatchers.IO) {
+        require(canModify(path)) { "无法修改共享根目录" }
+        val (shareName, relative) = resolveSmbSharePath(info.share, path)
+        val lease = resources.acquire()
+        try {
+            action(connectDiskShare(lease.value.session, shareName), relative.replace('/', '\\'))
+        } catch (error: Exception) {
+            if (isRetryableSmbFailure(error)) resources.invalidate(lease.generation)
+            throwSmbFailure(error)
+        }
+    }
+
+    override suspend fun openStream(path: String, sizeHint: Long?): InputStream = openStream(path, sizeHint, null)
+
+    private suspend fun openStream(path: String, sizeHint: Long?, length: Long?): InputStream {
+        val stream = SmbInputStream(path, sizeHint, length, currentCoroutineContext()[Job])
         return try {
             // Open on the fetch dispatcher before Coil enters its interruptible decoder.
             withContext(Dispatchers.IO) { stream.open() }
@@ -261,6 +315,25 @@ class SmbFileSource(private val info: SmbConnectionInfo) : FileSource, AutoClose
         }
     }
 
+    internal suspend fun copyFileContents(path: String, expectedSize: Long?, output: OutputStream): Long =
+        withContext(Dispatchers.IO) {
+            val (shareName, relative) = resolveSmbSharePath(info.share, path)
+            fun stat() = withShare(shareName) { it.share.getFileInformation(relative) }
+            val before = stat()
+            val size = before.standardInformation.endOfFile
+            if (expectedSize != null && size != expectedSize) throw EOFException("SMB 文件大小已发生变化")
+            val coroutine = currentCoroutineContext()
+            val copied = openStream(path, size, size).use { input ->
+                copyStreamCancellable(input, output, READ_AHEAD_CHUNK_BYTES, coroutine::ensureActive)
+            }
+            val after = stat()
+            if (copied != size || after.standardInformation.endOfFile != size ||
+                after.basicInformation.lastWriteTime != before.basicInformation.lastWriteTime) {
+                throw EOFException("SMB 文件在读取期间发生变化")
+            }
+            size
+        }
+
     override suspend fun copyTo(path: String, target: File) = withContext(Dispatchers.IO) {
         if (target.exists() && target.length() > 0L) return@withContext
         val parent = requireNotNull(target.parentFile) { "缓存文件缺少父目录" }.also { it.mkdirs() }
@@ -268,17 +341,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : FileSource, AutoClose
         val started = System.nanoTime()
         var copiedBytes = 0L
         try {
-            val (shareName, relativePath) = resolveSmbSharePath(info.share, path)
-            val fileSize = withShare(shareName) { lease ->
-                lease.share.getFileInformation(relativePath).standardInformation.endOfFile
-            }
-            val coroutine = currentCoroutineContext()
-            openStream(path, fileSize).use { input ->
-                partial.outputStream().use { output ->
-                    copiedBytes = copyStreamCancellable(input, output, READ_AHEAD_CHUNK_BYTES, coroutine::ensureActive)
-                }
-            }
-            if (copiedBytes != fileSize) throw EOFException("SMB 文件大小在读取期间发生变化")
+            partial.outputStream().use { output -> copiedBytes = copyFileContents(path, null, output) }
             check(commitCacheFile(partial, target)) { "无法提交缓存文件：${target.name}" }
         } finally {
             partial.delete()
@@ -394,7 +457,12 @@ class SmbFileSource(private val info: SmbConnectionInfo) : FileSource, AutoClose
         .filter { it.isNotBlank() }
         .joinToString("/")
 
-    private inner class SmbInputStream(private val path: String, sizeHint: Long?, private val job: Job?) : InputStream() {
+    private inner class SmbInputStream(
+        private val path: String,
+        sizeHint: Long?,
+        private val length: Long?,
+        private val job: Job?,
+    ) : InputStream() {
         private val readAheadEnd = sizeHint?.takeIf { it >= READ_AHEAD_MIN_BYTES } ?: 0L
         private val pending = ArrayDeque<PendingRead>()
         private var opened: OpenedFile? = null
@@ -428,7 +496,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : FileSource, AutoClose
             check(!closed) { "流已关闭" }
             job?.ensureActive()
             if (position < data.size) return true
-            if (eof) return false
+            if (eof || offset == length) return false
             data = retryConnectionOnce(retryable = { mayReconnect && isRetryableSmbFailure(it) }, reset = {
                 mayReconnect = false
             }) {
@@ -466,7 +534,10 @@ class SmbFileSource(private val info: SmbConnectionInfo) : FileSource, AutoClose
             val next = pending.peekFirst()
             val request = if (next?.offset == offset) next else {
                 // SMB credits can shrink a read. Fill the gap before consuming the next prefetched chunk.
-                val requested = minOf(chunkSize.toLong(), next?.let { it.offset - offset } ?: Long.MAX_VALUE).toInt()
+                val requested = minOf(
+                    chunkSize.toLong(), next?.let { it.offset - offset } ?: Long.MAX_VALUE,
+                    length?.let { it - offset } ?: Long.MAX_VALUE,
+                ).toInt()
                 PendingRead(offset, requested, AsyncFileReader.read(current.file, offset, requested))
             }
             val response = try {

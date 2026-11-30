@@ -2,15 +2,17 @@ package com.github.gbandszxc.lunariafiles.data
 
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import com.github.gbandszxc.lunariafiles.BuildConfig
 import com.github.gbandszxc.lunariafiles.domain.FileTypeDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.util.UUID
 
-class LocalFileSource internal constructor(rootDirectory: File) : FileSource {
+class LocalFileSource internal constructor(rootDirectory: File) : WritableFileSource {
     @Suppress("DEPRECATION")
     constructor() : this(Environment.getExternalStorageDirectory())
 
@@ -19,10 +21,11 @@ class LocalFileSource internal constructor(rootDirectory: File) : FileSource {
     override val title = "本地文件"
     private val root = rootDirectory.canonicalFile
     private val rootPrefix = root.path.trimEnd(File.separatorChar) + File.separator
+    internal val recycleDirectory = File(root, ".lunaria-recycle-${BuildConfig.APPLICATION_ID}")
 
     override suspend fun list(path: String): List<FileItem> = withContext(Dispatchers.IO) {
         val dir = resolve(path)
-        val files = dir.listFiles().orEmpty()
+        val files = dir.listFiles().orEmpty().filterNot { it.isManagementFile() }
         files.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() })
             .map { file ->
                 FileItem(
@@ -48,6 +51,37 @@ class LocalFileSource internal constructor(rootDirectory: File) : FileSource {
 
     override suspend fun openStream(path: String): InputStream = withContext(Dispatchers.IO) {
         resolve(path).inputStream()
+    }
+
+    override fun location(path: String): FileLocation = FileLocation(root.path, path)
+
+    override suspend fun exists(path: String): Boolean = mutationFile(path).exists()
+
+    override suspend fun createDirectory(path: String) {
+        check(mutationFile(path).mkdir()) { "无法创建目录：${path.substringAfterLast('/')}" }
+    }
+
+    override suspend fun writeNew(path: String, write: suspend (OutputStream) -> Unit) {
+        val target = mutationFile(path)
+        check(target.createNewFile()) { "文件已存在：${target.name}" }
+        target.outputStream().buffered().use { write(it) }
+    }
+
+    override suspend fun move(from: String, to: String) = moveLocalFile(mutationFile(from), mutationFile(to))
+
+    override suspend fun delete(path: String, directory: Boolean) {
+        deleteLocalFile(mutationFile(path))
+    }
+
+    internal fun mutationFile(path: String): File {
+        require(path.isNotEmpty()) { "无法修改存储根目录" }
+        val parts = path.split('/')
+        parts.forEach { childPath("", it) }
+        val file = File(root, path)
+        require(file == file.canonicalFile && file != recycleDirectory && !file.path.startsWith("${recycleDirectory.path}/")) {
+            "无法修改受保护的路径：${file.name}"
+        }
+        return file
     }
 
     internal fun openReadOnlyDescriptor(path: String): ParcelFileDescriptor =
@@ -84,13 +118,31 @@ class LocalFileSource internal constructor(rootDirectory: File) : FileSource {
         require(resolved == root || resolved.path.startsWith(rootPrefix)) {
             "本地路径超出共享存储根目录"
         }
+        require(resolved != recycleDirectory && !resolved.path.startsWith("${recycleDirectory.path}/")) {
+            "请从顶栏打开回收站"
+        }
         return resolved
     }
+
+    private fun File.isManagementFile(): Boolean = name.startsWith(FileStagePrefix) || name.startsWith(".lunaria-recycle-")
 
     private fun relativePath(file: File): String =
         if (file == root) "" else file.absolutePath.removePrefix(rootPrefix).replace(File.separatorChar, '/')
 
-    private fun systemPath(path: String): String = path.trim()
+    private fun systemPath(path: String): String = path
         .replace('\\', File.separatorChar)
         .replace('/', File.separatorChar)
+}
+
+internal fun moveLocalFile(from: File, to: File) {
+    check(!to.exists()) { "文件已存在：${to.name}" }
+    check(from.renameTo(to)) { "无法移动：${from.name}" }
+}
+
+internal fun deleteLocalFile(file: File) {
+    if (file == file.canonicalFile && file.isDirectory) {
+        val children = checkNotNull(file.listFiles()) { "无法读取目录：${file.name}" }
+        children.forEach(::deleteLocalFile)
+    }
+    check(file.delete()) { "无法删除：${file.name}" }
 }

@@ -108,9 +108,12 @@ interface BrowserNavigationDao {
 }
 
 @Database(
-    entities = [SmbConnectionEntity::class, AppPreferenceEntity::class, BrowserLocationEntity::class, BrowserFocusAnchorEntity::class, FileOpenHistoryEntry::class],
-    version = 3,
-    autoMigrations = [AutoMigration(from = 2, to = 3)],
+    entities = [
+        SmbConnectionEntity::class, AppPreferenceEntity::class, BrowserLocationEntity::class,
+        BrowserFocusAnchorEntity::class, FileOpenHistoryEntry::class, RecycledFile::class,
+    ],
+    version = 4,
+    autoMigrations = [AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -118,6 +121,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun appPreferenceDao(): AppPreferenceDao
     abstract fun browserNavigationDao(): BrowserNavigationDao
     abstract fun fileOpenHistoryDao(): FileOpenHistoryDao
+    abstract fun recycledFileDao(): RecycledFileDao
 }
 
 object AppDatabaseProvider {

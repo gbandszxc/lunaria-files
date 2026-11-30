@@ -16,6 +16,7 @@ data class FileItem(
     val kind: FileKind,
     val size: Long?,
     val modifiedAtMillis: Long?,
+    val isReparsePoint: Boolean = false,
 )
 
 fun FileItem.cacheKey(): String = listOf(

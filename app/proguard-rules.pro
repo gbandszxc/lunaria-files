@@ -7,3 +7,4 @@
 
 # LibVLC 通过 JNI 按类名与方法名访问 Java 绑定。
 -keep class org.videolan.libvlc.** { *; }
+-keep class net.sf.sevenzipjbinding.** { *; }

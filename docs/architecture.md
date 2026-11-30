@@ -53,8 +53,10 @@ Application
 | `browser_locations` | 每个本机 / SMB 来源的最近目录与访问时间 |
 | `browser_focus_anchors` | 每级目录最后进入的子目录，用于恢复 D-pad 焦点 |
 | `file_open_history` | 最近 200 条文件打开事件，包含来源、路径、类别与时间 |
+| `recycled_files` | 本机回收站的文件标识、原路径、目录标记和删除时间 |
 
 - 版本 2 自动迁移至版本 3，新增打开历史表。进入图片、音频、视频预览或成功读取文本时记录一次，预览内切换文件同样记录。写入与淘汰最旧记录在同一事务；重复打开保留独立事件。设置可清空全部历史。
+- 版本 3 自动迁移至版本 4，新增回收站表。`RecycleBinRepository` 使用 Room 保存回收站开关和保留天数。文件在共享存储内移动到该应用专用的隐藏目录，元数据先入库，随后提交移动，读取时移除缺少文件的记录。还原和永久删除都在成功处理文件后移除记录。Android `JobScheduler` 周期检查过期项，打开回收站和修改天数时也检查。关闭开关后停止接收新文件，原有项目按原保留期到期。
 - 删除 SMB 连接时，连接与其最近目录、焦点锚点及打开历史在同一 SQLite 事务中删除。
 - 首次切换到 SQLite 不迁移旧 DataStore；旧文件保留但不再读取，新数据库使用默认设置和空连接列表。
 - 视频解码优先级由 `PlaybackSettingsRepository` 读写。缺失或无法识别的值默认优先硬解，复用 `AppPreferenceEntity` 与 `AppPreferenceDao`，无需迁移。
@@ -87,6 +89,8 @@ interface FileSource {
 
 - `LocalFileSource`：以 Android 主要共享存储为逻辑根目录，使用相对路径和 canonical 边界校验，支持范围读取与流式复制。
 - `SmbFileSource`：基于 [SMBJ](https://github.com/hierynomus/smbj)，支持连接复用、重试与流水线读取。
+
+`WritableFileSource` 为本机与 SMB 提供新建目录、排他写入、移动和删除。跨来源粘贴先将内容流式写入目标目录的临时位置，再提交目标。剪切在目标提交后删除原件，同一来源同一卷优先直接移动。命名冲突时自动追加序号。剪切板由 ViewModel 管理浏览会话，成功粘贴的条目即时移除，失败项可以重试。ZIP 压缩经 Java ZIP 流写入，解压用 [Zip4j](https://github.com/srikanth-lingala/zip4j) 和 [7-Zip-JBinding-4Android](https://github.com/omicronapps/7-Zip-JBinding-4Android/tree/Release-16.02-2.03) 读取 ZIP、RAR 和 7z。解压先校验归档路径并在缓存完成解码，再写入当前目录。密码只用于本次解压。
 
 文件模型 `FileItem` 统一了本地与 SMB 的元数据（名称、大小、修改时间、类型），并通过 `cacheKey()` 为缓存提供稳定键值。
 

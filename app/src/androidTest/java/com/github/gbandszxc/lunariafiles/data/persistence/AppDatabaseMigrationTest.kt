@@ -92,6 +92,7 @@ class AppDatabaseMigrationTest {
         runBlocking {
             val history = FileOpenHistoryRepository(database)
             assertTrue(history.entries.first().isEmpty())
+            assertTrue(database.recycledFileDao().entries().isEmpty())
             val item = FileItem("notes.txt", FileHandle("local", SourceKind.Local, "notes.txt"), FileKind.Text, null, null)
             history.record(item, "Local", 12L)
             assertEquals("notes.txt", history.entries.first().single().name)
