@@ -1,6 +1,8 @@
 package com.github.gbandszxc.lunariafiles.ui.main
 
+import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.ViewConfiguration
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -91,36 +93,38 @@ class MainDockLayoutTest {
         composeRule.onNodeWithContentDescription("刷新目录").assertDoesNotExist()
         refresh.assertIsFocused()
 
-        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        val quickActions = composeRule.onNodeWithContentDescription("快捷操作")
-        quickActions.assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_ENTER)
-        composeRule.onNodeWithContentDescription("刷新目录").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_BACK)
-        quickActions.assertIsFocused()
+        composeRule.onNodeWithContentDescription("快捷操作").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("文件操作").assertDoesNotExist()
     }
 
     @Test
-    fun fileActionsInPathBarOpenInfoForLastFocusedGridItemUsingEnter() {
-        setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false, itemCount = 3)
+    fun holdingEnterOpensActionsForFocusedGridItemWithoutOpeningTheFolder() {
+        var opened: FileItem? = null
+        setBrowserContent(BrowserViewMode.Grid, canNavigateUp = false, itemCount = 3, onOpen = { opened = it })
         val secondItem = composeRule.onNode(hasText("folder-1") and hasClickAction())
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         secondItem.assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_UP)
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        val actions = composeRule.onNodeWithContentDescription("文件操作")
-        actions.assertIsFocused()
 
-        pressKey(KeyEvent.KEYCODE_ENTER)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val downTime = SystemClock.uptimeMillis()
+        instrumentation.sendKeySync(KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0))
+        try {
+            SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 100)
+            composeRule.onNodeWithContentDescription("文件信息").assertDoesNotExist()
+        } finally {
+            val upTime = SystemClock.uptimeMillis()
+            instrumentation.sendKeySync(KeyEvent(downTime, upTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0))
+        }
         composeRule.onNodeWithContentDescription("文件信息").assertIsFocused()
+        composeRule.onNodeWithTag("file-info-content").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(null, opened) }
         pressKey(KeyEvent.KEYCODE_ENTER)
         composeRule.onNodeWithTag("file-info-content").assertExists()
         composeRule.onNode(hasText("folder-1") and hasAnyAncestor(hasTestTag("file-info-content"))).assertExists()
         pressKey(KeyEvent.KEYCODE_BACK)
-        actions.assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         secondItem.assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_ENTER)
+        composeRule.runOnIdle { assertEquals("folder-1", opened?.name) }
     }
 
     @Test
@@ -156,8 +160,6 @@ class MainDockLayoutTest {
             .assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("网络").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("快捷操作").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("切换为列表视图").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
@@ -210,8 +212,8 @@ class MainDockLayoutTest {
         pressKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.onNodeWithContentDescription("网络").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("快捷操作").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_ENTER)
+        composeRule.onNodeWithContentDescription("连接管理").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_MENU)
         composeRule.onNodeWithContentDescription("管理连接").assertIsFocused()
     }
 

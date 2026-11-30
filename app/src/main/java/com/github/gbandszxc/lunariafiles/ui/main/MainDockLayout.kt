@@ -105,7 +105,6 @@ internal class MainFocusNavigation {
     val connections = FocusRequester()
     val history = FocusRequester()
     val settings = FocusRequester()
-    val quickActions = FocusRequester()
     val back = FocusRequester()
     val path = FocusRequester()
     val content = FocusRequester()
@@ -236,7 +235,6 @@ internal fun MainDockLayout(
             onConnections = onConnections,
             onHistory = onHistory,
             onSettings = onSettings,
-            onQuickActions = { showQuickActions = true },
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // 目录切换会重建浏览器，用独立的焦点节点接住路径栏或内容区焦点。
@@ -326,7 +324,6 @@ private fun TopNavigationIsland(
     onConnections: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
-    onQuickActions: () -> Unit,
 ) {
     val browserMode = !showNetworkHub && browserViewMode != null
     val downToPathOrContent = if (browserMode) navigation.path else navigation.contentTarget
@@ -368,7 +365,7 @@ private fun TopNavigationIsland(
                             up = FocusRequester.Cancel
                             down = downToPathOrContent
                             left = navigation.localSource
-                            right = navigation.quickActions
+                            right = if (browserMode) navigation.view else navigation.connections
                         }
                         .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.networkSource) },
                 ),
@@ -377,20 +374,6 @@ private fun TopNavigationIsland(
 
         Spacer(Modifier.weight(1f))
 
-        TvActionButton(
-            icon = TvIcons.Ellipsis,
-            label = "快捷操作",
-            onClick = onQuickActions,
-            modifier = Modifier
-                .focusRequester(navigation.quickActions)
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = downToPathOrContent
-                    left = navigation.networkSource
-                    right = if (browserMode) navigation.view else navigation.connections
-                }
-                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.quickActions) },
-        )
         if (browserMode) {
             val viewLabel = if (browserViewMode == BrowserViewMode.Grid) "切换为列表视图" else "切换为网格视图"
             val viewIcon = if (browserViewMode == BrowserViewMode.Grid) TvIcons.List else TvIcons.Grid
@@ -407,7 +390,7 @@ private fun TopNavigationIsland(
                     .focusProperties {
                         up = FocusRequester.Cancel
                         down = navigation.path
-                        left = navigation.quickActions
+                        left = navigation.networkSource
                         right = navigation.refresh
                     }
                     .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.view) },
@@ -457,7 +440,7 @@ private fun TopNavigationIsland(
                 .focusProperties {
                     up = FocusRequester.Cancel
                     down = downToPathOrContent
-                    left = if (browserMode) navigation.search else navigation.quickActions
+                    left = if (browserMode) navigation.search else navigation.networkSource
                     right = navigation.history
                 }
                 .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.connections) },

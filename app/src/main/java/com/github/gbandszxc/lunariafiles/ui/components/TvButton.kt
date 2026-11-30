@@ -32,7 +32,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +53,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -75,9 +75,6 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvSizes
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLuminousFocus
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** 动作按钮的视觉语气。 */
 enum class TvActionTone { Neutral, Primary, Destructive, Ghost }
@@ -480,49 +477,36 @@ fun Modifier.tvClickable(
     val currentOnLongClick = rememberUpdatedState(onLongClick)
     val currentOnTouchClick = rememberUpdatedState(onTouchClick ?: onClick)
     val currentOnKeyPressChange = rememberUpdatedState(onKeyPressChange)
-    val scope = rememberCoroutineScope()
-
-    var longPressJob by remember { mutableStateOf<Job?>(null) }
-    var longPressTriggered by remember { mutableStateOf(false) }
+    val longPressTimeoutMillis = LocalViewConfiguration.current.longPressTimeoutMillis
 
     return this
         .then(
             if (enabled) {
                 Modifier.onPreviewKeyEvent { event ->
                     val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
-                    val isMenu = event.key == Key.Menu
+                    val onLongPress = currentOnLongClick.value
                     when {
-                        isMenu && event.type == KeyEventType.KeyUp -> {
-                            currentOnLongClick.value?.let {
-                                it()
-                                true
-                            } ?: false
+                        event.key == Key.Menu && onLongPress != null -> {
+                            if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onLongPress()
+                            true
                         }
                         isOk && event.type == KeyEventType.KeyDown -> {
                             currentOnKeyPressChange.value?.invoke(true)
-                            if (currentOnLongClick.value != null && longPressJob == null && !longPressTriggered) {
-                                longPressJob = scope.launch {
-                                    delay(500)
-                                    longPressTriggered = true
-                                    currentOnKeyPressChange.value?.invoke(false)
-                                    currentOnLongClick.value?.invoke()
-                                }
-                            }
                             // 消费按下事件，避免 Compose 把焦点移到内部点击节点。
                             true
                         }
                         isOk && event.type == KeyEventType.KeyUp -> {
                             currentOnKeyPressChange.value?.invoke(false)
-                            longPressJob?.cancel()
-                            longPressJob = null
-                            val wasLong = longPressTriggered
-                            longPressTriggered = false
-                            if (wasLong) {
-                                true
-                            } else {
-                                currentOnClick.value()
-                                true
+                            val key = event.nativeKeyEvent
+                            if (!key.isCanceled) {
+                                // 抬起时再打开弹窗，避免同一次确认落到弹窗首项上。
+                                if (onLongPress != null && key.eventTime - key.downTime >= longPressTimeoutMillis) {
+                                    onLongPress()
+                                } else {
+                                    currentOnClick.value()
+                                }
                             }
+                            true
                         }
                         else -> false
                     }

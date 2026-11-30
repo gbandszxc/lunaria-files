@@ -251,10 +251,6 @@ internal fun BrowserScreen(
                 onNavigateUp()
             },
             onOpenPath = onOpenPath,
-            fileItemFocus = lastFocusedItemRequester,
-            onFileActions = preview?.takeIf { !state.loading && errorMessage == null }?.let { item ->
-                { contextMenuItem = item }
-            },
         )
         Row(
             Modifier
@@ -470,10 +466,7 @@ private fun BrowserPathBar(
     navigation: MainFocusNavigation,
     onNavigateUp: () -> Unit,
     onOpenPath: (String) -> Unit,
-    fileItemFocus: FocusRequester,
-    onFileActions: (() -> Unit)?,
 ) {
-    val fileActionsFocus = remember { FocusRequester() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -506,7 +499,6 @@ private fun BrowserPathBar(
             canNavigateUp = canNavigateUp,
             navigation = navigation,
             onOpenPath = onOpenPath,
-            rightTarget = if (onFileActions != null) fileActionsFocus else FocusRequester.Cancel,
             modifier = Modifier.weight(1f),
         )
         val countText = when {
@@ -525,27 +517,6 @@ private fun BrowserPathBar(
                 modifier = Modifier.padding(horizontal = TvSpacing.sm),
             )
         }
-        if (onFileActions != null) {
-            TvActionButton(
-                icon = TvIcons.Info,
-                label = "文件操作",
-                onClick = onFileActions,
-                compact = true,
-                labelMode = TvLabelMode.Always,
-                modifier = Modifier.focusRequester(fileActionsFocus)
-                    .focusProperties {
-                        up = navigation.topBarTarget
-                        down = navigation.contentTarget
-                        left = navigation.path
-                        right = FocusRequester.Cancel
-                    }
-                    .onPreviewKeyEvent { event ->
-                        event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
-                            runCatching { fileItemFocus.requestFocus() }.getOrDefault(false)
-                    }
-                    .onFocusChanged { if (it.isFocused) navigation.focusPathBar() },
-            )
-        }
     }
 }
 
@@ -555,7 +526,6 @@ private fun BreadcrumbPathField(
     canNavigateUp: Boolean,
     navigation: MainFocusNavigation,
     onOpenPath: (String) -> Unit,
-    rightTarget: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val displayPath = if (path.isBlank()) "/" else path
@@ -614,7 +584,7 @@ private fun BreadcrumbPathField(
                 up = navigation.topBarTarget
                 down = navigation.contentTarget
                 left = leftTarget
-                right = rightTarget
+                right = FocusRequester.Cancel
             }
             .onFocusChanged {
                 focused = it.isFocused
