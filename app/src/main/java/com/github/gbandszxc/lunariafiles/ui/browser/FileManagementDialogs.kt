@@ -5,9 +5,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -53,28 +60,33 @@ internal data class FileConfirmation(val title: String, val body: String, val ac
 @Composable
 internal fun FileActionsDialog(
     title: String,
-    description: String,
     options: List<FileMenuAction>,
+    description: String? = null,
     onDismiss: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
     TvDialog(true, onDismiss, title, icon = TvIcons.Folder, width = 460.dp, content = {
-        if (description.isNotBlank()) {
-            Text(description, color = TvColors.TextSecondary, style = TvType.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        options.chunked(2).forEachIndexed { row, pair ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
-                pair.forEachIndexed { column, action ->
-                    TvMenuItem(
-                        icon = action.icon,
-                        label = action.label,
-                        focusRequester = first.takeIf { row == 0 && column == 0 },
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            action.run()
-                        },
-                    )
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(vertical = TvSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+        ) {
+            if (description != null) {
+                Text(description, color = TvColors.TextSecondary, style = TvType.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            options.chunked(2).forEachIndexed { row, pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
+                    pair.forEachIndexed { column, action ->
+                        TvMenuItem(
+                            icon = action.icon,
+                            label = action.label,
+                            focusRequester = first.takeIf { row == 0 && column == 0 },
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onDismiss()
+                                action.run()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -206,6 +218,7 @@ internal fun RecycleBinScreen(
     loading: Boolean,
     entries: List<RecycledFile>,
     days: Int,
+    onBack: () -> Unit,
     onRestore: (RecycledFile) -> Unit,
     onDelete: (RecycledFile) -> Unit,
 ) {
@@ -217,12 +230,30 @@ internal fun RecycleBinScreen(
         navigation.canNavigateUp = false
     }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
-        Text("回收站", color = TvColors.TextPrimary, style = TvType.sectionTitle)
-        FileDialogText(if (days == 0) "本机删除后立即清理。" else "本机文件在删除 $days 天后自动清理。")
+        BrowserToolbar(
+            navigation = navigation,
+            countText = if (loading) null else "${entries.size} 项",
+            backLabel = "返回本机",
+            onBack = onBack,
+        ) { modifier ->
+            Row(
+                modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+            ) {
+                Icon(TvIcons.Trash2, null, tint = TvColors.Accent, modifier = Modifier.size(16.dp))
+                Text("回收站", color = TvColors.TextPrimary, style = TvType.label)
+            }
+        }
         if (loading) {
-            TvSpinner()
+            LoadingPanel("正在读取回收站…")
         } else if (entries.isEmpty()) {
-            FileDialogText("回收站为空")
+            EmptyState(
+                icon = TvIcons.Trash2,
+                title = "回收站为空",
+                body = if (days == 0) "本机删除后立即清理。" else "本机删除的文件保留 $days 天。",
+                modifier = Modifier.fillMaxWidth().height(240.dp),
+            )
         } else {
             LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TvSpacing.xs)) {
                 itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
@@ -233,7 +264,7 @@ internal fun RecycleBinScreen(
                         focusRequester = navigation.content.takeIf { index == 0 },
                         labelOverflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .focusProperties { if (index == 0) up = navigation.topBarTarget }
+                            .focusProperties { if (index == 0) up = navigation.back }
                             .onFocusChanged { if (it.isFocused) navigation.focusContent() }
                             .onTvMenuKey { menu = entry },
                         onClick = { menu = entry },
@@ -243,14 +274,14 @@ internal fun RecycleBinScreen(
         }
     }
     menu?.let { entry ->
-        FileActionsDialog(entry.name, "原位置 本机 / ${entry.originalPath}", listOf(
+        FileActionsDialog(entry.name, listOf(
             FileMenuAction("还原", TvIcons.ArrowLeft) { onRestore(entry) },
             FileMenuAction("永久删除", TvIcons.Trash2) {
                 confirmation = FileConfirmation("永久删除", "「${entry.name}」将永久删除，无法还原。", "永久删除") {
                     onDelete(entry)
                 }
             },
-        )) { menu = null }
+        ), description = "原位置 本机 / ${entry.originalPath}") { menu = null }
     }
     confirmation?.let { FileConfirmationDialog(it) { confirmation = null } }
 }

@@ -504,7 +504,7 @@ internal fun BrowserScreen(
             if (isScrolledDown) add(FileMenuAction("回到顶部", TvIcons.ArrowUpToLine, ::triggerScrollToTop))
         }
         val title = if (selection.isEmpty()) "操作" else "已选 ${selection.size} 项"
-        FileActionsDialog(title, target.name, options) { contextMenuItem = null }
+        FileActionsDialog(title, options) { contextMenuItem = null }
     }
 
     confirmation?.let { FileConfirmationDialog(it) { confirmation = null } }
@@ -563,6 +563,37 @@ private fun BrowserPathBar(
     onNavigateUp: () -> Unit,
     onOpenPath: (String) -> Unit,
 ) {
+    val countText = when {
+        choosingRange -> "连续选 · 移到末项后按确认"
+        selectedCount > 0 -> "已选 $selectedCount 项"
+        searchLoading -> "搜索中…"
+        itemCount != null && showPosition && focusedItemIndex != null && focusedItemIndex in 0 until itemCount ->
+            "${focusedItemIndex + 1} / $itemCount 项"
+        itemCount != null -> "$itemCount 项"
+        else -> null
+    }
+    BrowserToolbar(
+        navigation = navigation,
+        countText = countText,
+        backLabel = "返回上级",
+        onBack = onNavigateUp,
+        backEnabled = canNavigateUp,
+        rightOfBack = navigation.path,
+    ) { modifier ->
+        BreadcrumbPathField(path, navigation, onOpenPath, modifier)
+    }
+}
+
+@Composable
+internal fun BrowserToolbar(
+    navigation: MainFocusNavigation,
+    countText: String?,
+    backLabel: String,
+    onBack: () -> Unit,
+    backEnabled: Boolean = true,
+    rightOfBack: FocusRequester = FocusRequester.Cancel,
+    pathContent: @Composable (Modifier) -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -574,9 +605,9 @@ private fun BrowserPathBar(
     ) {
         TvActionButton(
             icon = TvIcons.ArrowLeft,
-            label = "返回上级",
-            onClick = onNavigateUp,
-            enabled = canNavigateUp,
+            label = backLabel,
+            onClick = onBack,
+            enabled = backEnabled,
             compact = true,
             labelMode = TvLabelMode.Never,
             modifier = Modifier
@@ -585,25 +616,11 @@ private fun BrowserPathBar(
                     up = navigation.topBarTarget
                     down = navigation.contentTarget
                     left = FocusRequester.Cancel
-                    right = navigation.path
+                    right = rightOfBack
                 }
                 .onFocusChanged { if (it.isFocused) navigation.focusPathBar() },
         )
-        BreadcrumbPathField(
-            path = path,
-            navigation = navigation,
-            onOpenPath = onOpenPath,
-            modifier = Modifier.weight(1f),
-        )
-        val countText = when {
-            choosingRange -> "连续选 · 移到末项后按确认"
-            selectedCount > 0 -> "已选 $selectedCount 项"
-            searchLoading -> "搜索中…"
-            itemCount != null && showPosition && focusedItemIndex != null && focusedItemIndex in 0 until itemCount ->
-                "${focusedItemIndex + 1} / $itemCount 项"
-            itemCount != null -> "$itemCount 项"
-            else -> null
-        }
+        pathContent(Modifier.weight(1f))
         if (countText != null) {
             Text(
                 text = countText,
@@ -1852,7 +1869,7 @@ private fun kindAccentTint(kind: FileKind): Color = when (kind) {
 }
 
 @Composable
-private fun LoadingPanel() {
+internal fun LoadingPanel(label: String = "正在读取目录…") {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1878,7 +1895,7 @@ private fun LoadingPanel() {
         }
         Spacer(Modifier.weight(1f))
         Text(
-            text = "正在读取目录…",
+            text = label,
             modifier = Modifier.align(Alignment.CenterHorizontally),
             color = TvColors.TextMuted,
             style = TvType.caption,
@@ -1914,7 +1931,7 @@ private fun ErrorPanel(cause: String) {
 }
 
 @Composable
-private fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier) {
+internal fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier) {
     Box(
         modifier.tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel),
         contentAlignment = Alignment.Center,

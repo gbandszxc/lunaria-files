@@ -203,6 +203,7 @@ class MainActivity : ComponentActivity() {
                                         loading = fileState.recycleLoading,
                                         entries = fileState.recycleEntries,
                                         days = fileState.recycleSettings.days,
+                                        onBack = viewModel::goBack,
                                         onRestore = { entry -> withLocalAccess(true) { management.restore(entry) } },
                                         onDelete = { entry -> withLocalAccess(true) { management.deleteRecycled(entry) } },
                                     )

@@ -347,7 +347,11 @@ private fun TopNavigationIsland(
     onClipboard: (() -> Unit)?,
 ) {
     val browserMode = !showNetworkHub && browserViewMode != null
-    val downToPathOrContent = if (browserMode) navigation.path else navigation.contentTarget
+    val downToPathOrContent = when {
+        browserMode -> navigation.path
+        recycleSelected -> navigation.back
+        else -> navigation.contentTarget
+    }
     val afterSources = when {
         browserMode -> navigation.view
         onClipboard != null -> navigation.clipboard
