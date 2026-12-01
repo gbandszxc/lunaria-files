@@ -51,10 +51,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -314,18 +316,13 @@ private fun SettingsScreen(
                     .padding(horizontal = TvSpacing.sm, vertical = TvSpacing.xs),
             ) {
                 Column(Modifier.widthIn(max = 720.dp).fillMaxHeight()) {
-                    Text(
-                        text = section.title,
-                        color = TvColors.TextPrimary,
-                        style = TvType.pageTitle,
-                    )
-                    Spacer(Modifier.height(14.dp))
                     key(section) {
+                        val isPluginSection = section == SettingsSection.Plugins
+                        if (!isPluginSection) SettingsPageHeader(section.title)
+                        val contentModifier = Modifier.weight(1f).fillMaxWidth()
                         Column(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState()),
+                            if (isPluginSection) contentModifier
+                            else contentModifier.verticalScroll(rememberScrollState()),
                         ) {
                             when (section) {
                                 SettingsSection.Display -> DisplaySettingsContent(
@@ -378,7 +375,7 @@ private fun SettingsScreen(
                                     menuFocus = cacheMenuFocus,
                                     firstActionFocus = cacheContentFocus,
                                 )
-                                SettingsSection.Plugins -> PluginSettingsContent(pluginsMenuFocus, pluginsActionFocus, hint::show)
+                                SettingsSection.Plugins -> PluginSettingsContent(section.title, pluginsMenuFocus, pluginsActionFocus, hint::show)
                                 SettingsSection.About -> AboutContent(
                                     version = "v${BuildConfig.VERSION_NAME} / ${deviceReleaseAbi.ifEmpty { "unknown" }}",
                                     menuFocus = aboutMenuFocus,
@@ -415,6 +412,26 @@ private fun SettingsScreen(
                 .zIndex(10f),
         )
     }
+}
+
+@Composable
+internal fun SettingsPageHeader(title: String, actions: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = TvSizes.actionCompact),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+    ) {
+        Text(
+            text = title,
+            modifier = Modifier.weight(1f).semantics { heading() },
+            color = TvColors.TextPrimary,
+            style = TvType.pageTitle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        actions()
+    }
+    Spacer(Modifier.height(14.dp))
 }
 
 /**

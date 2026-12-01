@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -144,6 +145,51 @@ class SettingsActivityTest {
         composeRule.onNode(hasText("Lucide") and hasClickAction()).assertIsFocused()
         sendKey(Key.DirectionLeft)
         credits.assertIsFocused()
+    }
+
+    @Test
+    fun pluginDetailReplacesTheHeadingAndReturnsFocusToItsListRow() {
+        waitForDisplayMenuFocused()
+        val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        val plugins = composeRule.onNode(hasText("插件") and hasClickAction())
+        val danmaku = composeRule.onNode(hasText("动画弹幕") and hasClickAction())
+        val enable = composeRule.onNode(hasText("启用插件") and hasClickAction())
+        val back = composeRule.onNodeWithContentDescription("返回插件列表")
+        val listHeading = composeRule.onNode(heading and hasText("插件"))
+        val detailHeading = composeRule.onNode(heading and hasText("动画弹幕"))
+
+        plugins.performClick()
+        val headingTop = listHeading.fetchSemanticsNode().boundsInRoot.top
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("动画弹幕") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+        }
+        sendKey(Key.DirectionRight)
+        sendKey(Key.DirectionDown)
+        danmaku.assertIsFocused()
+        sendKey(Key.DirectionCenter)
+
+        listHeading.assertDoesNotExist()
+        detailHeading.assertHasNoClickAction()
+        assertEquals(headingTop, detailHeading.fetchSemanticsNode().boundsInRoot.top, 1f)
+        plugins.assertIsSelected()
+        enable.assertIsFocused()
+        sendKey(Key.DirectionUp)
+        back.assertIsFocused()
+        sendKey(Key.DirectionDown)
+        enable.assertIsFocused()
+        sendKey(Key.DirectionLeft)
+        plugins.assertIsFocused()
+        sendKey(Key.DirectionRight)
+        enable.assertIsFocused()
+        pressBack()
+        danmaku.assertIsFocused()
+
+        sendKey(Key.DirectionCenter)
+        sendKey(Key.DirectionUp)
+        back.assertIsFocused()
+        sendKey(Key.DirectionCenter)
+        listHeading.assertExists()
+        danmaku.assertIsFocused()
     }
 
     @Test
