@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -54,6 +55,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +84,7 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
+import com.github.gbandszxc.lunariafiles.ui.components.TvToggleTrack
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.rememberUpdateCheck
 import com.github.gbandszxc.lunariafiles.ui.components.tvTabClick
@@ -978,7 +982,7 @@ private fun FileSettingsContent(
             icon = TvIcons.Trash2,
             title = "回收站",
             description = "保留本机已删除的文件。网络文件将永久删除。",
-            detail = if (settings.enabled) "已开启" else "已关闭",
+            checked = settings.enabled,
             modifier = Modifier.focusRequester(firstActionFocus).focusProperties { left = menuFocus },
             onClick = { onChange(settings.copy(enabled = !settings.enabled)) },
         )
@@ -1045,6 +1049,7 @@ internal fun SettingsRow(
     modifier: Modifier = Modifier,
     detail: String? = null,
     enabled: Boolean = true,
+    checked: Boolean? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
@@ -1094,7 +1099,8 @@ internal fun SettingsRow(
             .clip(TvControlShape)
             .onFocusChanged { focused = it.isFocused }
             .focusable()
-            .tvClickable(enabled = active, role = Role.Button, onClick = { onClick() })
+            .then(if (checked == null) Modifier else Modifier.semantics { toggleableState = ToggleableState(checked) })
+            .tvClickable(enabled = active, role = if (checked == null) Role.Button else Role.Switch, onClick = { onClick() })
     } else {
         Modifier
     }
@@ -1140,6 +1146,14 @@ internal fun SettingsRow(
                 text = description,
                 color = supportingColor,
                 style = SettingsDescriptionStyle,
+            )
+        }
+        if (checked != null) {
+            Spacer(Modifier.width(TvSpacing.md))
+            TvToggleTrack(
+                checked = checked,
+                modifier = Modifier.graphicsLayer { alpha = if (enabled) 1f else disabledAlpha },
+                onLightSurface = isFocused,
             )
         }
     }

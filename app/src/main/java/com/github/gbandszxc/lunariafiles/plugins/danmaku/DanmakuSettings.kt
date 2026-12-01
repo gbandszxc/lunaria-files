@@ -49,7 +49,7 @@ internal fun DanmakuSettings(values: Map<String, String>, modifier: Modifier, sa
     }
     @Composable fun toggle(key: String, title: String, description: String, enabled: Boolean) {
         SettingsGroupDivider()
-        SettingsRow(TvIcons.Check, title, description, modifier, detail = if (enabled) "已开启" else "已关闭",
+        SettingsRow(TvIcons.Eye, title, description, modifier, checked = enabled,
             onClick = { save(key, (!enabled).toString()) })
     }
     toggle("deduplicate", "合并重复弹幕", "十秒内相同文字只显示一次。", options.deduplicate)

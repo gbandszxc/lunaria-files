@@ -106,8 +106,8 @@ internal fun ColumnScope.PluginSettingsContent(
                         }
                     }
                     entry != null -> {
-                        SettingsRow(TvIcons.Check, "启用插件", detail?.let(::pluginDescription) ?: "设备上的扩展应用已移除",
-                            firstRow, detail = if (entry.enabled) "已启用" else "已停用",
+                        SettingsRow(TvIcons.Grid, "启用插件", detail?.let(::pluginDescription) ?: "设备上的扩展应用已移除",
+                            firstRow, checked = entry.enabled,
                             enabled = detail != null || entry.enabled, onClick = { change { repo.enable(entry.id, !entry.enabled) } })
                         if (detail?.hasSettings == true && detail.settingsContent == null) {
                             SettingsGroupDivider()

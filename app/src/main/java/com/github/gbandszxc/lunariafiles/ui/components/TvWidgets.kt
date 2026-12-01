@@ -117,26 +117,9 @@ fun TvToggle(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val motionEnabled = LocalTvMotionEnabled.current
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val focusRequester = remember { FocusRequester() }
-
-    val thumbColor by animateColorAsState(
-        targetValue = if (checked) Color.White else TvColors.TextSecondary,
-        animationSpec = TvMotion.colorSpec(motionEnabled),
-        label = "tv-toggle-thumb",
-    )
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) ToggleTrackWidth - ToggleThumbSize - ToggleEdgePadding else ToggleEdgePadding,
-        animationSpec = TvMotion.slideSpring(motionEnabled),
-        label = "tv-toggle-thumb-offset",
-    )
-    val trackTint by animateColorAsState(
-        targetValue = if (checked) TvColors.Accent else TvColors.GlassPill,
-        animationSpec = TvMotion.colorSpec(motionEnabled),
-        label = "tv-toggle-track",
-    )
 
     Row(
         modifier = modifier
@@ -161,33 +144,68 @@ fun TvToggle(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
     ) {
-        Box(
-            modifier = Modifier
-                .width(ToggleTrackWidth)
-                .height(ToggleTrackHeight)
-                .tvLuminousFocus(
-                    shape = TvPillShape,
-                    focused = focused,
-                    style = TvFocusStyle.OpticalFrame,
-                    idleTint = trackTint,
-                    idleRimColor = if (checked) Color.Transparent else TvColors.OutlineVariant,
-                    idleRimWidth = if (checked) 0.dp else 0.75.dp,
-                    scaleOnFocus = 1.05f,
-                ),
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .offset(x = thumbOffset)
-                    .size(ToggleThumbSize)
-                    .background(thumbColor, TvPillShape),
-            )
-        }
+        TvToggleTrack(checked, focused = focused)
         Text(
             text = label,
             color = if (focused) TvColors.FocusRing else TvColors.TextPrimary,
             style = TvType.label,
             maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun TvToggleTrack(
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    focused: Boolean = false,
+    onLightSurface: Boolean = false,
+) {
+    val motionEnabled = LocalTvMotionEnabled.current
+    val thumbColor by animateColorAsState(
+        targetValue = when {
+            checked -> Color.White
+            onLightSurface -> TvColors.OnFocusMuted
+            else -> TvColors.TextSecondary
+        },
+        animationSpec = TvMotion.colorSpec(motionEnabled),
+        label = "tv-toggle-thumb",
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) ToggleTrackWidth - ToggleThumbSize - ToggleEdgePadding else ToggleEdgePadding,
+        animationSpec = TvMotion.slideSpring(motionEnabled),
+        label = "tv-toggle-thumb-offset",
+    )
+    val trackTint by animateColorAsState(
+        targetValue = when {
+            onLightSurface && checked -> TvColors.OnFocusMuted
+            onLightSurface -> Color.Transparent
+            checked -> TvColors.Accent
+            else -> TvColors.GlassPill
+        },
+        animationSpec = TvMotion.colorSpec(motionEnabled),
+        label = "tv-toggle-track",
+    )
+    Box(
+        modifier = modifier
+            .width(ToggleTrackWidth)
+            .height(ToggleTrackHeight)
+            .tvLuminousFocus(
+                shape = TvPillShape,
+                focused = focused,
+                style = TvFocusStyle.OpticalFrame,
+                idleTint = trackTint,
+                idleRimColor = if (onLightSurface) TvColors.OnFocusMuted else TvColors.OutlineVariant,
+                idleRimWidth = if (checked) 0.dp else 0.75.dp,
+                scaleOnFocus = 1.05f,
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = thumbOffset)
+                .size(ToggleThumbSize)
+                .background(thumbColor, TvPillShape),
         )
     }
 }
