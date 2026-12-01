@@ -1072,7 +1072,7 @@ internal fun SettingsRow(
                 focused = isFocused,
                 style = TvFocusStyle.LuminousPill,
                 idleTint = Color.Transparent,
-                scaleOnFocus = 1.01f,
+                scaleOnFocus = 1f,
             )
             .clip(TvControlShape)
             .onFocusChanged { focused = it.isFocused }
