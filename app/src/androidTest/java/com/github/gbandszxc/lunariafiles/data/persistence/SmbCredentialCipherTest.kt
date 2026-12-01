@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SmbCredentialCipherTest {
     private val alias = "lunaria_files_test_${UUID.randomUUID()}"
-    private val cipher = SmbCredentialCipher(alias)
+    private val cipher = smbCredentialCipher(alias)
 
     @After
     fun tearDown() {

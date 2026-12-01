@@ -56,6 +56,7 @@ Application
 | `recycled_files` | 本机回收站的文件标识、原路径、目录标记和删除时间 |
 | `plugins` / `plugin_options` | 插件安装、启停与独立的键值设置。版本 4 → 5 自动建表，首次打开时内置动画弹幕默认停用。移除会在同一事务中级联清除设置，重新添加从默认值开始。 |
 
+| `danmaku_sessions` | 版本 5 → 6 新增动画弹幕的登录会话，外键绑定插件。保存弹弹 ID、用户名、到期时间和加密的 Lunaria 会话令牌。移除插件时级联删除。 |
 
 - 版本 2 自动迁移至版本 3，新增打开历史表。进入图片、音频、视频预览或成功读取文本时记录一次，预览内切换文件同样记录。写入与淘汰最旧记录在同一事务；重复打开保留独立事件。设置可清空全部历史。
 - 版本 3 自动迁移至版本 4，新增回收站表。`RecycleBinRepository` 使用 Room 保存回收站开关和保留天数。文件在共享存储内移动到该应用专用的隐藏目录，元数据先入库，随后提交移动，读取时移除缺少文件的记录。还原和永久删除都在成功处理文件后移除记录。Android `JobScheduler` 周期检查过期项，打开回收站和修改天数时也检查。关闭开关后停止接收新文件，原有项目按原保留期到期。
@@ -65,6 +66,7 @@ Application
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
 - `smb_connections.password` 保存版本化的 AES-256-GCM 密文信封；密钥由 Android Keystore 按设备生成，随机 IV 与认证标签随密文存储，连接 ID 作为 AAD。
 - `smb_connections.share` 允许为空字符串，表示连接未绑定共享目录：浏览来源根目录时改为枚举服务器暴露的磁盘共享，目标共享由路径首段推导，无需额外持久化状态。
+- `DanmakuAccountRepository` 使用独立的 Android Keystore 密钥加解密会话令牌，以弹弹 ID 作为认证附加数据。退出或收到 HTTP 401 时仅清除发起该请求的会话。用户密码只用于登录请求。
 - `SmbConnectionRepository` 在保存与读取边界完成加解密，`SmbConnectionInfo` 和上层调用方式保持不变。密文格式无效、被篡改或无法认证时直接失败，不回退为明文。
 - 数据库版本 1 升级至版本 2 时，在同一迁移事务中加密旧密码；随后执行一次安全删除、WAL checkpoint 和 `VACUUM`，清理数据库文件中的旧值残留。
 - 数据库域从 Android 云备份和设备间迁移中排除，避免设备绑定密钥缺失时恢复出无法解密的连接数据。

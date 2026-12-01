@@ -28,7 +28,7 @@ class AppDatabaseMigrationTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val databaseName = "credential-migration-${UUID.randomUUID()}.db"
     private val alias = "lunaria_files_migration_test_${UUID.randomUUID()}"
-    private val cipher = SmbCredentialCipher(alias)
+    private val cipher = smbCredentialCipher(alias)
     private val migration = credentialMigration1To2(cipher)
 
     @get:Rule
@@ -55,6 +55,22 @@ class AppDatabaseMigrationTest {
         try {
             assertEquals("1.15", db.appPreferenceDao().observeValue("font_scale").first())
             assertEquals(listOf(PluginRepository.builtin), PluginRepository(db).installed.first())
+        } finally { db.close() }
+    }
+
+    @Test
+    fun upgradingV5RetainsInstalledPluginsAndStartsWithNoAccount() = runBlocking {
+        helper.createDatabase(databaseName, 5).use { old ->
+            old.execSQL("INSERT INTO plugins (id,name,installed,enabled) VALUES ('builtin.danmaku','动画弹幕',1,1)")
+            old.execSQL("INSERT INTO plugin_options (pluginId,`key`,value) VALUES ('builtin.danmaku','opacity','70')")
+        }
+        helper.runMigrationsAndValidate(databaseName, 6, true).close()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
+        try {
+            val plugins = PluginRepository(db)
+            assertTrue(plugins.installed.first().single().enabled)
+            assertEquals("70", plugins.options(PluginRepository.DANMAKU_ID).first()["opacity"])
+            assertEquals(null, DanmakuAccountRepository(db).account.first())
         } finally { db.close() }
     }
 

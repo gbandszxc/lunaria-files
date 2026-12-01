@@ -111,10 +111,10 @@ interface BrowserNavigationDao {
     entities = [
         SmbConnectionEntity::class, AppPreferenceEntity::class, BrowserLocationEntity::class,
         BrowserFocusAnchorEntity::class, FileOpenHistoryEntry::class, RecycledFile::class,
-        PluginEntry::class, PluginOption::class,
+        PluginEntry::class, PluginOption::class, DanmakuSessionEntity::class,
     ],
-    version = 5,
-    autoMigrations = [AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
+    version = 6,
+    autoMigrations = [AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6)],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -124,6 +124,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun fileOpenHistoryDao(): FileOpenHistoryDao
     abstract fun recycledFileDao(): RecycledFileDao
     abstract fun pluginDao(): PluginDao
+    abstract fun danmakuSessionDao(): DanmakuSessionDao
 }
 
 object AppDatabaseProvider {
@@ -140,7 +141,7 @@ object AppDatabaseProvider {
 
 class SmbConnectionRepository internal constructor(
     private val database: AppDatabase,
-    private val credentialCipher: SmbCredentialCipher = SmbCredentialCipher(),
+    private val credentialCipher: KeystoreCredentialCipher = smbCredentialCipher(),
 ) {
     constructor(context: Context) : this(AppDatabaseProvider.get(context))
     private val connections = database.smbConnectionDao()
@@ -230,7 +231,7 @@ class BrowserNavigationRepository(context: Context) {
     }
 }
 
-private fun SmbConnectionEntity.toModel(credentialCipher: SmbCredentialCipher): SmbConnectionInfo = SmbConnectionInfo(
+private fun SmbConnectionEntity.toModel(credentialCipher: KeystoreCredentialCipher): SmbConnectionInfo = SmbConnectionInfo(
     id = id,
     name = name,
     host = host,
@@ -241,7 +242,7 @@ private fun SmbConnectionEntity.toModel(credentialCipher: SmbCredentialCipher): 
     domain = domain,
 )
 
-private fun SmbConnectionInfo.toEntity(credentialCipher: SmbCredentialCipher): SmbConnectionEntity = SmbConnectionEntity(
+private fun SmbConnectionInfo.toEntity(credentialCipher: KeystoreCredentialCipher): SmbConnectionEntity = SmbConnectionEntity(
     id = id,
     name = name,
     host = host,
