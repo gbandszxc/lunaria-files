@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -142,6 +143,7 @@ fun TvToggle(
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .onFocusChanged { focused = it.isFocused }
             .focusRequester(focusRequester)
+            .focusProperties { canFocus = enabled }
             .toggleable(
                 value = checked,
                 interactionSource = interactionSource,

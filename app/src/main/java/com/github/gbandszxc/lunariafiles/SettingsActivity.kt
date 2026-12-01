@@ -239,7 +239,7 @@ private fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = TvSpacing.sm),
                 )
                 Spacer(Modifier.height(TvSpacing.lg))
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SettingsMenuItem(
                         icon = TvIcons.Monitor,
                         text = SettingsSection.Display.title,
@@ -294,7 +294,6 @@ private fun SettingsScreen(
                         onClick = { section = SettingsSection.Credits },
                     )
                 }
-                Spacer(Modifier.weight(1f))
                 SettingsMenuItem(
                     icon = TvIcons.ArrowLeft,
                     text = "返回",
