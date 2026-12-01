@@ -1,5 +1,9 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
+import com.github.gbandszxc.lunariafiles.plugins.PluginActions
+import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
+import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
+
 import android.graphics.Bitmap
 import android.graphics.Color as BitmapColor
 import androidx.activity.compose.BackHandler
@@ -178,6 +182,9 @@ fun AudioPreview(
                 .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.lg),
         ) {
             AudioTopBar(
+                media = state.media,
+                fileName = name,
+                path = selectedPath,
                 title = title,
                 subtitle = subtitle,
                 queueFocus = queueFocus,
@@ -293,6 +300,9 @@ fun AudioPreview(
 
 @Composable
 private fun AudioTopBar(
+    media: com.github.gbandszxc.lunariafiles.domain.StreamingMedia?,
+    fileName: String,
+    path: String,
     title: String,
     subtitle: String,
     queueFocus: FocusRequester,
@@ -304,6 +314,8 @@ private fun AudioTopBar(
 ) {
     val backFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
+    val plugins = enabledPlugins(PluginSurface.Audio)
+    val pluginFocus = remember { FocusRequester() }
     Row(
         modifier = Modifier.fillMaxWidth().height(TvSizes.toolbar),
         verticalAlignment = Alignment.CenterVertically,
@@ -354,9 +366,11 @@ private fun AudioTopBar(
             onClick = onInfo,
             modifier = Modifier.focusRequester(infoFocus).focusProperties {
                 left = queueFocus
-                right = FocusRequester.Cancel
+                right = if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus
             },
         )
+        PluginActions(plugins, PluginSurface.Audio, fileName, path,
+            Modifier.padding(start = TvSpacing.sm).focusRequester(pluginFocus).focusProperties { left = infoFocus; down = coverFocus }, media = media)
     }
 }
 

@@ -1,5 +1,9 @@
 package com.github.gbandszxc.lunariafiles
 
+import com.github.gbandszxc.lunariafiles.plugins.PluginActions
+import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
+import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
+
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -189,6 +193,7 @@ private fun ConnectionManagementScreen(
                 tone = TvActionTone.Primary,
                 labelMode = TvLabelMode.Always,
             )
+            PluginActions(enabledPlugins(PluginSurface.Network), PluginSurface.Network)
         }
         if (connections.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

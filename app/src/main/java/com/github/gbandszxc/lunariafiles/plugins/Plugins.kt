@@ -1,0 +1,156 @@
+package com.github.gbandszxc.lunariafiles.plugins
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
+import com.github.gbandszxc.lunariafiles.data.persistence.PluginRepository
+import com.github.gbandszxc.lunariafiles.ui.components.*
+import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
+import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
+import com.github.gbandszxc.lunariafiles.ui.theme.TvType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal enum class PluginSurface { Home, Text, Audio, Video, Image, Network }
+
+internal interface VideoPluginSession {
+    val actionLabel: String
+    val actionIcon: ImageVector
+    @Composable fun Overlay(player: Player)
+    @Composable fun Dialog(player: Player, close: () -> Unit)
+}
+
+internal data class PluginDescriptor(
+    val id: String,
+    val name: String,
+    val surfaces: Set<PluginSurface>,
+    val hasSettings: Boolean,
+    val readsFile: Boolean = false,
+    val openVideo: ((StreamingMedia) -> VideoPluginSession)? = null,
+    val settingsContent: (@Composable (Map<String, String>, Modifier, (String, String) -> Unit) -> Unit)? = null,
+)
+
+private const val ACTION = "com.github.gbandszxc.lunariafiles.PLUGIN_V1"
+internal val danmakuPlugin = PluginDescriptor(
+    PluginRepository.DANMAKU_ID, PluginRepository.builtin.name, setOf(PluginSurface.Video), false,
+)
+
+@Suppress("DEPRECATION")
+internal fun discoverPlugins(context: Context): List<PluginDescriptor> {
+    val pm = context.packageManager
+    return listOf(danmakuPlugin) + pm.queryIntentActivities(Intent(ACTION), PackageManager.GET_META_DATA)
+        .mapNotNull { result ->
+            val info = result.activityInfo
+            if (!info.exported || info.packageName == context.packageName) return@mapNotNull null
+            val points = info.metaData?.getString("lunaria.surfaces").orEmpty().split(',')
+            val surfaces = PluginSurface.entries.filterTo(mutableSetOf()) { surface ->
+                points.any { it.trim().equals(surface.name, ignoreCase = true) }
+            }
+            if (surfaces.isEmpty()) return@mapNotNull null
+            PluginDescriptor(
+                ComponentName(info.packageName, info.name).flattenToString(), result.loadLabel(pm).toString(),
+                surfaces, info.metaData.getBoolean("lunaria.settings"), info.metaData.getBoolean("lunaria.readFile"),
+            )
+        }.distinctBy { it.id }.sortedBy { it.name }
+}
+
+@Composable
+internal fun rememberPluginCatalog(): List<PluginDescriptor> {
+    val context = LocalContext.current
+    var generation by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        generation++
+        onPauseOrDispose { }
+    }
+    val available by produceState(listOf(danmakuPlugin), context, generation) {
+        value = withContext(Dispatchers.IO) { discoverPlugins(context) }
+    }
+    return available
+}
+
+@Composable
+internal fun enabledPlugins(surface: PluginSurface): List<PluginDescriptor> {
+    val context = LocalContext.current
+    val repo = remember(context) { PluginRepository(context) }
+    val installed by repo.installed.collectAsStateWithLifecycle(initialValue = emptyList())
+    val enabled = installed.filter { it.enabled }
+    if (enabled.isEmpty()) return emptyList()
+    val available = if (enabled.all { it.id == danmakuPlugin.id }) listOf(danmakuPlugin) else rememberPluginCatalog()
+    return available.filter { plugin -> surface in plugin.surfaces && enabled.any { it.id == plugin.id } }
+}
+
+internal fun launchPlugin(
+    context: Context, plugin: PluginDescriptor, surface: String, name: String, path: String,
+    uri: Uri? = null, launch: (Intent) -> Unit = context::startActivity,
+): Boolean {
+    val component = ComponentName.unflattenFromString(plugin.id) ?: return false
+    val intent = Intent(ACTION).setComponent(component)
+        .putExtra("surface", surface).putExtra("name", name).putExtra("path", path)
+    return try {
+        if (uri != null) intent.setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        launch(intent)
+        true
+    } catch (_: android.content.ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+}
+
+@Composable
+internal fun PluginActions(
+    plugins: List<PluginDescriptor>, surface: PluginSurface,
+    name: String = "", path: String = "", modifier: Modifier = Modifier, media: StreamingMedia? = null,
+) {
+    if (plugins.isEmpty()) return
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val grant = remember { mutableStateOf<Uri?>(null) }
+    fun release() {
+        grant.value?.let { uri ->
+            PluginFileProvider.release(uri)
+            context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            grant.value = null
+        }
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { release() }
+    DisposableEffect(Unit) { onDispose { release() } }
+    var failed by remember { mutableStateOf(false) }
+    TvActionButton(TvIcons.Grid, "扩展", { open = true }, modifier = modifier)
+    if (!open) return
+    val first = remember { FocusRequester() }
+    fun close() { open = false; failed = false }
+    TvDialog(true, ::close, "扩展", icon = TvIcons.Grid, content = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            plugins.forEachIndexed { index, plugin ->
+                TvMenuItem(icon = TvIcons.Link, label = plugin.name, modifier = Modifier.fillMaxWidth(),
+                    focusRequester = first.takeIf { index == 0 }, onClick = {
+                        release()
+                        if (media != null && plugin.readsFile) grant.value = PluginFileProvider.grant(context, media)
+                        if (launchPlugin(context, plugin, surface.name.lowercase(), name, path, grant.value) { launcher.launch(it) }) close()
+                        else { release(); failed = true }
+                    })
+            }
+        }
+        if (failed) Text("无法打开插件，请在设置中检查安装状态。", color = TvColors.Error, style = TvType.body)
+        LaunchedEffect(Unit) { first.requestFocus() }
+    }, actions = { TvActionButton(null, "关闭", ::close, labelMode = TvLabelMode.Always) })
+}

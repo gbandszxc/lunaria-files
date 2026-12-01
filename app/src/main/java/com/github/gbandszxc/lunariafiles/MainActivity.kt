@@ -157,6 +157,7 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize()) {
                         when (val screen = state.screen) {
                             is Screen.Browser, Screen.Network, Screen.RecycleBin -> MainDockLayout(
+                                currentPath = (screen as? Screen.Browser)?.path.orEmpty(),
                                 networkSelected = screen is Screen.Network || (screen is Screen.Browser && screen.sourceKey.startsWith("smb:")),
                                 showNetworkHub = screen is Screen.Network,
                                 connections = state.smbConnections,

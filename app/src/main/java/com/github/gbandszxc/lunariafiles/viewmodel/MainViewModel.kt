@@ -832,7 +832,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         previewJob = viewModelScope.launch {
             try {
                 val bytes = source.readPrefix(handle.path, 1024 * 1024 + 1)
-                val preview = PreviewState(text = bytes.take(1024 * 1024).toByteArray().toString(Charsets.UTF_8), truncated = bytes.size > 1024 * 1024)
+                val preview = PreviewState(text = bytes.take(1024 * 1024).toByteArray().toString(Charsets.UTF_8),
+                    truncated = bytes.size > 1024 * 1024, media = StreamingMedia(source, item))
                 if (_state.value.screen == screen) {
                     _state.update { it.copy(preview = preview) }
                     recordFileOpen(item, source.title)

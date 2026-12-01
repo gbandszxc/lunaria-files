@@ -114,6 +114,7 @@ private enum class SettingsSection(val title: String) {
     Display("显示设置"),
     Playback("播放设置"),
     Files("文件管理"),
+    Plugins("插件"),
     Cache("缓存设置"),
     About("关于"),
     Credits("第三方致谢"),
@@ -175,6 +176,8 @@ private fun SettingsScreen(
     val displayMenuFocus = remember { FocusRequester() }
     val playbackMenuFocus = remember { FocusRequester() }
     val filesMenuFocus = remember { FocusRequester() }
+    val pluginsMenuFocus = remember { FocusRequester() }
+    val pluginsActionFocus = remember { FocusRequester() }
     val recycleActionFocus = remember { FocusRequester() }
     val cacheMenuFocus = remember { FocusRequester() }
     val aboutMenuFocus = remember { FocusRequester() }
@@ -191,6 +194,7 @@ private fun SettingsScreen(
         SettingsSection.Display -> if (percentage > 80) decreaseFontFocus else increaseFontFocus
         SettingsSection.Playback -> playbackActionFocus
         SettingsSection.Files -> recycleActionFocus
+        SettingsSection.Plugins -> pluginsActionFocus
         SettingsSection.Cache -> cacheContentFocus
         SettingsSection.About -> aboutActionFocus
         SettingsSection.Credits -> creditsActionFocus
@@ -199,6 +203,7 @@ private fun SettingsScreen(
         SettingsSection.Display -> displayMenuFocus
         SettingsSection.Playback -> playbackMenuFocus
         SettingsSection.Files -> filesMenuFocus
+        SettingsSection.Plugins -> pluginsMenuFocus
         SettingsSection.Cache -> cacheMenuFocus
         SettingsSection.About -> aboutMenuFocus
         SettingsSection.Credits -> creditsMenuFocus
@@ -234,7 +239,7 @@ private fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = TvSpacing.sm),
                 )
                 Spacer(Modifier.height(TvSpacing.lg))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SettingsMenuItem(
                         icon = TvIcons.Monitor,
                         text = SettingsSection.Display.title,
@@ -266,6 +271,11 @@ private fun SettingsScreen(
                         focusRequester = cacheMenuFocus,
                         rightFocus = sectionContentFocus,
                         onClick = { section = SettingsSection.Cache },
+                    )
+                    SettingsMenuItem(
+                        icon = TvIcons.Grid, text = SettingsSection.Plugins.title,
+                        selected = section == SettingsSection.Plugins, focusRequester = pluginsMenuFocus,
+                        rightFocus = sectionContentFocus, onClick = { section = SettingsSection.Plugins },
                     )
                     SettingsMenuItem(
                         icon = TvIcons.Info,
@@ -362,6 +372,7 @@ private fun SettingsScreen(
                                     menuFocus = cacheMenuFocus,
                                     firstActionFocus = cacheContentFocus,
                                 )
+                                SettingsSection.Plugins -> PluginSettingsContent(pluginsMenuFocus, pluginsActionFocus, hint::show)
                                 SettingsSection.About -> AboutContent(
                                     version = "v${BuildConfig.VERSION_NAME} / ${deviceReleaseAbi.ifEmpty { "unknown" }}",
                                     menuFocus = aboutMenuFocus,
@@ -959,7 +970,7 @@ private fun FileSettingsContent(
 }
 
 @Composable
-private fun SettingsGroup(
+internal fun SettingsGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -975,7 +986,7 @@ private fun SettingsGroup(
 }
 
 @Composable
-private fun SettingsGroupDivider() {
+internal fun SettingsGroupDivider() {
     Box(
         Modifier
             .fillMaxWidth()
@@ -986,7 +997,7 @@ private fun SettingsGroupDivider() {
 }
 
 @Composable
-private fun SettingsRow(
+internal fun SettingsRow(
     icon: ImageVector,
     title: String,
     description: String,

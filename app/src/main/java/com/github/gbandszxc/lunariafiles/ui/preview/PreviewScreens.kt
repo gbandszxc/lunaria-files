@@ -1,5 +1,10 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
+import com.github.gbandszxc.lunariafiles.plugins.PluginActions
+import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
+import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
+import com.github.gbandszxc.lunariafiles.plugins.VideoPluginSession
+
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -307,6 +312,8 @@ fun ImageViewer(
     val selectedFilmFocusRequester = remember(selectedPath) { FocusRequester() }
     val imageBackFocus = remember { FocusRequester() }
     val imageInfoFocus = remember { FocusRequester() }
+    val plugins = enabledPlugins(PluginSurface.Image)
+    val pluginFocus = remember { FocusRequester() }
     val filmstripState = rememberLazyListState()
     val selectedFilmIndex = remember(images, selectedPath) { images.indexOfFirst { it.handle.path == selectedPath } }
     val filmstripFocus = if (selectedFilmIndex >= 0) selectedFilmFocusRequester else FocusRequester.Cancel
@@ -454,11 +461,14 @@ fun ImageViewer(
                         onClick = { showInfoDialog = true },
                         modifier = Modifier.focusRequester(imageInfoFocus).focusProperties {
                             left = imageBackFocus
-                            right = FocusRequester.Cancel
+                            right = if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus
                             up = FocusRequester.Cancel
                             down = filmstripFocus
                         },
                     )
+                    PluginActions(plugins, PluginSurface.Image, name, selectedPath,
+                        Modifier.padding(start = TvSpacing.sm).focusRequester(pluginFocus).focusProperties { left = imageInfoFocus; down = filmstripFocus },
+                        media = state.image?.let { StreamingMedia(it.source, it.item) })
                 }
                 Spacer(Modifier.weight(1f))
                 // 底部渐隐暗幕直接托举圆角缩略图胶卷，无多余外层边框
@@ -585,6 +595,8 @@ private fun ImageFilmstripItem(
 
 @Composable
 fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
+    val plugins = enabledPlugins(PluginSurface.Text)
+    val pluginFocus = remember { FocusRequester() }
     var page by remember(state.text) { mutableIntStateOf(0) }
     var linesPerPage by remember(state.text) { mutableIntStateOf(DefaultTextLinesPerPage) }
     val pages = remember(state.text, linesPerPage) { textPages(state.text, linesPerPage) }
@@ -643,9 +655,11 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
                 onClick = { showInfoDialog = true },
                 modifier = Modifier.focusRequester(textInfoFocus).focusProperties {
                     left = textBackFocus
-                    right = FocusRequester.Cancel
+                    right = if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus
                 },
             )
+            PluginActions(plugins, PluginSurface.Text, name, state.media?.item?.handle?.path.orEmpty(),
+                Modifier.padding(start = TvSpacing.sm).focusRequester(pluginFocus).focusProperties { left = textInfoFocus; down = pageFocus }, media = state.media)
         }
         when {
             state.loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1183,6 +1197,14 @@ private fun VideoPlayer(
     val subtitleFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
     val lastControlsButton = remember { mutableStateOf(playFocus) }
+    val videoPlugins = enabledPlugins(PluginSurface.Video)
+    val externalPlugins = videoPlugins.filter { it.openVideo == null }
+    val sessions = videoPlugins.mapNotNull { plugin ->
+        plugin.openVideo?.let { create -> key(plugin.id) { remember(media) { create(media) } } }
+    }
+    val pluginFocus = remember(sessions) { sessions.map { FocusRequester() } }
+    var openPlugin by remember(sessions) { mutableStateOf<VideoPluginSession?>(null) }
+    val extensionFocus = remember { FocusRequester() }
 
     fun retryOrShowError(message: String) {
         if (currentAttempt != attempt) return
@@ -1456,6 +1478,7 @@ private fun VideoPlayer(
         key(player) {
             VideoSurface(player, effectiveScaleMode, videoSize, density.density)
         }
+        sessions.forEach { it.Overlay(player) }
         if (assTrack != null && renderedFrame) {
             AssSubtitleLayer(assSubtitles, assTrack, player, videoSize, effectiveScaleMode)
         }
@@ -1608,11 +1631,25 @@ private fun VideoPlayer(
                         onClick = { showInfoDialog = true },
                         modifier = Modifier.focusRequester(infoFocus).focusProperties {
                             left = subtitleFocus
-                            right = FocusRequester.Cancel
+                            right = pluginFocus.firstOrNull() ?: if (externalPlugins.isNotEmpty()) extensionFocus else FocusRequester.Cancel
                             up = FocusRequester.Cancel
                             down = playFocus
                         },
                     )
+                    sessions.forEachIndexed { index, session ->
+                        TvActionButton(session.actionIcon, session.actionLabel, { openPlugin = session },
+                            modifier = Modifier.padding(start = TvSpacing.sm).focusRequester(pluginFocus[index]).focusProperties {
+                                left = pluginFocus.getOrNull(index - 1) ?: infoFocus
+                                right = pluginFocus.getOrNull(index + 1) ?: if (externalPlugins.isNotEmpty()) extensionFocus else FocusRequester.Cancel
+                                up = FocusRequester.Cancel
+                                down = playFocus
+                            })
+                    }
+                    PluginActions(externalPlugins, PluginSurface.Video, name, media.item.handle.path,
+                        Modifier.padding(start = TvSpacing.sm).focusRequester(extensionFocus).focusProperties {
+                            left = pluginFocus.lastOrNull() ?: infoFocus
+                            down = playFocus
+                        }, media = media)
                 }
                 Spacer(Modifier.weight(1f))
                 MediaControls(
@@ -1667,6 +1704,12 @@ private fun VideoPlayer(
             },
             onDismiss = { trackPicker = null },
         )
+    }
+    openPlugin?.let { session ->
+        session.Dialog(player) {
+            openPlugin = null
+            if (controlsVisible) pluginFocus.getOrNull(sessions.indexOf(session))?.requestFocus()
+        }
     }
     if (trackPicker == VideoTrackKind.Subtitle) {
         SubtitlePickerDialog(
@@ -1791,6 +1834,7 @@ private fun formatTrackInfo(title: String, source: String, language: String?): S
     return "$title（$details）"
 }
 
+@OptIn(UnstableApi::class)
 private fun formatBitrateInfo(estimated: Long?, format: Format?): String {
     val bitrate = estimated ?: format?.averageBitrate?.takeIf { it > 0 }?.toLong() ?: return "未提供"
     val value = if (bitrate >= 1_000_000) String.format(Locale.ROOT, "%.1f Mb/s", bitrate / 1_000_000.0)

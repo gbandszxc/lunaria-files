@@ -21,6 +21,12 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
+    <queries>
+        <intent>
+            <action android:name="com.github.gbandszxc.lunariafiles.PLUGIN_V1" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:banner="@drawable/app_banner"
@@ -35,6 +41,11 @@
             android:name=".data.persistence.RecycleCleanupService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <provider
+            android:name=".plugins.PluginFileProvider"
+            android:authorities="${applicationId}.plugin-files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <provider
             android:name=".data.UpdateFileProvider"
             android:authorities="${applicationId}.updates"

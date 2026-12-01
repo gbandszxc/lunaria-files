@@ -46,6 +46,19 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun upgradingV4KeepsPreferencesAndMakesBuiltinAvailableDisabled() = runBlocking {
+        helper.createDatabase(databaseName, 4).use { old ->
+            old.execSQL("INSERT INTO app_preferences (`key`, value) VALUES ('font_scale', '1.15')")
+        }
+        helper.runMigrationsAndValidate(databaseName, 5, true).close()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
+        try {
+            assertEquals("1.15", db.appPreferenceDao().observeValue("font_scale").first())
+            assertEquals(listOf(PluginRepository.builtin), PluginRepository(db).installed.first())
+        } finally { db.close() }
+    }
+
+    @Test
     fun plaintext_credentials_are_migrated_and_old_bytes_are_removed() {
         val legacyPassword = "legacy-secret-旧密码-8472"
         helper.createDatabase(databaseName, 1).apply {

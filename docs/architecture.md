@@ -54,6 +54,8 @@ Application
 | `browser_focus_anchors` | 每级目录最后进入的子目录，用于恢复 D-pad 焦点 |
 | `file_open_history` | 最近 200 条文件打开事件，包含来源、路径、类别与时间 |
 | `recycled_files` | 本机回收站的文件标识、原路径、目录标记和删除时间 |
+| `plugins` / `plugin_options` | 插件安装、启停与独立的键值设置。版本 4 → 5 自动建表，首次打开时内置动画弹幕默认停用。移除会在同一事务中级联清除设置，重新添加从默认值开始。 |
+
 
 - 版本 2 自动迁移至版本 3，新增打开历史表。进入图片、音频、视频预览或成功读取文本时记录一次，预览内切换文件同样记录。写入与淘汰最旧记录在同一事务；重复打开保留独立事件。设置可清空全部历史。
 - 版本 3 自动迁移至版本 4，新增回收站表。`RecycleBinRepository` 使用 Room 保存回收站开关和保留天数。文件在共享存储内移动到该应用专用的隐藏目录，元数据先入库，随后提交移动，读取时移除缺少文件的记录。还原和永久删除都在成功处理文件后移除记录。Android `JobScheduler` 周期检查过期项，打开回收站和修改天数时也检查。关闭开关后停止接收新文件，原有项目按原保留期到期。
@@ -69,6 +71,12 @@ Application
 - 更换应用 ID 后，旧应用与 Lunaria Files 各用独立的 Android 应用沙箱和 Keystore 命名空间。旧数据继续属于旧应用，新应用以空库启动。
 
 ## 统一文件源抽象
+
+### Android 插件协议 V1
+
+扩展 APK 的导出 Activity 声明 action `com.github.gbandszxc.lunariafiles.PLUGIN_V1` 和 category `android.intent.category.DEFAULT`。Activity 的 `<meta-data android:name="lunaria.surfaces" android:value="home,text,audio,video,image,network" />` 列出支持的页面，可以只声明一个。另加布尔元数据 `lunaria.settings=true` 可提供插件设置。
+
+安装 APK 后在「设置 → 插件 → 添加插件」登记并启用。宿主使用该 Activity 的完整 ComponentName 作为插件标识。用户点击工具栏扩展后，宿主用显式 Intent 传入字符串 extra `surface`、`name` 和 `path`。文件预览附带文件名及来源内的相对路径，主页附带当前目录，连接管理只发送页面类型。设置入口传入 `surface=settings`。扩展在自己的 Android 进程和权限下运行，SMB 凭据始终由宿主管理。移除登记后仍可在目录中重新添加。内置插件可在宿主进程内绘制视频叠层。
 
 所有文件操作都通过 `FileSource` 接口统一：
 

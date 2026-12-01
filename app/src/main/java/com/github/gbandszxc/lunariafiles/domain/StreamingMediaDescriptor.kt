@@ -20,8 +20,10 @@ internal fun StreamingMedia.supportsFileDescriptor(): Boolean =
 internal fun StreamingMedia.openFileDescriptor(context: Context): ParcelFileDescriptor {
     val local = source as? LocalFileSource
     if (local != null) return local.openReadOnlyDescriptor(item.handle.path)
-    check(Build.VERSION.SDK_INT >= 26)
-    return openProxyFileDescriptor(context, checkNotNull(item.size))
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        return openProxyFileDescriptor(context, checkNotNull(item.size))
+    }
+    error("此 Android 版本不支持网络文件的随机读取")
 }
 
 @RequiresApi(26)

@@ -1,5 +1,9 @@
 package com.github.gbandszxc.lunariafiles.ui.main
 
+import com.github.gbandszxc.lunariafiles.plugins.PluginActions
+import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
+import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -209,6 +213,7 @@ internal fun MainDockLayout(
     onRecycle: (() -> Unit)? = null,
     clipboardCount: Int = 0,
     onClipboard: (() -> Unit)? = null,
+    currentPath: String = "",
     content: @Composable (MainFocusNavigation) -> Unit,
 ) {
     val navigation = remember { MainFocusNavigation() }
@@ -232,6 +237,7 @@ internal fun MainDockLayout(
         verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
         TopNavigationIsland(
+            currentPath = currentPath,
             networkSelected = networkSelected,
             showNetworkHub = showNetworkHub,
             browserViewMode = browserViewMode,
@@ -326,6 +332,7 @@ internal fun MainDockLayout(
 
 @Composable
 private fun TopNavigationIsland(
+    currentPath: String,
     networkSelected: Boolean,
     showNetworkHub: Boolean,
     browserViewMode: BrowserViewMode?,
@@ -347,6 +354,8 @@ private fun TopNavigationIsland(
     onClipboard: (() -> Unit)?,
 ) {
     val browserMode = !showNetworkHub && browserViewMode != null
+    val plugins = enabledPlugins(PluginSurface.Home)
+    val pluginFocus = remember { FocusRequester() }
     val downToPathOrContent = when {
         browserMode -> navigation.path
         recycleSelected -> navigation.back
@@ -541,10 +550,15 @@ private fun TopNavigationIsland(
                     up = FocusRequester.Cancel
                     down = downToPathOrContent
                     left = navigation.history
-                    right = FocusRequester.Cancel
+                    right = if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus
                 }
                 .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.settings) },
         )
+        PluginActions(plugins, PluginSurface.Home, path = currentPath,
+            modifier = Modifier.focusRequester(pluginFocus).focusProperties {
+                left = navigation.settings
+                down = downToPathOrContent
+            }.onFocusChanged { if (it.isFocused) navigation.focusTopBar(pluginFocus) })
     }
 }
 
