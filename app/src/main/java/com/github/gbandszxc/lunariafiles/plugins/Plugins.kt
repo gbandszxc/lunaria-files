@@ -47,14 +47,19 @@ internal data class PluginDescriptor(
     val hasSettings: Boolean,
     val readsFile: Boolean = false,
     val openVideo: ((StreamingMedia) -> VideoPluginSession)? = null,
-    val settingsContent: (@Composable (Map<String, String>, Modifier, (String, String) -> Unit) -> Unit)? = null,
+    val settingsContent: (@Composable (
+        values: Map<String, String>,
+        modifier: Modifier,
+        general: @Composable () -> Unit,
+        save: (String, String) -> Unit,
+    ) -> Unit)? = null,
 )
 
 private const val ACTION = "com.github.gbandszxc.lunariafiles.PLUGIN_V1"
 internal val danmakuPlugin = PluginDescriptor(
     PluginRepository.DANMAKU_ID, PluginRepository.builtin.name, setOf(PluginSurface.Video), true,
     openVideo = ::DanmakuSession,
-    settingsContent = { values, modifier, save -> DanmakuSettings(values, modifier, save) },
+    settingsContent = { values, modifier, general, save -> DanmakuSettings(values, modifier, general, save) },
 )
 
 @Suppress("DEPRECATION")

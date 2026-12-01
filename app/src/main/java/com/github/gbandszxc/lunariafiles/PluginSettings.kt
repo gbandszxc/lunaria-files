@@ -1,6 +1,7 @@
 package com.github.gbandszxc.lunariafiles
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +20,7 @@ import com.github.gbandszxc.lunariafiles.plugins.*
 import com.github.gbandszxc.lunariafiles.ui.components.*
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
+import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -92,10 +94,13 @@ internal fun ColumnScope.PluginSettingsContent(
     }
     key(adding, selected) {
         val scroll = if (subpageTitle == null) listScroll else rememberScrollState()
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
-            SettingsGroup {
-                when {
-                    adding -> {
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll),
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.lg),
+        ) {
+            when {
+                adding -> {
+                    SettingsGroup {
                         if (choices.isEmpty()) {
                             SettingsRow(TvIcons.Info, "暂无可添加的插件", "安装兼容的 Android 扩展应用后回到此页。")
                         }
@@ -105,25 +110,38 @@ internal fun ColumnScope.PluginSettingsContent(
                                 detail = "添加", onClick = { change { repo.add(plugin.id, plugin.name); goBack() } })
                         }
                     }
-                    entry != null -> {
+                }
+                entry != null -> {
+                    val enablePlugin: @Composable () -> Unit = {
                         SettingsRow(TvIcons.Grid, "启用插件", detail?.let(::pluginDescription) ?: "设备上的扩展应用已移除",
                             firstRow, checked = entry.enabled,
                             enabled = detail != null || entry.enabled, onClick = { change { repo.enable(entry.id, !entry.enabled) } })
-                        if (detail?.hasSettings == true && detail.settingsContent == null) {
-                            SettingsGroupDivider()
-                            SettingsRow(TvIcons.Settings, "插件设置", "打开此扩展提供的设置页。", row, detail = "打开", onClick = {
-                                if (!launchPlugin(context, detail, "settings", "", "")) notify("无法打开插件设置")
-                            })
-                        }
-                        detail?.settingsContent?.let { settingsContent ->
-                            val settings = remember(repo, detail.id) { repo.options(detail.id) }
-                            val values by settings.collectAsStateWithLifecycle(initialValue = emptyMap())
-                            settingsContent(values, row) { key, value -> change { repo.setOption(detail.id, key, value) } }
-                        }
-                        SettingsGroupDivider()
+                    }
+                    val removePlugin: @Composable () -> Unit = {
                         SettingsRow(TvIcons.Trash2, "移除插件", "移除后可从插件目录重新添加。", row, detail = "移除", onClick = { removing = true })
                     }
-                    else -> {
+                    val settingsContent = detail?.settingsContent
+                    if (settingsContent != null) {
+                        val settings = remember(repo, detail.id) { repo.options(detail.id) }
+                        val values by settings.collectAsStateWithLifecycle(initialValue = emptyMap())
+                        settingsContent(values, row, enablePlugin) { key, value -> change { repo.setOption(detail.id, key, value) } }
+                        SettingsGroup { removePlugin() }
+                    } else {
+                        SettingsGroup {
+                            enablePlugin()
+                            if (detail?.hasSettings == true) {
+                                SettingsGroupDivider()
+                                SettingsRow(TvIcons.Settings, "插件设置", "打开此扩展提供的设置页。", row, detail = "打开", onClick = {
+                                    if (!launchPlugin(context, detail, "settings", "", "")) notify("无法打开插件设置")
+                                })
+                            }
+                            SettingsGroupDivider()
+                            removePlugin()
+                        }
+                    }
+                }
+                else -> {
+                    SettingsGroup {
                         SettingsRow(TvIcons.Plus, "添加插件", "查看内置插件和设备上可用的扩展。", firstRow,
                             detail = "浏览", onClick = { lastOpenedPlugin = null; adding = true })
                         entries.orEmpty().forEach { plugin ->

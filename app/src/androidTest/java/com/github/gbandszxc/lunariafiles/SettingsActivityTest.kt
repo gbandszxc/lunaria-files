@@ -2,6 +2,7 @@ package com.github.gbandszxc.lunariafiles
 
 import android.content.pm.PackageManager
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -171,8 +172,12 @@ class SettingsActivityTest {
         listHeading.assertDoesNotExist()
         detailHeading.assertHasNoClickAction()
         assertEquals(headingTop, detailHeading.fetchSemanticsNode().boundsInRoot.top, 1f)
+        for (title in listOf("常规", "显示", "屏蔽")) {
+            composeRule.onNode(heading and hasText(title)).assertHasNoClickAction()
+        }
         plugins.assertIsSelected()
         enable.assertIsFocused()
+        assertEquals(Role.Switch, enable.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Role))
         sendKey(Key.DirectionUp)
         back.assertIsFocused()
         sendKey(Key.DirectionDown)
@@ -181,6 +186,12 @@ class SettingsActivityTest {
         plugins.assertIsFocused()
         sendKey(Key.DirectionRight)
         enable.assertIsFocused()
+        for (title in listOf("弹弹play 账号", "不透明度", "字号", "速度", "显示区域", "合并重复弹幕")) {
+            sendKey(Key.DirectionDown)
+            composeRule.onNode(hasText(title) and hasClickAction()).assertIsFocused()
+        }
+        val filter = composeRule.onNode(hasText("合并重复弹幕") and hasClickAction()).fetchSemanticsNode()
+        assertEquals(Role.Switch, filter.config.getOrNull(SemanticsProperties.Role))
         pressBack()
         danmaku.assertIsFocused()
 

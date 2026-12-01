@@ -1,17 +1,26 @@
 package com.github.gbandszxc.lunariafiles.plugins.danmaku
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.github.gbandszxc.lunariafiles.SettingsGroup
 import com.github.gbandszxc.lunariafiles.SettingsGroupDivider
 import com.github.gbandszxc.lunariafiles.SettingsRow
 import com.github.gbandszxc.lunariafiles.ui.components.*
+import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
+import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
+import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 
 private enum class DisplayOption(val key: String, val title: String, val description: String, val steps: List<Int>) {
     Opacity("opacity", "不透明度", "调整弹幕文字的可见程度。", listOf(20, 40, 55, 70, 85, 100)),
@@ -21,8 +30,12 @@ private enum class DisplayOption(val key: String, val title: String, val descrip
 }
 
 @Composable
-internal fun DanmakuSettings(values: Map<String, String>, modifier: Modifier, save: (String, String) -> Unit) {
-    DanmakuAccountSettings(modifier)
+internal fun DanmakuSettings(
+    values: Map<String, String>,
+    modifier: Modifier,
+    general: @Composable () -> Unit,
+    save: (String, String) -> Unit,
+) {
     val options = remember(values) { DanmakuOptions(values) }
     var choosing by remember { mutableStateOf<DisplayOption?>(null) }
     var editWords by remember { mutableStateOf(false) }
@@ -41,25 +54,32 @@ internal fun DanmakuSettings(values: Map<String, String>, modifier: Modifier, sa
         DisplayOption.Speed -> options.speed
         DisplayOption.Area -> options.area
     }
-    DisplayOption.entries.forEach { option ->
-        SettingsGroupDivider()
-        val focus = optionFocus.getValue(option)
-        SettingsRow(TvIcons.Settings, option.title, option.description, modifier.focusRequester(focus), detail = current(option).toString() + "%",
-            onClick = { returnTo = focus; choosing = option })
-    }
     @Composable fun toggle(key: String, title: String, description: String, enabled: Boolean) {
-        SettingsGroupDivider()
         SettingsRow(TvIcons.Eye, title, description, modifier, checked = enabled,
             onClick = { save(key, (!enabled).toString()) })
+        SettingsGroupDivider()
     }
-    toggle("deduplicate", "合并重复弹幕", "十秒内相同文字只显示一次。", options.deduplicate)
-    toggle("blockScroll", "屏蔽滚动弹幕", "隐藏从右向左移动的文字。", options.blockScroll)
-    toggle("blockTop", "屏蔽顶部弹幕", "隐藏顶部固定文字。", options.blockTop)
-    toggle("blockBottom", "屏蔽底部弹幕", "隐藏底部固定文字。", options.blockBottom)
-    toggle("blockColor", "屏蔽彩色弹幕", "仅保留白色文字。", options.blockColor)
-    SettingsGroupDivider()
-    SettingsRow(TvIcons.FileText, "屏蔽词", options.keywords.ifBlank { "多个词用逗号分隔，包含任一词的弹幕将被隐藏。" },
-        modifier.focusRequester(wordsFocus), detail = "编辑", onClick = { returnTo = wordsFocus; editWords = true })
+    DanmakuSettingsGroup("常规") {
+        general()
+        DanmakuAccountSettings(modifier)
+    }
+    DanmakuSettingsGroup("显示") {
+        DisplayOption.entries.forEachIndexed { index, option ->
+            if (index > 0) SettingsGroupDivider()
+            val focus = optionFocus.getValue(option)
+            SettingsRow(TvIcons.Settings, option.title, option.description, modifier.focusRequester(focus), detail = current(option).toString() + "%",
+                onClick = { returnTo = focus; choosing = option })
+        }
+    }
+    DanmakuSettingsGroup("屏蔽") {
+        toggle("deduplicate", "合并重复弹幕", "十秒内相同文字只显示一次。", options.deduplicate)
+        toggle("blockScroll", "屏蔽滚动弹幕", "隐藏从右向左移动的文字。", options.blockScroll)
+        toggle("blockTop", "屏蔽顶部弹幕", "隐藏顶部固定文字。", options.blockTop)
+        toggle("blockBottom", "屏蔽底部弹幕", "隐藏底部固定文字。", options.blockBottom)
+        toggle("blockColor", "屏蔽彩色弹幕", "仅保留白色文字。", options.blockColor)
+        SettingsRow(TvIcons.FileText, "屏蔽词", options.keywords.ifBlank { "多个词用逗号分隔，包含任一词的弹幕将被隐藏。" },
+            modifier.focusRequester(wordsFocus), detail = "编辑", onClick = { returnTo = wordsFocus; editWords = true })
+    }
     choosing?.let { option ->
         val selected = remember { FocusRequester() }
         TvDialog(true, { choosing = null }, option.title, content = {
@@ -83,5 +103,18 @@ internal fun DanmakuSettings(values: Map<String, String>, modifier: Modifier, sa
             TvActionButton(null, "取消", { editWords = false }, labelMode = TvLabelMode.Always)
             TvActionButton(TvIcons.Check, "保存", { save("keywords", words.trim()); editWords = false }, labelMode = TvLabelMode.Always)
         })
+    }
+}
+
+@Composable
+private fun DanmakuSettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            modifier = Modifier.padding(start = TvSpacing.md, bottom = TvSpacing.xs).semantics { heading() },
+            color = TvColors.TextSecondary,
+            style = TvType.label,
+        )
+        SettingsGroup(content = content)
     }
 }
