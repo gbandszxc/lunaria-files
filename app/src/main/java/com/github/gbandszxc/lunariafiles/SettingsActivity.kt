@@ -148,6 +148,8 @@ class SettingsActivity : ComponentActivity() {
                         onRecycleSettingsChange = recycleBin::save,
                         cacheSize = { cache.sizeBytes() },
                         clearCache = { cache.clear() },
+                        danmakuCacheSize = cache::danmakuSize,
+                        clearDanmaku = cache::clearDanmaku,
                         clearHistory = { history.clear() },
                         onClose = ::finish,
                     )
@@ -169,6 +171,8 @@ private fun SettingsScreen(
     onRecycleSettingsChange: suspend (RecycleSettings) -> Unit,
     cacheSize: suspend () -> Long,
     clearCache: suspend () -> Unit,
+    danmakuCacheSize: suspend () -> Long,
+    clearDanmaku: suspend () -> Unit,
     clearHistory: suspend () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -358,6 +362,9 @@ private fun SettingsScreen(
                                 SettingsSection.Cache -> CacheSettingsContent(
                                     cacheSize = cacheSize,
                                     clearCache = clearCache,
+                                    danmakuCacheSize = danmakuCacheSize,
+                                    clearDanmaku = clearDanmaku,
+                                    onFailure = { hint.show("清理缓存失败，请重试") },
                                     clearHistory = {
                                         try {
                                             clearHistory()
@@ -386,11 +393,11 @@ private fun SettingsScreen(
                                 SettingsSection.Credits -> CreditsContent(
                                     menuFocus = creditsMenuFocus,
                                     firstActionFocus = creditsActionFocus,
-                                    onOpenLicense = { url ->
+                                    onOpenLink = { url ->
                                         try {
                                             context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
                                         } catch (_: ActivityNotFoundException) {
-                                            hint.show("此设备没有可打开许可链接的浏览器")
+                                            hint.show("此设备没有可打开链接的浏览器")
                                         }
                                     },
                                 )
@@ -723,22 +730,34 @@ private fun PlaybackSettingOptions(title: String, description: String, content: 
 private fun CacheSettingsContent(
     cacheSize: suspend () -> Long,
     clearCache: suspend () -> Unit,
+    danmakuCacheSize: suspend () -> Long,
+    clearDanmaku: suspend () -> Unit,
+    onFailure: () -> Unit,
     clearHistory: suspend () -> Unit,
     menuFocus: FocusRequester,
     firstActionFocus: FocusRequester,
 ) {
     var size by remember { mutableStateOf<Long?>(null) }
+    var danmakuBytes by remember { mutableStateOf<Long?>(null) }
     var confirmClearHistory by remember { mutableStateOf(false) }
     val cancelFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) { size = cacheSize() }
+    suspend fun refresh() { size = cacheSize(); danmakuBytes = danmakuCacheSize() }
+    fun clear(action: suspend () -> Unit) {
+        scope.launch {
+            try { action() } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { onFailure() }
+            refresh()
+        }
+    }
+    LaunchedEffect(Unit) { refresh() }
 
     SettingsGroup {
         SettingsRow(
             icon = TvIcons.Database,
             title = "当前缓存",
-            description = "媒体缩略图与临时文件",
+            description = "媒体缩略图、弹幕与临时文件",
             detail = size?.let(Formatters::size) ?: "正在统计…",
         )
         SettingsGroupDivider()
@@ -750,12 +769,14 @@ private fun CacheSettingsContent(
             modifier = Modifier.focusRequester(firstActionFocus)
                 .focusProperties { left = menuFocus },
             enabled = size != null && size != 0L,
-            onClick = {
-                scope.launch {
-                    clearCache()
-                    size = cacheSize()
-                }
-            },
+            onClick = { clear(clearCache) },
+        )
+        SettingsGroupDivider()
+        SettingsRow(
+            icon = TvIcons.Trash2, title = "清理弹幕缓存", description = "仅删除下载和导入的弹幕副本。",
+            detail = danmakuBytes?.let(Formatters::size) ?: "正在统计…",
+            modifier = Modifier.focusProperties { left = menuFocus },
+            enabled = (danmakuBytes ?: 0L) > 0, onClick = { clear(clearDanmaku) },
         )
         SettingsGroupDivider()
         SettingsRow(
@@ -844,7 +865,7 @@ private fun AboutContent(
     }
 }
 
-private data class ThirdPartyCredit(val name: String, val attribution: String, val licenseUrl: String)
+private data class ThirdPartyCredit(val name: String, val attribution: String, val url: String, val linkLabel: String = "查看许可")
 
 private val thirdPartyCredits = listOf(
     ThirdPartyCredit(
@@ -891,13 +912,17 @@ private val thirdPartyCredits = listOf(
         "7-Zip-JBinding-4Android", "Igor Pavlov、Boris Brodski、Fredrik Claesson · RAR 与 7z 解压 · LGPL 2.1 / unRAR",
         "https://github.com/omicronapps/7-Zip-JBinding-4Android/blob/Release-16.02-2.03/License.txt",
     ),
+    ThirdPartyCredit(
+        "弹弹play开放弹幕网络", "弹弹play · 动画剧集匹配与在线弹幕数据服务",
+        "https://doc.dandanplay.com/open/", "查看服务",
+    ),
 )
 
 @Composable
 private fun CreditsContent(
     menuFocus: FocusRequester,
     firstActionFocus: FocusRequester,
-    onOpenLicense: (String) -> Unit,
+    onOpenLink: (String) -> Unit,
 ) {
     val rowFocus = remember(firstActionFocus) {
         List(thirdPartyCredits.size) { index -> if (index == 0) firstActionFocus else FocusRequester() }
@@ -909,14 +934,14 @@ private fun CreditsContent(
                 icon = TvIcons.FileText,
                 title = credit.name,
                 description = credit.attribution,
-                detail = "查看许可",
+                detail = credit.linkLabel,
                 modifier = Modifier.focusRequester(rowFocus[index]).focusProperties {
                     left = menuFocus
                     right = FocusRequester.Cancel
                     up = rowFocus.getOrNull(index - 1) ?: FocusRequester.Cancel
                     down = rowFocus.getOrNull(index + 1) ?: FocusRequester.Cancel
                 },
-                onClick = { onOpenLicense(credit.licenseUrl) },
+                onClick = { onOpenLink(credit.url) },
             )
         }
     }

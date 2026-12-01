@@ -62,6 +62,10 @@ private fun tvIcon(name: String, vararg paths: TvIconPath): ImageVector {
 }
 
 object TvIcons {
+    val Danmaku: ImageVector by lazy {
+        tvIcon("Danmaku", stroke("M4 4h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-8l-5 3v-3H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"),
+            stroke("M6 8h5M14 8h4M9 13h8"))
+    }
     // ---- 播放控制 ----
 
     val Play: ImageVector by lazy {

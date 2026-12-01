@@ -6,6 +6,7 @@
 
 - [架构总览](#架构总览)
 - [统一持久化](#统一持久化)
+- [Android 插件协议 V1](#android-插件协议-v1)
 - [统一文件源抽象](#统一文件源抽象)
 - [SMB 实现](#smb-实现)
 - [缩略图与缓存](#缩略图与缓存)
@@ -55,8 +56,8 @@ Application
 | `file_open_history` | 最近 200 条文件打开事件，包含来源、路径、类别与时间 |
 | `recycled_files` | 本机回收站的文件标识、原路径、目录标记和删除时间 |
 | `plugins` / `plugin_options` | 插件安装、启停与独立的键值设置。版本 4 → 5 自动建表，首次打开时内置动画弹幕默认停用。移除会在同一事务中级联清除设置，重新添加从默认值开始。 |
-
 | `danmaku_sessions` | 版本 5 → 6 新增动画弹幕的登录会话，外键绑定插件。保存弹弹 ID、用户名、到期时间和加密的 Lunaria 会话令牌。移除插件时级联删除。 |
+
 
 - 版本 2 自动迁移至版本 3，新增打开历史表。进入图片、音频、视频预览或成功读取文本时记录一次，预览内切换文件同样记录。写入与淘汰最旧记录在同一事务；重复打开保留独立事件。设置可清空全部历史。
 - 版本 3 自动迁移至版本 4，新增回收站表。`RecycleBinRepository` 使用 Room 保存回收站开关和保留天数。文件在共享存储内移动到该应用专用的隐藏目录，元数据先入库，随后提交移动，读取时移除缺少文件的记录。还原和永久删除都在成功处理文件后移除记录。Android `JobScheduler` 周期检查过期项，打开回收站和修改天数时也检查。关闭开关后停止接收新文件，原有项目按原保留期到期。
@@ -65,20 +66,34 @@ Application
 - 视频解码优先级由 `PlaybackSettingsRepository` 读写。缺失或无法识别的值默认优先硬解，复用 `AppPreferenceEntity` 与 `AppPreferenceDao`，无需迁移。
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
 - `smb_connections.password` 保存版本化的 AES-256-GCM 密文信封；密钥由 Android Keystore 按设备生成，随机 IV 与认证标签随密文存储，连接 ID 作为 AAD。
-- `smb_connections.share` 允许为空字符串，表示连接未绑定共享目录：浏览来源根目录时改为枚举服务器暴露的磁盘共享，目标共享由路径首段推导，无需额外持久化状态。
 - `DanmakuAccountRepository` 使用独立的 Android Keystore 密钥加解密会话令牌，以弹弹 ID 作为认证附加数据。退出或收到 HTTP 401 时仅清除发起该请求的会话。用户密码只用于登录请求。
+- `smb_connections.share` 允许为空字符串，表示连接未绑定共享目录：浏览来源根目录时改为枚举服务器暴露的磁盘共享，目标共享由路径首段推导，无需额外持久化状态。
 - `SmbConnectionRepository` 在保存与读取边界完成加解密，`SmbConnectionInfo` 和上层调用方式保持不变。密文格式无效、被篡改或无法认证时直接失败，不回退为明文。
 - 数据库版本 1 升级至版本 2 时，在同一迁移事务中加密旧密码；随后执行一次安全删除、WAL checkpoint 和 `VACUUM`，清理数据库文件中的旧值残留。
 - 数据库域从 Android 云备份和设备间迁移中排除，避免设备绑定密钥缺失时恢复出无法解密的连接数据。
 - 更换应用 ID 后，旧应用与 Lunaria Files 各用独立的 Android 应用沙箱和 Keystore 命名空间。旧数据继续属于旧应用，新应用以空库启动。
 
-## 统一文件源抽象
-
-### Android 插件协议 V1
+## Android 插件协议 V1
 
 扩展 APK 的导出 Activity 声明 action `com.github.gbandszxc.lunariafiles.PLUGIN_V1` 和 category `android.intent.category.DEFAULT`。Activity 的 `<meta-data android:name="lunaria.surfaces" android:value="home,text,audio,video,image,network" />` 列出支持的页面，可以只声明一个。另加布尔元数据 `lunaria.settings=true` 可提供插件设置。
 
 安装 APK 后在「设置 → 插件 → 添加插件」登记并启用。宿主使用该 Activity 的完整 ComponentName 作为插件标识。用户点击工具栏扩展后，宿主用显式 Intent 传入字符串 extra `surface`、`name` 和 `path`。文件预览附带文件名及来源内的相对路径，主页附带当前目录，连接管理只发送页面类型。设置入口传入 `surface=settings`。扩展在自己的 Android 进程和权限下运行，SMB 凭据始终由宿主管理。移除登记后仍可在目录中重新添加。内置插件可在宿主进程内绘制视频叠层。
+
+需要处理文件内容的扩展可声明布尔元数据 `lunaria.readFile=true`。在四种文件预览中，用户打开该扩展时会收到当前文件的只读 `Intent.data`，支持 ContentResolver 的文件名、大小、类型查询和读取。授权限于所选组件的当前操作，退出扩展后收回。本机文件及 Android 8 以上的已知大小 SMB 文件可随机访问，旧设备上的 SMB 流可顺序读取。
+
+内置插件通过 HTTPS 访问 `hc.gbandszxc.cn/api/lunaria/danmaku`。该接口由 `home-corner-solon` 维护，独立验证弹弹play 账号。应用首次登录时将用户名、密码交给后台，由后台调用弹弹play 官方登录接口。后台从官方成功响应中取得数字用户 ID，然后签发仅限 Lunaria 弹幕的会话。电视端保存该会话，发起匹配、搜索或取弹幕时随请求提交。项目密钥由后台读取和使用，Android 构建只需公开的服务地址。[官方接口定义](https://api.dandanplay.net/swagger/index.html) · [NipaPlay Reload 网关实现](https://github.com/AimesSoft/NipaPlay-Reload/pull/890)
+
+后台按弹弹play 数字用户 ID 统计同一账号在各设备的调用量。达到额度时返回 HTTP 429 和 `Retry-After`，本机弹幕文件仍可正常播放。应用打开视频时不请求登录或联网识别。
+
+视频打开时只检查插件状态。用户发起匹配后才从当前文件源流式计算前 16 MiB 的 MD5，精确结果直接加载，模糊结果显示番名和集名供选择。在线搜索、候选和弹幕缓存 6 小时，导入副本缓存 7 天。数据在解析成功后写入 `cacheDir/danmaku`，总容量上限 64 MiB。播放页在后台过滤与排轨，Canvas 复用画笔并只绘制当前可见文字。定位、暂停与倍速跟随 Media3 / LibVLC 的播放时钟。[弹弹play 的 mpv 插件实现](https://github.com/Kosette/danmaku)
+
+下载中途退出应用留下的临时文件，会在下次写入弹幕缓存时回收。手动清理会立即移除缓存。正在下载的剧集仍可完成本次播放，结果不会重新写回已清空的缓存。
+
+内置预设采用云视听小电视 1.9.0 设置页的本地回退值，不透明度 100%、显示区域 25%、字号倍率 1、速度基准 7。官方 TV 端支持远程覆盖这些值。本应用在 1080p 将普通文字映射到约 44 px，按画面高度缩放，默认 7 秒横跨一屏。[哔哩哔哩官方 TV 客户端](https://app.bilibili.com/)
+
+内置视频插件在 `PluginDescriptor.openVideo` 注册工厂。播放器为每个已启用插件和当前文件创建一个 `VideoPluginSession`，从会话取得工具栏按钮、播放叠层和操作弹窗。切换文件或停用插件时释放对应会话。内置插件也可以通过 `settingsContent` 提供设置项，共用插件 Repository 持久化。
+
+## 统一文件源抽象
 
 所有文件操作都通过 `FileSource` 接口统一：
 

@@ -45,6 +45,7 @@ import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.VideoSubtitleFormat
 import com.github.gbandszxc.lunariafiles.domain.VideoSidecarMatch
 import com.github.gbandszxc.lunariafiles.domain.isVideoAudioSidecar
+import com.github.gbandszxc.lunariafiles.plugins.danmaku.isDanmakuFile
 import com.github.gbandszxc.lunariafiles.domain.readVideoSubtitle
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
@@ -81,7 +82,7 @@ internal fun SubtitlePickerDialog(
     )
 }
 
-internal enum class VideoTrackKind(val label: String) { Audio("音轨"), Subtitle("字幕") }
+internal enum class VideoTrackKind(val label: String) { Audio("音轨"), Subtitle("字幕"), Danmaku("弹幕") }
 
 @Composable
 internal fun VideoTrackPickerDialog(
@@ -116,12 +117,17 @@ internal fun VideoTrackPickerDialog(
     LaunchedEffect(path, needsLocalAccess, showChoices) {
         if (showChoices) return@LaunchedEffect
         try {
-            entries = source.list(path).filter {
+            val files = source.list(path).filter {
                 it.kind == FileKind.Directory || when (kind) {
                     VideoTrackKind.Audio -> it.isVideoAudioSidecar()
                     VideoTrackKind.Subtitle -> VideoSubtitleFormat.fromName(it.name) != null
+                    VideoTrackKind.Danmaku -> isDanmakuFile(it)
                 }
             }
+            entries = if (kind == VideoTrackKind.Danmaku) {
+                val stem = media.item.name.substringBeforeLast('.')
+                files.sortedByDescending { it.kind != FileKind.Directory && it.name.startsWith("$stem.", true) }
+            } else files
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -188,6 +194,7 @@ internal fun VideoTrackPickerDialog(
                 files.isEmpty() && tracks.isEmpty() -> PickerMessage(when (kind) {
                     VideoTrackKind.Audio -> "此目录没有子目录或音轨文件"
                     VideoTrackKind.Subtitle -> "此目录没有子目录或 ASS、SSA、SRT 字幕"
+                    VideoTrackKind.Danmaku -> "此目录没有子目录或 XML、JSON 弹幕文件"
                 })
                 else -> key(path, needsLocalAccess, showChoices) {
                     LazyColumn(

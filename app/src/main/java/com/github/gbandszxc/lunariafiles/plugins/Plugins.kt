@@ -22,6 +22,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import com.github.gbandszxc.lunariafiles.data.persistence.PluginRepository
+import com.github.gbandszxc.lunariafiles.plugins.danmaku.DanmakuSession
+import com.github.gbandszxc.lunariafiles.plugins.danmaku.DanmakuSettings
 import com.github.gbandszxc.lunariafiles.ui.components.*
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
@@ -50,7 +52,9 @@ internal data class PluginDescriptor(
 
 private const val ACTION = "com.github.gbandszxc.lunariafiles.PLUGIN_V1"
 internal val danmakuPlugin = PluginDescriptor(
-    PluginRepository.DANMAKU_ID, PluginRepository.builtin.name, setOf(PluginSurface.Video), false,
+    PluginRepository.DANMAKU_ID, PluginRepository.builtin.name, setOf(PluginSurface.Video), true,
+    openVideo = ::DanmakuSession,
+    settingsContent = { values, modifier, save -> DanmakuSettings(values, modifier, save) },
 )
 
 @Suppress("DEPRECATION")
