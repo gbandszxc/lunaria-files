@@ -2,6 +2,7 @@ package com.github.gbandszxc.lunariafiles
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager.TaskDescription
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -106,6 +107,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val appName = getString(R.string.app_name)
+        @Suppress("DEPRECATION")
+        val taskDescription = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            TaskDescription.Builder().setLabel(appName).build()
+        } else {
+            TaskDescription(appName)
+        }
+        setTaskDescription(taskDescription)
         SingletonImageLoader.setSafe { context ->
             ImageLoader.Builder(context).diskCache { null }.components {
                 add(ImageModelKeyer())
