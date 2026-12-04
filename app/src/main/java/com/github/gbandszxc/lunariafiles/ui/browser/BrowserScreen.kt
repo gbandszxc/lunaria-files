@@ -209,6 +209,7 @@ internal fun BrowserScreen(
     val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && autoFocusOnEntry && !navigation.topBarFocused
     val emptyDirectoryHint = if (canNavigateUp) "返回上一级，或点击右上角刷新目录。" else "点击右上角刷新以重新检查文件。"
     val errorMessage = state.error
+    val showingError = !state.loading && errorMessage != null
 
     LaunchedEffect(selectableItems) {
         val visible = selectableItems.mapTo(hashSetOf()) { it.handle }
@@ -286,10 +287,10 @@ internal fun BrowserScreen(
     LaunchedEffect(fileInfoItem?.handle?.sourceKey, fileInfoItem?.handle?.path) {
         fileInfoItem?.let(onPreviewMetadataRequest)
     }
-    LaunchedEffect(Unit) {
-        if (!navigation.restoringPathBackFocus) return@LaunchedEffect
+    LaunchedEffect(showingError) {
+        if (!showingError && !navigation.restoringPathBackFocus) return@LaunchedEffect
         withFrameNanos { }
-        if (navigation.restoringPathBackFocus) {
+        if (showingError || navigation.restoringPathBackFocus) {
             val target = if (canNavigateUp) navigation.back else navigation.path
             target.requestFocus()
         }

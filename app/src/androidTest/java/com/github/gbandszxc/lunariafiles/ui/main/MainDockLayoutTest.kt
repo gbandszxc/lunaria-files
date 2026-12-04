@@ -602,6 +602,47 @@ class MainDockLayoutTest {
     }
 
     @Test
+    fun browserErrorMovesFocusFromFileToBackButton() {
+        var error by mutableStateOf<String?>(null)
+        var path by mutableStateOf("parent/child")
+        val item = FileItem(
+            name = "file.bin",
+            handle = FileHandle("smb:nas", SourceKind.Smb, "parent/child/file.bin"),
+            kind = FileKind.Other,
+            size = 128,
+            modifiedAtMillis = null,
+        )
+        setBrowserContent(
+            itemsOverride = listOf(item),
+            directoryPath = { path },
+            directoryError = { error },
+            onOpen = { error = "暂不支持打开此文件类型" },
+            onNavigateUp = {
+                path = "parent"
+                error = null
+            },
+        )
+        val file = composeRule.onNode(hasText(item.name) and hasClickAction())
+        file.performSemanticsAction(SemanticsActions.RequestFocus) { it() }.assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithText("连接或读取失败").assertExists()
+        composeRule.onNodeWithContentDescription("返回上级").assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals("parent", path) }
+        composeRule.onNodeWithText("连接或读取失败").assertDoesNotExist()
+    }
+
+    @Test
+    fun rootReadErrorFocusesEditablePathWhenBackIsDisabled() {
+        setBrowserContent(path = "", canNavigateUp = false, directoryError = { "无法读取目录" })
+
+        composeRule.onNodeWithText("连接或读取失败").assertExists()
+        composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
+    }
+
+    @Test
     fun returnToTopKeepsNewFocusAfterLeavingContentDuringScroll() {
         setBrowserContent(BrowserViewMode.List, canNavigateUp = false, itemCount = 40)
         composeRule.onNodeWithTag("browser-items").performScrollToNode(hasText("folder-24"))
@@ -689,6 +730,7 @@ class MainDockLayoutTest {
         onSystemBack: (Boolean) -> Unit = {},
         directoryPath: () -> String = { path },
         directoryLoading: () -> Boolean = { false },
+        directoryError: () -> String? = { null },
         onNavigateUp: () -> Unit = {},
         networkHubVisible: () -> Boolean = { false },
         connections: List<SmbConnectionInfo> = emptyList(),
@@ -742,7 +784,7 @@ class MainDockLayoutTest {
                                 path = currentPath,
                                 canNavigateUp = canNavigateUp,
                                 navigation = focusNavigation,
-                                state = BrowserState(loading = directoryLoading(), items = items),
+                                state = BrowserState(loading = directoryLoading(), items = items, error = directoryError()),
                                 thumbnails = emptyMap(),
                                 viewMode = viewMode,
                                 sort = BrowserSort(),
