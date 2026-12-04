@@ -1,16 +1,25 @@
 # Lunaria Files 插件开发指南
 
-第三方插件是独立安装的 Android APK，通过 **Android 插件协议 V1** 接入 Lunaria Files。用户先在同一台设备上安装 APK，再进入「设置 → 插件 → 添加插件」选择扩展。添加后默认停用，在插件详情页打开「启用插件」即可使用。
+给 Lunaria Files 写插件，就是写一个 Android 应用，再让 Lunaria Files 从指定页面打开你的 Activity。例如，文本插件可以接收用户正在看的文件，用自己的界面做分析或转换。
 
-「添加插件」展示设备上已安装且兼容的扩展。如果 APK 已传到电视，可以用 Lunaria Files 找到它，按菜单键选择「安装」，按 Android 的提示完成安装，再回到插件目录。停用后，该插件会从对应页面的「扩展」菜单中隐藏。移除会清除 Lunaria Files 内的登记，APK 和第三方应用自己的设置仍由 Android 和该应用管理。
+## 安装和使用插件
 
-内置的「动画弹幕」可以直接在插件页启用，再从视频页的「弹幕匹配」手动联网匹配或从文件导入。
+1. **安装 APK。** 把插件 APK 装到运行 Lunaria Files 的同一台电视。也可以在 Lunaria Files 找到 APK，按菜单键选择「安装」。
+2. **添加并启用。** 打开「设置 → 插件 → 添加插件」，选择已安装的插件，再进入详情打开「启用插件」。
+3. **打开扩展。** 进入插件支持的页面，从顶栏「扩展」菜单打开它。插件提供设置时，也可从其详情页进入「插件设置」。
 
-## 1. 创建扩展 APK
+删除 Lunaria Files 里的插件登记后，APK 仍可在 Android 中管理。内置的「动画弹幕」可以直接启用，从视频页的「弹幕匹配」联网匹配或导入弹幕文件。
 
-用 Android Studio 创建独立的 Android 应用，使用自己的 application ID。以下示例使用 Java、`com.example.lunariaextension`，只依赖 Android SDK。设置 `minSdk = 23` 可覆盖宿主目前支持的 Android 版本。调试时使用已提供「插件」菜单的 Lunaria Files 构建。
+## 写第一个插件
 
-在 `app/src/main/AndroidManifest.xml` 的 `<application>` 内加入以下声明。目录展示 Activity 的标签。一个 APK 可以声明多个入口，每个入口以自己的包名和完整 Activity 类名独立登记。
+下面的例子可以从主页打开，也可以从文本预览读取文件开头。先用 Android Studio 创建一个独立的 Android 项目，示例包名为 `com.example.lunariaextension`。只需要 Android SDK，`minSdk = 23` 可覆盖 Lunaria Files 支持的系统版本。
+
+### 1. 告诉 Lunaria Files 在哪打开插件
+
+在 `app/src/main/AndroidManifest.xml` 的 `<application>` 里加入下面的 Activity 声明。`android:label` 是插件菜单显示的名字，`lunaria.surfaces` 决定它出现在哪些页面。每个 Activity 都可以独立登记。
+
+<details>
+<summary>展开 AndroidManifest.xml 示例</summary>
 
 ```xml
 <activity
@@ -32,37 +41,22 @@
 </activity>
 ```
 
-第一个过滤器用于发现插件和处理无文件的入口，保留原样。示例同时处理带 `content:` URI 的启动，因此声明第二个过滤器。扩展 Activity 需要允许宿主启动，扩展自己的其它 Activity 可以按需限制导出。 [Android Intent 过滤器](https://developer.android.com/guide/components/intents-filters?hl=zh-cn)
+</details>
 
-| Activity 元数据 | 类型 | 用途 |
-| --- | --- | --- |
-| `lunaria.surfaces` | 字符串，必填 | 逗号分隔的页面值，至少声明一个受支持的值。 |
-| `lunaria.settings` | 布尔值，默认 `false` | 在插件详情显示「插件设置」，由同一个 Activity 处理。 |
-| `lunaria.readFile` | 布尔值，默认 `false` | 用户从文件预览调用扩展时，可取得当前文件的临时只读 URI。 |
+- `lunaria.surfaces` 至少填写一个页面。可选值是主页 `home`、文本 `text`、音频 `audio`、视频 `video`、图像 `image` 和连接管理 `network`。用逗号分隔。
+- 要提供设置页，就加上 `lunaria.settings=true`，并在同一个 Activity 里处理 `surface=settings`。
+- 要读当前文件，就加上 `lunaria.readFile=true`，并保留示例中的两个 Intent 过滤器。第一个让 Lunaria Files 找到插件，第二个接收带文件 URI 的启动。只需要页面信息时，保留第一个即可。 [Android Intent 过滤器](https://developer.android.com/guide/components/intents-filters?hl=zh-cn)
 
-## 2. 接收页面与文件
-
-用户在相应页面的工具栏选择「扩展」，再选择你的插件。宿主用 V1 action 和指定 Activity 的显式 Intent 启动扩展，携带三个字符串 extra。设置入口也使用同一个 action。
-
-| `surface` | 入口 | `name` | `path` | `intent.data` |
-| --- | --- | --- | --- | --- |
-| `home` | 文件管理器主页 | 空 | 当前目录的来源内相对路径，根目录可以为空 | 无 |
-| `text` | 文本预览 | 当前文件名 | 当前文件的来源内相对路径 | 可有 |
-| `audio` | 音频预览 | 当前文件名 | 当前文件的来源内相对路径 | 可有 |
-| `video` | 视频预览 | 当前文件名 | 当前文件的来源内相对路径 | 可有 |
-| `image` | 图像预览 | 当前文件名 | 当前文件的来源内相对路径 | 可有 |
-| `network` | 连接管理 | 空 | 空 | 无 |
-| `settings` | 插件详情中的「插件设置」 | 空 | 空 | 无 |
-
-`settings` 由 `lunaria.settings` 开启，`lunaria.surfaces` 只填写前六个页面值。把 `path` 当作显示或业务上下文。读取文件时使用 `ContentResolver.openInputStream(intent.data)`，并处理空 URI、权限撤销和读失败。 [Android ContentResolver](https://developer.android.com/reference/android/content/ContentResolver#openInputStream(android.net.Uri))
-
-- 文件已就绪且声明了 `lunaria.readFile` 时，宿主通过 `FLAG_GRANT_READ_URI_PERMISSION` 临时授权当前文件，扩展结束时收回。请在本次操作内完成读取。MIME 类型可用 `getType()` 查询，文件名和大小可用 `query()` 查询 `OpenableColumns.DISPLAY_NAME` 和 `OpenableColumns.SIZE`。
-- 本机文件支持随机读取。Android 8.0 及以上的已知大小 SMB 文件也支持随机读取，其余 SMB 文件按顺序读取。大文件请在后台分块处理；要给依赖随机读取的库使用时，按需在本次授权期间复制至自己的缓存。
-- 第三方代码在自己的 Android 应用进程和权限下运行，设置由插件自己保存。SMB 地址和凭据由宿主管理。V1 的第三方界面通过独立 Activity 展示，播放器叠层和宿主进程内的设置界面目前属于内置插件的能力。
-
-### 最小 Activity 示例
+### 2. 在 Activity 里接收调用
 
 将下面的代码保存为 `app/src/main/java/com/example/lunariaextension/ExtensionActivity.java`。它显示主页和设置入口收到的上下文，并在后台读取文本预览传来的文件开头。
+
+打开插件时，Lunaria Files 会在 Intent 里传入页面名 `surface`、文件名 `name` 和相对路径 `path`。主页的路径是当前目录，连接管理和插件设置入口的文件名与路径都为空。
+
+文件内容通过 `intent.data` 里的临时只读 URI 提供。用户退出插件后授权会收回，所以请在当前 Activity 中用 `ContentResolver` 读取，并处理 URI 缺失或文件不可读取的情况。SMB 文件可能只能顺序读，建议先用流式读取。本机或 SMB 的相对路径可以显示给用户。 [Android ContentResolver](https://developer.android.com/reference/android/content/ContentResolver#openInputStream(android.net.Uri))
+
+<details>
+<summary>展开 ExtensionActivity.java 示例</summary>
 
 ```java
 package com.example.lunariaextension;
@@ -142,15 +136,22 @@ public final class ExtensionActivity extends Activity {
 }
 ```
 
-导出的 Activity 会收到外部输入，请校验 action、页面值、文件类型和数据大小。示例识别官方构建和 Debug 构建的文件 URI，Android 负责检查临时读取权限。字符串 extra 仅供展示或业务判断，涉及写入、上传或分享时应由用户在插件内确认。
+</details>
 
-## 3. 安装与验证
+处理其它应用发来的请求时，请检查 action、页面值、文件类型和大小。插件自行保存设置，涉及写入、上传或分享时由用户在插件内确认。
 
-1. 用 Android Studio 构建 Debug APK，执行 `adb install -r app/build/outputs/apk/debug/app-debug.apk` 安装到电视或模拟器。
-2. 打开 Lunaria Files，在「设置 → 插件 → 添加插件」登记「文本扩展示例」，进入详情启用它。
-3. 用主页顶栏「扩展」打开示例，核对当前目录。再预览一个 UTF-8 文本，从顶栏「扩展」打开示例，核对文件名、相对路径和文本内容。若插件面向网络文件，再用 SMB 文件重复一遍。
-4. 从「插件设置」打开示例，核对 `surface=settings`。停用后检查工具栏入口，移除后检查它是否重新出现在「添加插件」。
+### 3. 在电视或模拟器上跑通
 
-如果目录中看不到扩展，先核对 APK 是否安装在同一 Android 用户下，再核对 action、Activity 的 `android:exported` 和至少一个有效的 `lunaria.surfaces` 值。如果升级后宿主提示扩展已移除，检查包名或 Activity 类名是否改变，旧登记可以移除后重新添加。
+1. 构建 Debug APK，用 Android Studio 安装，或执行 `adb install -r app/build/outputs/apk/debug/app-debug.apk`。
+2. 按前面的步骤添加并启用「文本扩展示例」。从主页顶栏打开它，应显示 `home` 和当前目录。
+3. 打开一个 UTF-8 文本，再从预览页顶栏打开它，应显示 `text`、文件名和文本开头。面向 NAS 的插件也用 SMB 文件试一次。
+4. 从插件详情打开「插件设置」，应显示 `settings`。停用插件后，检查示例是否已从「扩展」菜单消失。
 
-宿主的发现与启动逻辑见 [Plugins.kt](../app/src/main/java/com/github/gbandszxc/lunariafiles/plugins/Plugins.kt)，文件访问见 [PluginFileProvider.kt](../app/src/main/java/com/github/gbandszxc/lunariafiles/plugins/PluginFileProvider.kt)。
+## 常见问题
+
+- **在「添加插件」里找不到。** 检查 APK 是否在同一个 Android 用户下安装，再核对 Manifest 里的 action、`android:exported="true"` 和 `lunaria.surfaces`。已添加的插件可在插件列表里找到。
+- **菜单能打开，但读不到文件。** 从已加载的文件预览打开插件，检查 `lunaria.readFile=true`，再用 `intent.data` 读取。主页和设置入口只传页面信息。
+- **升级后显示插件已移除。** 检查包名和 Activity 类名，宿主用它们定位插件。更名后可以移除旧记录，再登记新入口。
+- **想在原播放器上绘制叠层。** 第三方 V1 插件从独立 Activity 打开。动画弹幕所用的播放器叠层属于内置插件能力。
+
+精确字段、宿主源码和验收清单见 [Agent 版插件指南](plugin-development-agent.md)。
