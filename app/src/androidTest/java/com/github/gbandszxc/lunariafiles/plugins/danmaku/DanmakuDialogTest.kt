@@ -81,6 +81,7 @@ class DanmakuDialogTest {
             ui.onNodeWithContentDescription("从文件导入").assertIsDisplayed()
             ui.onNodeWithContentDescription("登录并匹配").performClick()
             waitFor("ABCD-1234")
+            ui.onNodeWithContentDescription("GitHub 设备授权二维码").assertIsDisplayed()
             ui.onNodeWithText(GITHUB_DEVICE_URL).assertIsDisplayed()
             authorized.set(true)
             waitFor("请求次数已达上限，请在 19 秒后重试")

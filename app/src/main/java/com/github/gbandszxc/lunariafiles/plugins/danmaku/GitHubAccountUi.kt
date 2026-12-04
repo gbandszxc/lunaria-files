@@ -1,14 +1,26 @@
 package com.github.gbandszxc.lunariafiles.plugins.danmaku
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.gbandszxc.lunariafiles.R
 import com.github.gbandszxc.lunariafiles.SettingsGroupDivider
 import com.github.gbandszxc.lunariafiles.SettingsRow
 import com.github.gbandszxc.lunariafiles.data.persistence.GitHubAccount
@@ -57,11 +69,21 @@ internal fun GitHubDeviceDialog(relay: DandanRelay, close: () -> Unit, onLoggedI
             error != null -> Text(error, style = TvType.body, color = TvColors.Error)
             challenge == null -> Text("正在获取设备验证码…", style = TvType.body, color = TvColors.TextPrimary)
             else -> {
-                Text("用手机或电脑浏览器打开", style = TvType.body, color = TvColors.TextSecondary)
-                Text(GITHUB_DEVICE_URL, style = TvType.rowTitle, color = TvColors.TextPrimary)
-                Spacer(Modifier.height(TvSpacing.md))
-                Text("在 GitHub 输入设备验证码", style = TvType.body, color = TvColors.TextSecondary)
-                Text(challenge.userCode, style = TvType.pageTitle, color = TvColors.TextPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        bitmap = ImageBitmap.imageResource(R.drawable.github_device_qr),
+                        contentDescription = "GitHub 设备授权二维码",
+                        modifier = Modifier.size(152.dp).clip(TvThumbShape),
+                        filterQuality = FilterQuality.None,
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpacing.xs)) {
+                        Text("手机扫码打开 GitHub", style = TvType.rowTitle, color = TvColors.TextPrimary)
+                        Text(GITHUB_DEVICE_URL, style = TvType.caption, color = TvColors.TextSecondary)
+                        Spacer(Modifier.height(TvSpacing.xs))
+                        Text("在 GitHub 输入设备验证码", style = TvType.body, color = TvColors.TextSecondary)
+                        Text(challenge.userCode, style = TvType.pageTitle, color = TvColors.TextPrimary)
+                    }
+                }
                 Spacer(Modifier.height(TvSpacing.md))
                 Text(waitMessage ?: "等待 GitHub 授权…", style = TvType.caption, color = TvColors.TextSecondary)
             }
