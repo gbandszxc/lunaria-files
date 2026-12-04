@@ -56,12 +56,12 @@ internal class DandanRelay(
     }
 
     suspend fun request(path: String, body: JSONObject?): InputStream = withContext(Dispatchers.IO) {
-        val access = accounts.access() ?: throw DanmakuLoginRequired()
+        val access = accounts.access()
         try {
-            exchange(path, body, access.token)
+            exchange(path, body, access?.token)
         } catch (error: RelayHttpError) {
             if (error.status != 401) throw error
-            accounts.clear(access)
+            if (access != null) accounts.clear(access)
             throw DanmakuLoginRequired()
         }
     }

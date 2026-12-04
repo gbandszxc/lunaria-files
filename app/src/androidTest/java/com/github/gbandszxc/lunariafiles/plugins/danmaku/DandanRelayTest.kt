@@ -13,6 +13,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DandanRelayTest {
+    @Test fun publicCommentsCanLoadWithoutCreatingAnAccount() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val accounts = DanmakuAccountRepository(db)
+            val relay = DandanRelay(accounts) { path, _, token ->
+                assertEquals("/comments/23", path)
+                assertNull(token)
+                "guest reply".byteInputStream()
+            }
+            val reply = relay.request("/comments/23", null).bufferedReader().use { it.readText() }
+            assertEquals("guest reply", reply)
+            assertNull(accounts.access())
+        } finally { db.close() }
+    }
+
     @Test fun loginShowsTheGatewayReasonEvenWhenTheProxySometimesReturnsHtml() {
         val unavailable = """{"code":503,"message":"弹弹play 暂未授权此应用使用该服务"}"""
         assertEquals("弹弹play 暂未授权此应用使用该服务", relayHttpError(503, null, unavailable.byteInputStream()).message)

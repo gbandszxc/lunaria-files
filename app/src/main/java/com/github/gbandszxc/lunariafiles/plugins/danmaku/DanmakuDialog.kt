@@ -24,7 +24,6 @@ import com.github.gbandszxc.lunariafiles.ui.preview.VideoTrackKind
 import com.github.gbandszxc.lunariafiles.ui.preview.VideoTrackPickerDialog
 import com.github.gbandszxc.lunariafiles.ui.theme.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
 import java.io.IOException
 
 internal data class LoadedDanmaku(val name: String, val comments: List<Comment>, val shift: Long = 0, val file: FileHandle? = null)
@@ -87,7 +86,6 @@ internal fun DanmakuDialog(
         }
         failed = false
         try {
-            if (relay.account.first() == null) throw DanmakuLoginRequired()
             when (action) {
                 is Request.Load -> load(action.episode)
                 else -> {

@@ -43,6 +43,7 @@ class DanmakuDialogTest {
             val relay = DandanRelay(DanmakuAccountRepository(db)) { path, body, token ->
                 calls.incrementAndGet()
                 val uri = Uri.parse(path)
+                if (path == "/match" && token == null) throw RelayHttpError(401, null)
                 if (path != "/login") assertEquals("fixture-token", token)
                 when (uri.path) {
                     "/login" -> {
@@ -68,7 +69,7 @@ class DanmakuDialogTest {
             }
             fun waitFor(text: String) = ui.waitUntil(5_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
             ui.waitUntil(5_000) { ui.onAllNodesWithContentDescription("登录并匹配").fetchSemanticsNodes().isNotEmpty() }
-            assertEquals(0, calls.get())
+            assertEquals(1, calls.get())
             ui.onNodeWithContentDescription("从文件导入").assertIsDisplayed()
             ui.onNodeWithContentDescription("登录并匹配").performClick()
             val fields = ui.onAllNodes(hasSetTextAction())

@@ -76,7 +76,7 @@ internal fun DanmakuAccountSettings(modifier: Modifier) {
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     SettingsGroupDivider()
-    SettingsRow(TvIcons.Server, "弹弹play 账号", notice.ifEmpty { account?.let { "弹弹 ID ${it.userId}" } ?: "登录后可联网匹配和下载弹幕。" },
+    SettingsRow(TvIcons.Server, "弹弹play 账号", notice.ifEmpty { account?.let { "弹弹 ID ${it.userId}" } ?: "登录后使用此账号的弹幕请求额度。" },
         modifier.focusRequester(focus), detail = account?.userName ?: "登录", onClick = {
             notice = ""
             val current = account

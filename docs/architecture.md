@@ -83,7 +83,7 @@ Application
 
 内置插件通过 HTTPS 访问 `hc.gbandszxc.cn/api/lunaria/danmaku`。该接口由 `home-corner-solon` 维护，独立验证弹弹play 账号。应用首次登录时将用户名、密码交给后台，由后台调用弹弹play 官方登录接口。后台从官方成功响应中取得数字用户 ID，然后签发仅限 Lunaria 弹幕的会话。电视端保存该会话，发起匹配、搜索或取弹幕时随请求提交。项目密钥由后台读取和使用，Android 构建只需公开的服务地址。[官方接口定义](https://api.dandanplay.net/swagger/index.html) · [NipaPlay Reload 网关实现](https://github.com/AimesSoft/NipaPlay-Reload/pull/890)
 
-后台按弹弹play 数字用户 ID 统计同一账号在各设备的调用量。达到额度时返回 HTTP 429 和 `Retry-After`，本机弹幕文件仍可正常播放。应用打开视频时不请求登录或联网识别。
+后台按弹弹play 数字用户 ID 统计同一账号在各设备的调用量。没有会话时，客户端可在用户手动匹配或搜索后请求公开弹幕资源。后台在限时开放期间为游客共享计数，其他时间以 HTTP 401 提示登录。达到额度时返回 HTTP 429 和 `Retry-After`，本机弹幕文件仍可正常播放。打开视频不会触发登录或联网识别。
 
 视频打开时只检查插件状态。用户发起匹配后才从当前文件源流式计算前 16 MiB 的 MD5，精确结果直接加载，模糊结果显示番名和集名供选择。在线搜索、候选和弹幕缓存 6 小时，导入副本缓存 7 天。数据在解析成功后写入 `cacheDir/danmaku`，总容量上限 64 MiB。播放页在后台过滤与排轨，Canvas 复用画笔并只绘制当前可见文字。定位、暂停与倍速跟随 Media3 / LibVLC 的播放时钟。[弹弹play 的 mpv 插件实现](https://github.com/Kosette/danmaku)
 
