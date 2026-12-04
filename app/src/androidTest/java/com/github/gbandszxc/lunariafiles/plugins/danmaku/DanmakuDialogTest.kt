@@ -3,14 +3,18 @@ package com.github.gbandszxc.lunariafiles.plugins.danmaku
 import android.content.ContextWrapper
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.room.Room
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.persistence.AppDatabase
@@ -56,9 +60,10 @@ class DanmakuDialogTest {
                         else """{"status":"pending","interval":1}"""
                     }
                     "/match" -> {
+                        val attempt = matchCalls.incrementAndGet()
                         if (token == null) throw RelayHttpError(401, null)
                         assertEquals("fixture-token", token)
-                        if (matchCalls.incrementAndGet() == 1) throw RelayHttpError(429, 19)
+                        if (attempt == 2) throw RelayHttpError(429, 19)
                         """{"success":true,"isMatched":false,"matches":[{"episodeId":1,"animeTitle":"相似作品","episodeTitle":"第一集"}]}"""
                     }
                     "/search" -> {
@@ -77,6 +82,13 @@ class DanmakuDialogTest {
                 TvTheme { DanmakuDialog(client, relay, media, 60_000L, null, onLoaded = { selected = it }, onClose = {}) }
             }
             fun waitFor(text: String) = ui.waitUntil(10_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+            val smartMatch = ui.onNodeWithContentDescription("智能匹配")
+            smartMatch.assertIsFocused()
+            ui.onNodeWithContentDescription("从文件导入").performClick()
+            ui.onNodeWithText("选择弹幕").assertIsDisplayed()
+            ui.onNodeWithContentDescription("取消").performClick()
+            assertEquals(0, matchCalls.get())
+            smartMatch.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
             waitFor("登录 GitHub 后可继续联网获取弹幕，也可从文件导入。")
             ui.onNodeWithContentDescription("从文件导入").assertIsDisplayed()
             ui.onNodeWithContentDescription("登录并匹配").performClick()
@@ -85,7 +97,7 @@ class DanmakuDialogTest {
             ui.onNodeWithText(GITHUB_DEVICE_URL).assertIsDisplayed()
             authorized.set(true)
             waitFor("请求次数已达上限，请在 19 秒后重试")
-            assertEquals(1, matchCalls.get())
+            assertEquals(2, matchCalls.get())
             ui.onNodeWithContentDescription("智能匹配").performClick()
             waitFor("相似作品 · 第一集")
             ui.runOnIdle { assertNull(selected) }

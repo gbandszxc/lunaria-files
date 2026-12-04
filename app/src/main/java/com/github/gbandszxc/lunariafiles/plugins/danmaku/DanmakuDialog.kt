@@ -63,7 +63,7 @@ internal fun DanmakuDialog(
     var form by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf(guessEpisode(media.item.name, media.item.handle.path)) }
-    var request by remember { mutableStateOf<Request?>(if (track == null) Request.Match else null) }
+    var request by remember { mutableStateOf<Request?>(null) }
     var afterLogin by remember { mutableStateOf<Request?>(null) }
     var login by remember { mutableStateOf(false) }
     var candidates by remember { mutableStateOf(emptyList<Episode>()) }
