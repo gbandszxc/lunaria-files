@@ -51,24 +51,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
+import com.github.gbandszxc.lunariafiles.data.DisplayScaleRange
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.deviceReleaseAbi
 import com.github.gbandszxc.lunariafiles.data.fontScalePercent
-import com.github.gbandszxc.lunariafiles.data.nextFontScale
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
@@ -84,6 +81,7 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
+import com.github.gbandszxc.lunariafiles.ui.components.TvPercentagePicker
 import com.github.gbandszxc.lunariafiles.ui.components.TvToggleTrack
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.rememberUpdateCheck
@@ -201,7 +199,7 @@ private fun SettingsScreen(
     val cacheContentFocus = remember { FocusRequester() }
     val percentage = fontScalePercent(fontScale)
     val sectionContentFocus = when (section) {
-        SettingsSection.Display -> if (percentage > 80) decreaseFontFocus else increaseFontFocus
+        SettingsSection.Display -> if (percentage > DisplayScaleRange.first) decreaseFontFocus else increaseFontFocus
         SettingsSection.Playback -> playbackActionFocus
         SettingsSection.Files -> recycleActionFocus
         SettingsSection.Plugins -> pluginsActionFocus
@@ -546,40 +544,15 @@ private fun DisplaySettingsContent(
                     style = SettingsDescriptionStyle,
                 )
                 Spacer(Modifier.height(TvSpacing.md))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                TvPercentagePicker(
+                    value = percentage,
+                    range = DisplayScaleRange,
+                    onValueChange = { onFontScale(it / 100f) },
+                    decreaseModifier = Modifier.focusRequester(decreaseFontFocus).focusProperties { left = menuFocus },
+                    increaseModifier = Modifier.focusRequester(increaseFontFocus),
+                    decreaseLabel = "缩小界面",
+                    increaseLabel = "放大界面",
                 ) {
-                    TvActionButton(
-                        icon = TvIcons.Minus,
-                        label = "缩小界面",
-                        onClick = { onFontScale(nextFontScale(fontScale, -0.05f)) },
-                        modifier = Modifier
-                            .focusRequester(decreaseFontFocus)
-                            .focusProperties { left = menuFocus },
-                        enabled = percentage > 80,
-                    )
-                    Box(
-                        Modifier
-                            .width(84.dp)
-                            .heightIn(min = TvSizes.action)
-                            .semantics { contentDescription = "当前界面缩放 $percentage%" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "$percentage%",
-                            color = TvColors.TextPrimary,
-                            style = TvType.sectionTitle.copy(fontSize = 23.sp, fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                        )
-                    }
-                    TvActionButton(
-                        icon = TvIcons.Plus,
-                        label = "放大界面",
-                        onClick = { onFontScale(nextFontScale(fontScale, 0.05f)) },
-                        modifier = Modifier.focusRequester(increaseFontFocus),
-                        enabled = percentage < 120,
-                    )
                     TvActionButton(
                         icon = TvIcons.RefreshCw,
                         label = "恢复默认",

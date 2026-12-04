@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -22,11 +20,11 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 
-private enum class DisplayOption(val key: String, val title: String, val description: String, val steps: List<Int>) {
-    Opacity("opacity", "不透明度", "调整弹幕文字的可见程度。", listOf(20, 40, 55, 70, 85, 100)),
-    Size("size", "字号", "以当前画面高度为基准缩放文字。", listOf(50, 75, 100, 125, 150, 175, 200)),
-    Speed("speed", "速度", "调整弹幕通过画面的速度。", listOf(50, 75, 100, 125, 150, 200)),
-    Area("area", "显示区域", "设置弹幕可使用的屏幕高度。", listOf(25, 50, 75, 100)),
+private enum class DisplayOption(val key: String, val title: String, val description: String, val range: IntRange) {
+    Opacity("opacity", "不透明度", "调整弹幕文字的可见程度。", DanmakuOpacityRange),
+    Size("size", "字号", "以当前画面高度为基准缩放文字。", DanmakuSizeRange),
+    Speed("speed", "速度", "调整弹幕通过画面的速度。", DanmakuSpeedRange),
+    Area("area", "显示区域", "设置弹幕可使用的屏幕高度。", DanmakuAreaRange),
 }
 
 @Composable
@@ -81,17 +79,34 @@ internal fun DanmakuSettings(
             modifier.focusRequester(wordsFocus), detail = "编辑", onClick = { returnTo = wordsFocus; editWords = true })
     }
     choosing?.let { option ->
-        val selected = remember { FocusRequester() }
-        TvDialog(true, { choosing = null }, option.title, content = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                option.steps.forEach { value ->
-                    val active = value == current(option)
-                    TvMenuItem(if (active) TvIcons.Check else null, "$value%", selected = active, modifier = Modifier.fillMaxWidth(),
-                        focusRequester = selected.takeIf { active }, onClick = { save(option.key, value.toString()); choosing = null })
+        val initial = current(option)
+        var draft by remember(option) { mutableIntStateOf(initial) }
+        val decrease = remember { FocusRequester() }
+        val increase = remember { FocusRequester() }
+        TvDialog(
+            visible = true,
+            onDismissRequest = { choosing = null },
+            title = option.title,
+            content = {
+                TvPercentagePicker(
+                    value = draft,
+                    range = option.range,
+                    onValueChange = { draft = it },
+                    decreaseModifier = Modifier.focusRequester(decrease),
+                    increaseModifier = Modifier.focusRequester(increase),
+                )
+                LaunchedEffect(Unit) {
+                    (if (initial > option.range.first) decrease else increase).requestFocus()
                 }
-            }
-            LaunchedEffect(Unit) { selected.requestFocus() }
-        }, actions = { TvActionButton(null, "取消", { choosing = null }, labelMode = TvLabelMode.Always) })
+            },
+            actions = {
+                TvActionButton(null, "取消", { choosing = null }, labelMode = TvLabelMode.Always)
+                TvActionButton(TvIcons.Check, "保存", {
+                    save(option.key, draft.toString())
+                    choosing = null
+                }, labelMode = TvLabelMode.Always)
+            },
+        )
     }
     if (editWords) {
         var words by remember { mutableStateOf(options.keywords) }

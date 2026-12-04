@@ -9,11 +9,16 @@ import java.util.ArrayDeque
 
 internal data class Comment(val time: Long, val mode: Int, val rgb: Int, val text: String)
 
+internal val DanmakuOpacityRange = 20..100
+internal val DanmakuSizeRange = 50..200
+internal val DanmakuSpeedRange = 50..200
+internal val DanmakuAreaRange = 25..100
+
 internal class DanmakuOptions(values: Map<String, String> = emptyMap()) {
-    val opacity = values["opacity"]?.toIntOrNull()?.coerceIn(20, 100) ?: 100
-    val size = values["size"]?.toIntOrNull()?.coerceIn(50, 200) ?: 100
-    val speed = values["speed"]?.toIntOrNull()?.coerceIn(50, 200) ?: 100
-    val area = values["area"]?.toIntOrNull()?.coerceIn(25, 100) ?: 25
+    val opacity = values["opacity"]?.toIntOrNull()?.coerceIn(DanmakuOpacityRange) ?: 100
+    val size = values["size"]?.toIntOrNull()?.coerceIn(DanmakuSizeRange) ?: 100
+    val speed = values["speed"]?.toIntOrNull()?.coerceIn(DanmakuSpeedRange) ?: 100
+    val area = values["area"]?.toIntOrNull()?.coerceIn(DanmakuAreaRange) ?: 25
     val blockScroll = values["blockScroll"].toBoolean()
     val blockTop = values["blockTop"].toBoolean()
     val blockBottom = values["blockBottom"].toBoolean()

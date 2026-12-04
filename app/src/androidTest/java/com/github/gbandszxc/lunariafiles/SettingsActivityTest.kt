@@ -277,6 +277,21 @@ class SettingsActivityTest {
             .onNode(hasText("恢复默认") and hasClickAction())
             .performClick()
         waitForScale("100%")
+
+        val step = { points: Int -> composeRule.onNodeWithContentDescription("步进 $points 个百分点") }
+        step(5).assertIsSelected()
+        step(1).performClick().assertIsSelected()
+        val increase = composeRule.onNodeWithContentDescription("放大界面")
+        increase.performClick()
+        waitForScale("101%")
+        step(10).performClick().assertIsSelected()
+        increase.performClick()
+        waitForScale("111%")
+        increase.performClick()
+        waitForScale("120%")
+        increase.assertIsNotEnabled()
+        composeRule.onNode(hasText("恢复默认") and hasClickAction()).performClick()
+        waitForScale("100%")
     }
 
     @Test
