@@ -9,8 +9,8 @@
 ## 开发脚本
 
 - 日常开发用 `.\dev.ps1 start` 构建、覆盖安装并启动 Debug 应用。连接多台设备时先运行 `devices`，再用 `start -Serial <序列号>` 选定目标。
-- 只打包时用 `.\dev.ps1 build-debug`，明确需要 Release 时用 `.\dev.ps1 build-release`。其余命令和选项查阅 `.\dev.ps1 -h`。
-- Agent 可在开发过程中自行迭代 `dev.ps1`，把复杂且反复执行的项目操作封装为子命令。新增或修改命令时同步更新 `-h` 并实际验证。
+- 只打包时用 `.\dev.ps1 build debug`，明确需要 Release 时用 `.\dev.ps1 build release`。打包选项查阅 `.\dev.ps1 build -h`，其余命令查阅 `.\dev.ps1 -h`。
+- Agent 可在开发过程中自行迭代 `dev.ps1`，把复杂且反复执行的项目操作封装为子命令。新增或修改命令时同步更新 `-h` 并实际验证。带二级命令的命令组在省略二级命令或传入 `-h` 时显示该组的帮助。
 
 ## 统一持久化约束
 

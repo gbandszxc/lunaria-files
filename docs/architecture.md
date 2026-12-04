@@ -229,7 +229,7 @@ java.home=C\:\\path\\to\\jdk-17
 
 ```powershell
 # Debug APK
-.\dev.ps1 build-debug
+.\dev.ps1 build debug
 
 # JVM 单元测试
 .\dev.ps1 test
@@ -256,14 +256,14 @@ Release 使用 `com.github.gbandszxc.lunariafiles` application ID，Debug 使用
 Release 默认启用 R8 代码压缩、混淆和资源压缩，生成 `arm64-v8a` APK 和通用 APK。通用 APK 包含 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64`，Debug 为这四种 ABI 分别生成 APK，同时生成通用包。
 
 ```powershell
-.\dev.ps1 build-release
+.\dev.ps1 build release
 .\gradlew.bat :app:bundleRelease
 ```
 
-版本号与 versionCode 可通过 Gradle 属性注入。留空时，版本号取自 `gradle.properties`，versionCode 使用 `app/build.gradle.kts` 中的本地默认值。
+运行 `.\dev.ps1 build -h` 查看打包子命令及选项。版本号与 versionCode 可通过脚本选项覆盖。留空时，版本号取自 `gradle.properties`，versionCode 使用 `app/build.gradle.kts` 中的本地默认值。
 
 ```powershell
-.\dev.ps1 build-release -VersionName 0.1.2 -VersionCode 1002
+.\dev.ps1 build release -VersionName 0.1.2 -VersionCode 1002
 ```
 
 发布后应保存 `app/build/outputs/mapping/release/mapping.txt`，用于还原线上崩溃堆栈。

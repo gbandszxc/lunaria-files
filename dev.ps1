@@ -1,8 +1,11 @@
 ﻿[CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', '--help', 'devices', 'start', 'logs', 'build-debug', 'build-release', 'test')]
+    [ValidateSet('help', '--help', 'devices', 'start', 'logs', 'build', 'test')]
     [string]$Command = 'help',
+
+    [Parameter(Position = 1)]
+    [string]$Subcommand,
 
     [Alias('h')]
     [switch]$Help,
@@ -20,6 +23,27 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
+if ($Command -eq 'build' -and ($Help -or -not $Subcommand -or $Subcommand -eq '--help')) {
+    Write-Output @'
+Lunaria Files APK 打包
+
+用法：.\dev.ps1 build <debug|release> [选项]
+
+  debug    构建各 ABI 和通用 Debug APK
+  release  使用 key.properties 构建签名的 arm64-v8a 和通用 Release APK
+
+  -VersionName x.y.z  覆盖 Gradle 的 appVersionName
+  -VersionCode <整数> 覆盖 Gradle 的 appVersionCode
+
+示例：
+  .\dev.ps1 build debug
+  .\dev.ps1 build release -VersionName 0.3.1 -VersionCode 3001000
+
+APK 输出在 app/build/outputs/apk/ 对应的 debug 或 release 目录。
+'@
+    return
+}
+
 if ($Help -or $Command -in 'help', '--help') {
     Write-Output @'
 Lunaria Files 开发脚本
@@ -29,8 +53,7 @@ Lunaria Files 开发脚本
   devices        列出已连接的 ADB 设备和模拟器
   start          构建 Debug APK，按设备 ABI 覆盖安装并启动应用
   logs           查看当前 Debug 应用进程的最近 100 条日志
-  build-debug    构建各 ABI 和通用 Debug APK
-  build-release  使用 key.properties 构建签名的 arm64-v8a 和通用 Release APK
+  build <子命令> 构建 Debug 或 Release APK，运行 build -h 查看打包帮助
   test           运行 Debug JVM 单元测试
 
   -Serial <序列号>   用于 start、logs；多设备时用 devices 查找序列号
@@ -41,7 +64,7 @@ Lunaria Files 开发脚本
 示例：
   .\dev.ps1 start -Serial emulator-5554
   .\dev.ps1 logs -Serial emulator-5554 -Follow
-  .\dev.ps1 build-release -VersionName 0.3.1 -VersionCode 3001000
+  .\dev.ps1 build -h
 
 设备命令需要 Android SDK 的 platform-tools 已加入 PATH。APK 输出在 app/build/outputs/apk/。
 覆盖安装时，若设备上的 Debug versionCode 更高，可用 -VersionCode 指定相同或更高的构建号。
@@ -49,14 +72,17 @@ Lunaria Files 开发脚本
     return
 }
 
+if ($Command -ne 'build' -and $PSBoundParameters.ContainsKey('Subcommand')) {
+    throw "命令 '$Command' 不接受子命令。运行 .\dev.ps1 -h 查看用法。"
+}
 if ($Serial -and $Command -notin 'start', 'logs') {
     throw '-Serial 仅用于 start 和 logs。'
 }
 if ($Follow -and $Command -ne 'logs') {
     throw '-Follow 仅用于 logs。'
 }
-if (($VersionName -or $VersionCode) -and $Command -notin 'start', 'build-debug', 'build-release') {
-    throw '-VersionName 和 -VersionCode 仅用于 start、build-debug 和 build-release。'
+if (($VersionName -or $VersionCode) -and $Command -notin 'start', 'build') {
+    throw '-VersionName 和 -VersionCode 仅用于 start 和 build。'
 }
 
 function Invoke-Native {
@@ -126,16 +152,23 @@ switch ($Command) {
         $tail = if ($Follow) { '-T' } else { '-t' }
         Invoke-Native $adb @deviceArgs logcat "--pid=$appProcessId" $tail 100
     }
-    'build-debug' {
-        Invoke-Gradle ':app:assembleDebug'
-        Write-Host "Debug APK 输出目录：$debugDirectory"
-    }
-    'build-release' {
-        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'key.properties') -PathType Leaf)) {
-            throw '缺少 key.properties，请先配置 Release 签名。'
+    'build' {
+        switch ($Subcommand) {
+            'debug' {
+                Invoke-Gradle ':app:assembleDebug'
+                Write-Host "Debug APK 输出目录：$debugDirectory"
+            }
+            'release' {
+                if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'key.properties') -PathType Leaf)) {
+                    throw '缺少 key.properties，请先配置 Release 签名。'
+                }
+                Invoke-Gradle ':app:validateSigningRelease' ':app:assembleRelease'
+                Write-Host "Release APK 输出目录：$(Join-Path $apkDirectory 'release')"
+            }
+            default {
+                throw "未知打包子命令 '$Subcommand'。运行 .\dev.ps1 build -h 查看用法。"
+            }
         }
-        Invoke-Gradle ':app:validateSigningRelease' ':app:assembleRelease'
-        Write-Host "Release APK 输出目录：$(Join-Path $apkDirectory 'release')"
     }
     'test' {
         Invoke-Gradle ':app:testDebugUnitTest'
