@@ -1,12 +1,15 @@
 package com.github.gbandszxc.lunariafiles.plugins.danmaku
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +21,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.gbandszxc.lunariafiles.R
@@ -62,37 +66,71 @@ internal fun GitHubDeviceDialog(relay: DandanRelay, close: () -> Unit, onLoggedI
             canRetry = true
         }
     }
-    TvDialog(true, close, "登录 GitHub", icon = TvIcons.Server, content = {
-        val challenge = device
-        val error = failure
-        when {
-            error != null -> Text(error, style = TvType.body, color = TvColors.Error)
-            challenge == null -> Text("正在获取设备验证码…", style = TvType.body, color = TvColors.TextPrimary)
-            else -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        bitmap = ImageBitmap.imageResource(R.drawable.github_device_qr),
-                        contentDescription = "GitHub 设备授权二维码",
-                        modifier = Modifier.size(152.dp).clip(TvThumbShape),
-                        filterQuality = FilterQuality.None,
-                    )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpacing.xs)) {
-                        Text("手机扫码打开 GitHub", style = TvType.rowTitle, color = TvColors.TextPrimary)
-                        Text(GITHUB_DEVICE_URL, style = TvType.caption, color = TvColors.TextSecondary)
-                        Spacer(Modifier.height(TvSpacing.xs))
-                        Text("在 GitHub 输入设备验证码", style = TvType.body, color = TvColors.TextSecondary)
-                        Text(challenge.userCode, style = TvType.pageTitle, color = TvColors.TextPrimary)
-                    }
-                }
-                Spacer(Modifier.height(TvSpacing.md))
-                Text(waitMessage ?: "等待 GitHub 授权…", style = TvType.caption, color = TvColors.TextSecondary)
+    TvDialog(true, close, "登录 GitHub", icon = TvIcons.Github, width = 520.dp, content = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(TvSpacing.lg)) {
+            val challenge = device
+            val error = failure
+            when {
+                error != null -> Text(error, style = TvType.body, color = TvColors.Error)
+                challenge == null -> Text("正在获取设备授权码…", style = TvType.body, color = TvColors.TextPrimary)
+                else -> GitHubAuthorizationInstructions(challenge.userCode)
+            }
+            Column(
+                Modifier.fillMaxWidth().background(TvColors.GlassSunken, TvInputShape).padding(TvSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
+            ) {
+                Text("账号用途", style = TvType.label, color = TvColors.TextPrimary)
+                Text(
+                    "仅用 GitHub 数字 ID 识别账号并限制弹幕请求，防止滥用。登录名用于显示。",
+                    style = TvType.meta,
+                    color = TvColors.TextSecondary,
+                )
+                Text("授权范围为 GitHub 公开信息只读。", style = TvType.meta, color = TvColors.TextSecondary)
             }
         }
         LaunchedEffect(Unit) { cancel.requestFocus() }
     }, actions = {
+        if (device != null) {
+            Text(waitMessage ?: "等待 GitHub 授权…", Modifier.weight(1f), style = TvType.meta, color = TvColors.TextSecondary)
+        }
         TvActionButton(null, "取消", close, Modifier.focusRequester(cancel), labelMode = TvLabelMode.Always)
         if (failure != null) TvActionButton(null, "重新获取验证码", { attempt++ }, enabled = canRetry, labelMode = TvLabelMode.Always)
     })
+}
+
+@Composable
+private fun GitHubAuthorizationInstructions(userCode: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.xxl)) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+        ) {
+            Text("手机扫码", style = TvType.rowTitle, color = TvColors.TextPrimary)
+            Image(
+                bitmap = ImageBitmap.imageResource(R.drawable.github_device_qr),
+                contentDescription = "GitHub 设备授权二维码",
+                modifier = Modifier.size(140.dp).clip(TvThumbShape),
+                filterQuality = FilterQuality.None,
+            )
+            Text(
+                "二维码仅用于打开授权页",
+                style = TvType.caption,
+                color = TvColors.TextSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
+            Text("手动打开 GitHub 授权页", style = TvType.rowTitle, color = TvColors.TextPrimary)
+            Text(GITHUB_DEVICE_URL, style = TvType.body, color = TvColors.TextPrimary)
+            Text("在 GitHub 输入下方授权码", style = TvType.body, color = TvColors.TextSecondary)
+            Text(
+                userCode,
+                Modifier.background(TvColors.GlassSunken, TvInputShape).padding(horizontal = TvSpacing.lg, vertical = TvSpacing.sm),
+                style = TvType.pageTitle,
+                color = TvColors.TextPrimary,
+            )
+        }
+    }
 }
 
 @Composable

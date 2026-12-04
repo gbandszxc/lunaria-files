@@ -81,7 +81,7 @@ Application
 
 内置插件通过 HTTPS 向 Home Corner 请求匹配、剧集搜索和弹幕下载。`app/build.gradle.kts` 将公开服务地址 `https://hc.gbandszxc.cn/api/lunaria/danmaku` 写入 `BuildConfig.DANMAKU_API_BASE_URL`。后台使用项目凭据签名访问弹弹play。[弹弹play 官方接口定义](https://api.dandanplay.net/swagger/index.html)
 
-用户在设置或播放器中发起 GitHub 设备授权。Home Corner 向 GitHub 申请设备码，电视显示官方验证网址和短码。用户在手机或电脑上确认后，后台用 GitHub 访问令牌调用 `GET /user`，再向电视签发有效期 21 天的 Lunaria 会话。GitHub 访问令牌仅在本次身份核验中使用。[GitHub 设备授权协议](https://docs.github.com/zh/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow)
+用户在设置或播放器中发起 GitHub 设备授权。Home Corner 申请设备码时省略 `scope`，使用 GitHub 默认的公开信息只读范围。电视显示跳转二维码、官方网址和短码。用户在手机或电脑上确认后，后台用 GitHub 访问令牌调用 `GET /user`，从响应中取数字 ID 用于限流、登录名用于显示，再向电视签发有效期 21 天的 Lunaria 会话。GitHub 访问令牌仅在本次身份核验中使用。 [GitHub 设备授权协议](https://docs.github.com/zh/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) · [OAuth 权限范围](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)
 
 同一 GitHub 数字用户 ID 的各台设备共享匹配、搜索和下载额度，默认每分钟 10 次、每 24 小时 100 次。服务达到限额时返回 HTTP 429 和 `Retry-After`。后台可限时开放共享游客额度，到期后新联网请求需要 GitHub 会话。打开视频只检查插件状态，缓存命中和本地导入可离线使用。
 
