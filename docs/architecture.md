@@ -229,10 +229,10 @@ java.home=C\:\\path\\to\\jdk-17
 
 ```powershell
 # Debug APK
-.\gradlew.bat :app:assembleDebug
+.\dev.ps1 build-debug
 
 # JVM 单元测试
-.\gradlew.bat :app:testDebugUnitTest
+.\dev.ps1 test
 
 # 已连接设备上的 instrumentation 测试（覆盖安装并保留应用数据）
 .\scripts\run-connected-debug-tests.ps1
@@ -243,9 +243,12 @@ java.home=C\:\\path\\to\\jdk-17
 # Android Lint
 .\gradlew.bat :app:lintDebug
 
-# 覆盖安装 Debug 版本
-.\gradlew.bat :app:installDebug
+# 在已连接的模拟器或设备上覆盖安装并启动 Debug 版本
+.\dev.ps1 devices
+.\dev.ps1 start -Serial emulator-5554
 ```
+
+设备命令需要将 Android SDK 的 `platform-tools` 加入 `PATH`。仅连接一台设备时，`start` 可省略 `-Serial`。运行 `.\dev.ps1 -h` 查看日志等命令及选项。
 
 Release 使用 `com.github.gbandszxc.lunariafiles` application ID，Debug 使用 `com.github.gbandszxc.lunariafiles.debug`，可与 Release 同时安装。Debug APK 位于 `app/build/outputs/apk/debug/`。
 设备测试脚本只使用 `adb install -r` 覆盖安装并直接调用 instrumentation，不执行 uninstall。
@@ -253,14 +256,14 @@ Release 使用 `com.github.gbandszxc.lunariafiles` application ID，Debug 使用
 Release 默认启用 R8 代码压缩、混淆和资源压缩，生成 `arm64-v8a` APK 和通用 APK。通用 APK 包含 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64`，Debug 为这四种 ABI 分别生成 APK，同时生成通用包。
 
 ```powershell
-.\gradlew.bat :app:assembleRelease
+.\dev.ps1 build-release
 .\gradlew.bat :app:bundleRelease
 ```
 
 版本号与 versionCode 可通过 Gradle 属性注入。留空时，版本号取自 `gradle.properties`，versionCode 使用 `app/build.gradle.kts` 中的本地默认值。
 
 ```powershell
-.\gradlew.bat :app:assembleRelease -PappVersionName=0.1.2 -PappVersionCode=1002
+.\dev.ps1 build-release -VersionName 0.1.2 -VersionCode 1002
 ```
 
 发布后应保存 `app/build/outputs/mapping/release/mapping.txt`，用于还原线上崩溃堆栈。

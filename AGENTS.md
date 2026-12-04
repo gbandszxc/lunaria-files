@@ -6,6 +6,12 @@
 3. 涉及 UI、交互变更时，务必先读取并同步维护 @DESIGN.md。该文件作为当前 UI/交互设计规范，设计样式时必须优先使用 @DESIGN.md 中注明的公共样式 token。
 4. 验证截图、临时脚本等临时文件，存放在项目根路径 tmp/ 目录下（该目录需要 gitignore），根据功能、分类等按需划分子目录存放。
 
+## 开发脚本
+
+- 日常开发用 `.\dev.ps1 start` 构建、覆盖安装并启动 Debug 应用。连接多台设备时先运行 `devices`，再用 `start -Serial <序列号>` 选定目标。
+- 只打包时用 `.\dev.ps1 build-debug`，明确需要 Release 时用 `.\dev.ps1 build-release`。其余命令和选项查阅 `.\dev.ps1 -h`。
+- Agent 可在开发过程中自行迭代 `dev.ps1`，把复杂且反复执行的项目操作封装为子命令。新增或修改命令时同步更新 `-h` 并实际验证。
+
 ## 统一持久化约束
 
 1. 所有需要跨进程、重启或页面重建保存的业务状态，必须使用 `app/src/main/java/com/github/gbandszxc/lunariafiles/data/persistence/` 中的 Room / SQLite 公共存储层。
