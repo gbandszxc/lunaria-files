@@ -75,11 +75,9 @@ Application
 
 ## Android 插件协议 V1
 
-扩展 APK 的导出 Activity 声明 action `com.github.gbandszxc.lunariafiles.PLUGIN_V1` 和 category `android.intent.category.DEFAULT`。Activity 的 `<meta-data android:name="lunaria.surfaces" android:value="home,text,audio,video,image,network" />` 列出支持的页面，可以只声明一个。另加布尔元数据 `lunaria.settings=true` 可提供插件设置。
+第三方扩展作为独立 APK 安装，以导出的 Activity 接入 Android 插件协议 V1。宿主按 Android `ComponentName` 登记插件，用显式 Intent 启动，并按需通过 `PluginFileProvider` 临时授权当前文件。清单声明、各入口的参数和完整示例见[插件开发指南](plugin-development.md)。
 
-安装 APK 后在「设置 → 插件 → 添加插件」登记并启用。宿主使用该 Activity 的完整 ComponentName 作为插件标识。用户点击工具栏扩展后，宿主用显式 Intent 传入字符串 extra `surface`、`name` 和 `path`。文件预览附带文件名及来源内的相对路径，主页附带当前目录，连接管理只发送页面类型。设置入口传入 `surface=settings`。扩展在自己的 Android 进程和权限下运行，SMB 凭据始终由宿主管理。移除登记后仍可在目录中重新添加。内置插件可在宿主进程内绘制视频叠层。
-
-需要处理文件内容的扩展可声明布尔元数据 `lunaria.readFile=true`。在四种文件预览中，用户打开该扩展时会收到当前文件的只读 `Intent.data`，支持 ContentResolver 的文件名、大小、类型查询和读取。授权限于所选组件的当前操作，退出扩展后收回。本机文件及 Android 8 以上的已知大小 SMB 文件可随机访问，旧设备上的 SMB 流可顺序读取。
+### 内置动画弹幕
 
 内置插件通过 HTTPS 向 Home Corner 请求匹配、剧集搜索和弹幕下载。`app/build.gradle.kts` 将公开服务地址 `https://hc.gbandszxc.cn/api/lunaria/danmaku` 写入 `BuildConfig.DANMAKU_API_BASE_URL`。后台使用项目凭据签名访问弹弹play。[弹弹play 官方接口定义](https://api.dandanplay.net/swagger/index.html)
 

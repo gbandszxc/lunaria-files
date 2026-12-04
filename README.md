@@ -75,6 +75,7 @@ Android 14 及以上可能要求你选择允许访问的照片和视频范围。
 
 - [`DESIGN.md`](DESIGN.md)：电视端 UI、焦点与交互规范
 - [`PRODUCT.md`](PRODUCT.md)：产品定位与设计原则
+- [插件开发指南](docs/plugin-development.md)：第三方 APK 导入、V1 协议与示例
 
 欢迎通过 [Issue](https://github.com/gbandszxc/lunaria-files/issues) 反馈问题或建议，也欢迎提交 Pull Request。
 
