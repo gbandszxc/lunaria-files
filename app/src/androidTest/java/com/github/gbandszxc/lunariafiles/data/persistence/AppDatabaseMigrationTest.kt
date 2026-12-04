@@ -59,18 +59,34 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun upgradingV5RetainsInstalledPluginsAndStartsWithNoAccount() = runBlocking {
-        helper.createDatabase(databaseName, 5).use { old ->
+    fun upgradingV6RemovesDanmakuSessionsAndPreservesSmbCredentialsAndPluginSettings() = runBlocking {
+        val smbPassword = "migration-fixture-password"
+        helper.createDatabase(databaseName, 6).use { old ->
             old.execSQL("INSERT INTO plugins (id,name,installed,enabled) VALUES ('builtin.danmaku','动画弹幕',1,1)")
             old.execSQL("INSERT INTO plugin_options (pluginId,`key`,value) VALUES ('builtin.danmaku','opacity','70')")
+            old.execSQL(
+                "INSERT INTO danmaku_sessions (pluginId,userId,userName,expiresAt,encryptedToken) VALUES (?,?,?,?,?)",
+                arrayOf<Any?>("builtin.danmaku", 17, "fixture", 12345, "old-encrypted-session"),
+            )
+            old.execSQL(
+                "INSERT INTO smb_connections (id,name,host,port,share,username,password) VALUES (?,?,?,?,?,?,?)",
+                arrayOf<Any?>("nas", "动画库", "192.0.2.1", 445, "media", "viewer", cipher.encrypt("nas", smbPassword)),
+            )
         }
-        helper.runMigrationsAndValidate(databaseName, 6, true).close()
+        helper.runMigrationsAndValidate(databaseName, 7, true).use { migrated ->
+            migrated.query("SELECT name FROM sqlite_master WHERE type='table' AND name='danmaku_sessions'").use {
+                assertFalse(it.moveToFirst())
+            }
+        }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
         try {
             val plugins = PluginRepository(db)
             assertTrue(plugins.installed.first().single().enabled)
             assertEquals("70", plugins.options(PluginRepository.DANMAKU_ID).first()["opacity"])
-            assertEquals(null, DanmakuAccountRepository(db).account.first())
+            assertEquals(null, GitHubSessionRepository(db).access())
+            val smb = SmbConnectionRepository(db, cipher).all.first().single()
+            assertEquals("nas", smb.id)
+            assertEquals(smbPassword, smb.password)
         } finally { db.close() }
     }
 

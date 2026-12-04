@@ -186,7 +186,7 @@ class SettingsActivityTest {
         plugins.assertIsFocused()
         sendKey(Key.DirectionRight)
         enable.assertIsFocused()
-        for (title in listOf("弹弹play 账号", "不透明度", "字号", "速度", "显示区域", "合并重复弹幕")) {
+        for (title in listOf("GitHub 账号", "不透明度", "字号", "速度", "显示区域", "合并重复弹幕")) {
             sendKey(Key.DirectionDown)
             composeRule.onNode(hasText(title) and hasClickAction()).assertIsFocused()
         }

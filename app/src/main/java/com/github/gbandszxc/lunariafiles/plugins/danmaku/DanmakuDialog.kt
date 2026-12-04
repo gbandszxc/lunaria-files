@@ -102,9 +102,9 @@ internal fun DanmakuDialog(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: DanmakuLoginRequired) {
+        } catch (_: GitHubLoginRequired) {
             afterLogin = action
-            notice = "登录弹弹play 后可联网获取弹幕，也可直接从文件导入。"
+            notice = "登录 GitHub 后可继续联网获取弹幕，也可从文件导入。"
         } catch (_: IOException) {
             failed = true
             notice = "无法读取文件或连接弹幕服务，可重试或从文件导入。"
@@ -118,7 +118,7 @@ internal fun DanmakuDialog(
     }
 
     if (login) {
-        DanmakuLoginDialog(relay, { login = false }, {
+        GitHubDeviceDialog(relay, { login = false }, {
             login = false
             request = afterLogin ?: Request.Match
             afterLogin = null

@@ -2,52 +2,104 @@ package com.github.gbandszxc.lunariafiles.plugins.danmaku
 
 import android.content.Context
 import com.github.gbandszxc.lunariafiles.BuildConfig
-import com.github.gbandszxc.lunariafiles.data.persistence.DanmakuAccount
-import com.github.gbandszxc.lunariafiles.data.persistence.DanmakuAccountRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.GitHubAccount
+import com.github.gbandszxc.lunariafiles.data.persistence.GitHubSessionRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.time.Duration.Companion.seconds
 
-internal class DanmakuLoginRequired : IllegalStateException("请登录弹弹play 账号后使用联网匹配")
+internal const val GITHUB_DEVICE_URL = "https://github.com/login/device"
+private const val EXPIRED_CODE = "验证码已过期或已使用，请重新获取。"
+private val deviceCodeFormat = Regex("[A-Z0-9]{4}-[A-Z0-9]{4}")
 
-internal class RelayHttpError(val status: Int, retryAfter: Long?, detail: String? = null) : IllegalStateException(
-    if (status == 429) {
-        retryAfter?.takeIf { it > 0 }?.let { "请求次数已达上限，请在 $it 秒后重试" } ?: "请求次数已达上限，请稍后重试"
-    } else detail ?: when (status) {
-        400 -> "提交的信息有误，请检查后重试"
-        401 -> "弹弹play 用户名或密码有误"
-        403 -> "弹弹play 尚未授权此操作"
-        502, 503, 504 -> "弹幕服务暂时不可用，请稍后重试"
-        else -> "弹幕服务请求失败（HTTP $status）"
+internal class GitHubLoginRequired : IllegalStateException("请登录 GitHub 后使用联网弹幕。")
+
+internal class RelayHttpError(val status: Int, val retryAfter: Long?, detail: String? = null) : IllegalStateException(
+    when (status) {
+        429 -> retryAfter?.takeIf { it > 0 }?.let { "请求次数已达上限，请在 $it 秒后重试" } ?: "请求次数已达上限，请稍后重试"
+        401 -> "GitHub 登录已失效"
+        403 -> detail ?: "弹幕服务尚未获准执行此操作"
+        410 -> EXPIRED_CODE
+        400 -> detail ?: "提交的信息有误，请检查后重试"
+        502, 503, 504 -> detail ?: "弹幕服务暂时不可用，请稍后重试"
+        else -> detail ?: "弹幕服务请求失败（HTTP $status）"
     }
 )
 
+internal class DeviceAuthorization(val loginId: String, val userCode: String, val interval: Long, val expiresAt: Long)
+
 internal class DandanRelay(
-    private val accounts: DanmakuAccountRepository,
+    private val accounts: GitHubSessionRepository,
     private val exchange: (String, JSONObject?, String?) -> InputStream = ::relayRequest,
 ) {
-    constructor(context: Context) : this(DanmakuAccountRepository(context))
+    constructor(context: Context) : this(GitHubSessionRepository(context))
     val account get() = accounts.account
 
-    suspend fun login(userName: String, password: String) = withContext(Dispatchers.IO) {
-        val name = userName.trim()
-        require(name.length in 1..50 && password.length in 1..50) { "用户名和密码各限 1 至 50 个字符" }
-        val body = JSONObject().put("userName", name).put("password", password)
-        val data = exchange("/login", body, null).use { relayData(it, 16 * 1024) }
-        val verifiedName = data.opt("userName") as? String ?: error("服务返回的账号无效")
-        val token = data.opt("sessionToken") as? String ?: error("服务返回的登录凭据无效")
-        accounts.save(DanmakuAccount(data.getLong("userId"), verifiedName, data.getLong("expiresAt")), token)
+    private suspend fun authData(path: String, body: JSONObject) = withContext(Dispatchers.IO) {
+        exchange(path, body, null).use { relayData(it, 16 * 1024) }
     }
 
-    suspend fun logout(expected: DanmakuAccount) = withContext(Dispatchers.IO) {
+    suspend fun beginAuthorization(): DeviceAuthorization {
+        val data = authData("/auth/github/device", JSONObject())
+        check(data.getString("verificationUri") == GITHUB_DEVICE_URL) { "GitHub 设备验证地址无效，请稍后重试。" }
+        val code = data.opt("userCode") as? String
+        val loginId = data.opt("loginId") as? String
+        check(code != null && code.matches(deviceCodeFormat) && loginId != null && loginId.length in 1..512 && loginId.none(Char::isISOControl)) {
+            "GitHub 验证码无效，请重新获取。"
+        }
+        val expiresAt = data.getLong("expiresAt")
+        check(expiresAt > System.currentTimeMillis()) { EXPIRED_CODE }
+        return DeviceAuthorization(loginId, code, data.pollInterval(), expiresAt)
+    }
+
+    suspend fun awaitAuthorization(device: DeviceAuthorization, onWait: (String?) -> Unit) {
+        var interval = device.interval
+        val body = JSONObject().put("loginId", device.loginId)
+        while (true) {
+            val remaining = device.expiresAt - System.currentTimeMillis()
+            check(remaining > 0) { EXPIRED_CODE }
+            delay(minOf(interval.seconds.inWholeMilliseconds, remaining))
+            check(System.currentTimeMillis() < device.expiresAt) { EXPIRED_CODE }
+            val data = try {
+                authData("/auth/github/poll", body)
+            } catch (failure: RelayHttpError) {
+                when (failure.status) {
+                    403 -> error("这次 GitHub 授权已被拒绝。")
+                    410 -> error(EXPIRED_CODE)
+                    429 -> {
+                        val retry = failure.retryAfter?.takeIf { it > 0 } ?: throw failure
+                        interval = maxOf(interval, retry)
+                        onWait(failure.message)
+                        continue
+                    }
+                    else -> throw failure
+                }
+            }
+            when (data.getString("status")) {
+                "pending" -> { interval = data.pollInterval(); onWait(null) }
+                "authorized" -> {
+                    val id = data.opt("userId")?.toString()?.toLongOrNull() ?: error("授权服务返回的 GitHub ID 无效。")
+                    val name = data.opt("userName") as? String ?: error("授权服务返回的 GitHub 用户名无效。")
+                    val token = data.opt("sessionToken") as? String ?: error("授权服务返回的会话无效。")
+                    accounts.save(GitHubAccount(id, name, data.getLong("expiresAt")), token)
+                    return
+                }
+                else -> error("无法识别 GitHub 授权状态，请重新获取验证码。")
+            }
+        }
+    }
+
+    suspend fun logout(expected: GitHubAccount) = withContext(Dispatchers.IO) {
         val access = accounts.access()?.takeIf { it.account == expected } ?: return@withContext
         try {
-            exchange("/logout", JSONObject(), access.token).close()
+            exchange("/auth/github/logout", JSONObject(), access.token).close()
         } catch (error: RelayHttpError) {
             if (error.status != 401) throw error
         } finally {
@@ -62,8 +114,12 @@ internal class DandanRelay(
         } catch (error: RelayHttpError) {
             if (error.status != 401) throw error
             if (access != null) accounts.clear(access)
-            throw DanmakuLoginRequired()
+            throw GitHubLoginRequired()
         }
+    }
+
+    private fun JSONObject.pollInterval() = getLong("interval").also {
+        check(it > 0) { "GitHub 验证码轮询间隔无效。" }
     }
 }
 

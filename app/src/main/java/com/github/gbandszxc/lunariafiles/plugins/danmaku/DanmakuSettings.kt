@@ -61,7 +61,7 @@ internal fun DanmakuSettings(
     }
     DanmakuSettingsGroup("常规") {
         general()
-        DanmakuAccountSettings(modifier)
+        GitHubAccountSettings(modifier)
     }
     DanmakuSettingsGroup("显示") {
         DisplayOption.entries.forEachIndexed { index, option ->

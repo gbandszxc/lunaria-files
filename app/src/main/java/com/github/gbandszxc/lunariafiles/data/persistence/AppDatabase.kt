@@ -5,6 +5,7 @@ import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.DeleteTable
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -13,6 +14,7 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.AutoMigrationSpec
 import androidx.room.withTransaction
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
@@ -111,20 +113,27 @@ interface BrowserNavigationDao {
     entities = [
         SmbConnectionEntity::class, AppPreferenceEntity::class, BrowserLocationEntity::class,
         BrowserFocusAnchorEntity::class, FileOpenHistoryEntry::class, RecycledFile::class,
-        PluginEntry::class, PluginOption::class, DanmakuSessionEntity::class,
+        PluginEntry::class, PluginOption::class, GitHubSessionEntity::class,
     ],
-    version = 6,
-    autoMigrations = [AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6)],
+    version = 7,
+    autoMigrations = [
+        AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
+        AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
+        AutoMigration(from = 6, to = 7, spec = AppDatabase.RemoveDanmakuSessions::class),
+    ],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
+    @DeleteTable(tableName = "danmaku_sessions")
+    class RemoveDanmakuSessions : AutoMigrationSpec
+
     abstract fun smbConnectionDao(): SmbConnectionDao
     abstract fun appPreferenceDao(): AppPreferenceDao
     abstract fun browserNavigationDao(): BrowserNavigationDao
     abstract fun fileOpenHistoryDao(): FileOpenHistoryDao
     abstract fun recycledFileDao(): RecycledFileDao
     abstract fun pluginDao(): PluginDao
-    abstract fun danmakuSessionDao(): DanmakuSessionDao
+    abstract fun gitHubSessionDao(): GitHubSessionDao
 }
 
 object AppDatabaseProvider {

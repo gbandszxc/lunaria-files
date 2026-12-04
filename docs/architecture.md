@@ -56,17 +56,17 @@ Application
 | `file_open_history` | 最近 200 条文件打开事件，包含来源、路径、类别与时间 |
 | `recycled_files` | 本机回收站的文件标识、原路径、目录标记和删除时间 |
 | `plugins` / `plugin_options` | 插件安装、启停与独立的键值设置。版本 4 → 5 自动建表，首次打开时内置动画弹幕默认停用。移除会在同一事务中级联清除设置，重新添加从默认值开始。 |
-| `danmaku_sessions` | 版本 5 → 6 新增动画弹幕的登录会话，外键绑定插件。保存弹弹 ID、用户名、到期时间和加密的 Lunaria 会话令牌。移除插件时级联删除。 |
+| `danmaku_github_sessions` | 动画弹幕使用的 GitHub 数字用户 ID、登录名、会话到期时间和经 Android Keystore 加密的 Lunaria 会话令牌。移除插件会级联清除会话。 |
 
 
 - 版本 2 自动迁移至版本 3，新增打开历史表。进入图片、音频、视频预览或成功读取文本时记录一次，预览内切换文件同样记录。写入与淘汰最旧记录在同一事务；重复打开保留独立事件。设置可清空全部历史。
 - 版本 3 自动迁移至版本 4，新增回收站表。`RecycleBinRepository` 使用 Room 保存回收站开关和保留天数。文件在共享存储内移动到该应用专用的隐藏目录，元数据先入库，随后提交移动，读取时移除缺少文件的记录。还原和永久删除都在成功处理文件后移除记录。Android `JobScheduler` 周期检查过期项，打开回收站和修改天数时也检查。关闭开关后停止接收新文件，原有项目按原保留期到期。
+- 版本 6 升级至版本 7 时，Room 移除旧弹弹play 账号表 `danmaku_sessions`，并为 GitHub 设备授权创建独立会话表。`GitHubSessionRepository` 使用专用 Keystore 密钥保护新会话，以 GitHub 数字 ID 作为认证附加数据。退出或收到 HTTP 401 时只清除发起该请求的会话。
 - 删除 SMB 连接时，连接与其最近目录、焦点锚点及打开历史在同一 SQLite 事务中删除。
 - 首次切换到 SQLite 不迁移旧 DataStore；旧文件保留但不再读取，新数据库使用默认设置和空连接列表。
 - 视频解码优先级由 `PlaybackSettingsRepository` 读写。缺失或无法识别的值默认优先硬解，复用 `AppPreferenceEntity` 与 `AppPreferenceDao`，无需迁移。
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
 - `smb_connections.password` 保存版本化的 AES-256-GCM 密文信封；密钥由 Android Keystore 按设备生成，随机 IV 与认证标签随密文存储，连接 ID 作为 AAD。
-- `DanmakuAccountRepository` 使用独立的 Android Keystore 密钥加解密会话令牌，以弹弹 ID 作为认证附加数据。退出或收到 HTTP 401 时仅清除发起该请求的会话。用户密码只用于登录请求。
 - `smb_connections.share` 允许为空字符串，表示连接未绑定共享目录：浏览来源根目录时改为枚举服务器暴露的磁盘共享，目标共享由路径首段推导，无需额外持久化状态。
 - `SmbConnectionRepository` 在保存与读取边界完成加解密，`SmbConnectionInfo` 和上层调用方式保持不变。密文格式无效、被篡改或无法认证时直接失败，不回退为明文。
 - 数据库版本 1 升级至版本 2 时，在同一迁移事务中加密旧密码；随后执行一次安全删除、WAL checkpoint 和 `VACUUM`，清理数据库文件中的旧值残留。
@@ -81,11 +81,13 @@ Application
 
 需要处理文件内容的扩展可声明布尔元数据 `lunaria.readFile=true`。在四种文件预览中，用户打开该扩展时会收到当前文件的只读 `Intent.data`，支持 ContentResolver 的文件名、大小、类型查询和读取。授权限于所选组件的当前操作，退出扩展后收回。本机文件及 Android 8 以上的已知大小 SMB 文件可随机访问，旧设备上的 SMB 流可顺序读取。
 
-内置插件通过 HTTPS 访问 `hc.gbandszxc.cn/api/lunaria/danmaku`。该接口由 `home-corner-solon` 维护，独立验证弹弹play 账号。应用首次登录时将用户名、密码交给后台，由后台调用弹弹play 官方登录接口。后台从官方成功响应中取得数字用户 ID，然后签发仅限 Lunaria 弹幕的会话。电视端保存该会话，发起匹配、搜索或取弹幕时随请求提交。项目密钥由后台读取和使用，Android 构建只需公开的服务地址。[官方接口定义](https://api.dandanplay.net/swagger/index.html) · [NipaPlay Reload 网关实现](https://github.com/AimesSoft/NipaPlay-Reload/pull/890)
+内置插件通过 HTTPS 向 Home Corner 请求匹配、剧集搜索和弹幕下载。`app/build.gradle.kts` 将公开服务地址 `https://hc.gbandszxc.cn/api/lunaria/danmaku` 写入 `BuildConfig.DANMAKU_API_BASE_URL`。后台使用项目凭据签名访问弹弹play。[弹弹play 官方接口定义](https://api.dandanplay.net/swagger/index.html)
 
-后台按弹弹play 数字用户 ID 统计同一账号在各设备的调用量。没有会话时，客户端可在用户手动匹配或搜索后请求公开弹幕资源。后台在限时开放期间为游客共享计数，其他时间以 HTTP 401 提示登录。达到额度时返回 HTTP 429 和 `Retry-After`，本机弹幕文件仍可正常播放。打开视频不会触发登录或联网识别。
+用户在设置或播放器中发起 GitHub 设备授权。Home Corner 向 GitHub 申请设备码，电视显示官方验证网址和短码。用户在手机或电脑上确认后，后台用 GitHub 访问令牌调用 `GET /user`，再向电视签发有效期 21 天的 Lunaria 会话。GitHub 访问令牌仅在本次身份核验中使用。[GitHub 设备授权协议](https://docs.github.com/zh/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow)
 
-视频打开时只检查插件状态。用户发起匹配后才从当前文件源流式计算前 16 MiB 的 MD5，精确结果直接加载，模糊结果显示番名和集名供选择。在线搜索、候选和弹幕缓存 6 小时，导入副本缓存 7 天。数据在解析成功后写入 `cacheDir/danmaku`，总容量上限 64 MiB。播放页在后台过滤与排轨，Canvas 复用画笔并只绘制当前可见文字。定位、暂停与倍速跟随 Media3 / LibVLC 的播放时钟。[弹弹play 的 mpv 插件实现](https://github.com/Kosette/danmaku)
+同一 GitHub 数字用户 ID 的各台设备共享匹配、搜索和下载额度，默认每分钟 10 次、每 24 小时 100 次。服务达到限额时返回 HTTP 429 和 `Retry-After`。后台可限时开放共享游客额度，到期后新联网请求需要 GitHub 会话。打开视频只检查插件状态，缓存命中和本地导入可离线使用。
+
+用户发起匹配后才从当前文件源流式计算前 16 MiB 的 MD5，精确结果直接加载，模糊结果显示番名和集名供选择。在线搜索、候选和弹幕缓存 6 小时，导入副本缓存 7 天。数据在解析成功后写入 `cacheDir/danmaku`，总容量上限 64 MiB。播放页在后台过滤与排轨，Canvas 复用画笔并只绘制当前可见文字。定位、暂停与倍速跟随 Media3 / LibVLC 的播放时钟。[弹弹play 的 mpv 插件实现](https://github.com/Kosette/danmaku)
 
 下载中途退出应用留下的临时文件，会在下次写入弹幕缓存时回收。手动清理会立即移除缓存。正在下载的剧集仍可完成本次播放，结果不会重新写回已清空的缓存。
 
