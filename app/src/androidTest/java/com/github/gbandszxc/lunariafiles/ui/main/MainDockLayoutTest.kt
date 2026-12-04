@@ -434,6 +434,40 @@ class MainDockLayoutTest {
     }
 
     @Test
+    fun remoteConfirmationInstallsPackageDirectlyAndFromTheMenu() {
+        val apk = FileItem(
+            name = "app.APK",
+            handle = FileHandle("smb:nas", SourceKind.Smb, "folder/app.APK"),
+            kind = FileKind.Other,
+            size = 128,
+            modifiedAtMillis = null,
+        )
+        var opened = false
+        val installed = mutableListOf<FileItem>()
+        setBrowserContent(
+            canNavigateUp = false,
+            itemsOverride = listOf(apk),
+            onOpen = { opened = true },
+            onInstallPackage = { installed.add(it) },
+        )
+
+        composeRule.onNode(hasText(apk.name) and hasClickAction()).assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(listOf(apk), installed) }
+
+        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("文件信息").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("安装").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+
+        composeRule.runOnIdle {
+            assertEquals(false, opened)
+            assertEquals(listOf(apk, apk), installed)
+        }
+    }
+
+    @Test
     fun listBackToTopButtonAppearsWhenScrolledAndReturnsFocusToFirstItem() {
         setBrowserContent(BrowserViewMode.List, canNavigateUp = false, itemCount = 40)
 
@@ -651,6 +685,7 @@ class MainDockLayoutTest {
         itemsOverride: List<FileItem>? = null,
         displayScaleProvider: () -> Float = { displayScale },
         onOpen: (FileItem) -> Unit = {},
+        onInstallPackage: ((FileItem) -> Unit)? = null,
         onSystemBack: (Boolean) -> Unit = {},
         directoryPath: () -> String = { path },
         directoryLoading: () -> Boolean = { false },
@@ -724,6 +759,7 @@ class MainDockLayoutTest {
                                 onPreviewMetadataRequest = {},
                                 onThumbnailVisible = {},
                                 onThumbnailHidden = {},
+                                onInstallPackage = onInstallPackage,
                             )
                         }
                     }

@@ -227,6 +227,11 @@ internal fun BrowserScreen(
         rangeStart = null
     }
 
+    fun installPackage(item: FileItem) {
+        val install = onInstallPackage ?: return
+        onLocalAccess(item.handle.sourceKind == SourceKind.Local) { install(item) }
+    }
+
     fun openItem(item: FileItem) {
         if (management?.canSelect(item) == true) {
             when {
@@ -243,6 +248,10 @@ internal fun BrowserScreen(
                     return
                 }
             }
+        }
+        if (onInstallPackage != null && item.isAndroidPackage()) {
+            installPackage(item)
+            return
         }
         if (item.kind == FileKind.Directory) navigation.preserveContentFocus()
         onOpen(item)
@@ -452,9 +461,7 @@ internal fun BrowserScreen(
             if (onInstallPackage != null && target.isAndroidPackage() &&
                 (selection.isEmpty() || selection.size == 1 && target.handle in selection) && rangeStart == null
             ) {
-                add(FileMenuAction("安装", TvIcons.Archive) {
-                    onLocalAccess(target.handle.sourceKind == SourceKind.Local) { onInstallPackage(target) }
-                })
+                add(FileMenuAction("安装", TvIcons.Archive) { installPackage(target) })
             }
             if (management != null && managementTarget != null && target in selectableItems && chosen.isNotEmpty()) {
                 add(FileMenuAction(if (target.handle in selection) "取消选中" else "选中", TvIcons.Check) { toggleItem(target) })
