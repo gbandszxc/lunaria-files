@@ -1,0 +1,24 @@
+[Unit]
+Description=Lunaria Files danmaku relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lunaria-web
+Group=lunaria-web
+WorkingDirectory=/opt/lunaria-web
+ExecStart=/opt/lunaria-web/lunaria-web
+EnvironmentFile=/opt/lunaria-web/service.env
+Environment=LUNARIA_DB_PATH=/opt/lunaria-web/data/lunaria.db
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/lunaria-web/data
+
+[Install]
+WantedBy=multi-user.target

@@ -72,6 +72,8 @@ Android 14 及以上可能要求你选择允许访问的照片和视频范围。
 
 ## 参与开发
 
+在线弹幕由同仓库的 Go 后台提供，见 [弹幕后台构建与部署](web/README.md)。
+
 构建、测试、项目结构、数据流与实现约束统一记录在
 [`docs/architecture.md`](docs/architecture.md)。
 
