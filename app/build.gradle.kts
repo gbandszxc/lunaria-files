@@ -87,7 +87,7 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "DANMAKU_API_BASE_URL", "\"https://hc.gbandszxc.cn/api/lunaria/danmaku\"")
+        buildConfigField("String", "DANMAKU_API_BASE_URL", "\"https://dandan.gbandszxc.cn/api/lunaria/danmaku\"")
     }
 
     signingConfigs {
