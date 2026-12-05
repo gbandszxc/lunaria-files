@@ -58,8 +58,8 @@ internal class FileManagement(
         !item.isReparsePoint && source(item.handle.sourceKey)?.canModify(item.handle.path) == true
     fun canPaste(target: Screen.Browser): Boolean = source(target.sourceKey)?.location(target.path) != null
 
-    suspend fun installPackage(item: FileItem, confirm: (Intent) -> Unit): Int =
-        installAndroidPackage(app, requireSource(item), item, confirm)
+    suspend fun installPackage(item: FileItem, onDownloadProgress: (Int) -> Unit, confirm: (Intent) -> Unit): Int =
+        installAndroidPackage(app, requireSource(item), item, onDownloadProgress, confirm)
 
     fun addToClipboard(items: List<FileItem>, cut: Boolean) {
         val added = topLevelItems(items.filter(::canSelect)).map { ClipboardFile(it, cut) }

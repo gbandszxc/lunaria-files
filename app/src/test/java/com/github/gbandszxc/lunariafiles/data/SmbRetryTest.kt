@@ -22,22 +22,28 @@ class SmbRetryTest {
     }
 
     @Test
-    fun `chunked copy checks cancellation between reads`() {
+    fun `chunked copy reports written bytes and stops reporting on cancellation`() {
         var checks = 0
         val output = ByteArrayOutputStream()
+        val progress = mutableListOf<Long>()
 
         assertFailsWith<CancellationException> {
             copyStreamCancellable(
-                input = ByteArrayInputStream(ByteArray(8)),
+                input = ByteArrayInputStream(ByteArray(12)),
                 output = output,
                 bufferSize = 4,
                 ensureActive = {
-                    if (++checks == 2) throw CancellationException("cancelled")
+                    if (++checks == 3) throw CancellationException("cancelled")
+                },
+                onCopied = {
+                    assertEquals(output.size().toLong(), it)
+                    progress.add(it)
                 },
             )
         }
 
-        assertEquals(4, output.size())
+        assertEquals(listOf(4L, 8L), progress)
+        assertEquals(8, output.size())
     }
 
     @Test

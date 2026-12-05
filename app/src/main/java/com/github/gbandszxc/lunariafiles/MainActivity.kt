@@ -43,6 +43,7 @@ import coil3.SingletonImageLoader
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.UnsupportedPackageContents
+import com.github.gbandszxc.lunariafiles.data.cleanInterruptedPackageDownload
 import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
 import com.github.gbandszxc.lunariafiles.domain.FileSourceImageFetcher
 import com.github.gbandszxc.lunariafiles.domain.ImageModelKeyer
@@ -52,6 +53,7 @@ import com.github.gbandszxc.lunariafiles.ui.browser.FileCancelButton
 import com.github.gbandszxc.lunariafiles.ui.browser.FileClipboardDialog
 import com.github.gbandszxc.lunariafiles.ui.browser.FileDialogText
 import com.github.gbandszxc.lunariafiles.ui.browser.FileInputDialog
+import com.github.gbandszxc.lunariafiles.ui.browser.PackageDownloadDialog
 import com.github.gbandszxc.lunariafiles.ui.browser.RecycleBinScreen
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
@@ -74,10 +76,14 @@ import com.github.gbandszxc.lunariafiles.viewmodel.Screen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private data class PackageDownload(val name: String, val percent: Int? = null, val cancelling: Boolean = false)
+
     private val viewModel by viewModels<MainViewModel>()
     private var lastGrantedMediaPermissions: Set<String>? = null
     private var lastBackPressedAt = 0L
@@ -85,6 +91,7 @@ class MainActivity : ComponentActivity() {
     private var pendingLocalAction: (() -> Unit)? = null
     private var pendingPackageInstall: FileItem? = null
     private var packageInstallJob: Job? = null
+    private val packageDownload = MutableStateFlow<PackageDownload?>(null)
 
     /** Activity 级一次性提示（退出确认等），由 Compose 中的 TvHintHost 展示。 */
     private val uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -107,6 +114,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch { cleanInterruptedPackageDownload(applicationContext) }
         val appName = getString(R.string.app_name)
         @Suppress("DEPRECATION")
         val taskDescription = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -316,6 +324,13 @@ class MainActivity : ComponentActivity() {
                                 )
                             })
                         }
+                        val download by packageDownload.collectAsState()
+                        download?.let {
+                            PackageDownloadDialog(it.name, it.percent, it.cancelling) {
+                                packageDownload.update { current -> current?.copy(cancelling = true) }
+                                packageInstallJob?.cancel()
+                            }
+                        }
                         TvHintHost(
                             state = hint,
                             modifier = Modifier
@@ -368,9 +383,21 @@ class MainActivity : ComponentActivity() {
 
     private fun startPackageInstall(item: FileItem) {
         packageInstallJob = lifecycleScope.launch {
-            uiMessages.tryEmit("正在准备安装包…")
+            if (item.handle.sourceKind == SourceKind.Smb) {
+                packageDownload.value = PackageDownload(item.name)
+            } else {
+                uiMessages.tryEmit("正在准备安装包…")
+            }
             val message = try {
-                when (viewModel.fileManagement.installPackage(item) { startActivity(it) }) {
+                val status = viewModel.fileManagement.installPackage(
+                    item,
+                    onDownloadProgress = { percent -> packageDownload.update { it?.copy(percent = percent) } },
+                    confirm = {
+                        packageDownload.value = null
+                        startActivity(it)
+                    },
+                )
+                when (status) {
                     PackageInstaller.STATUS_SUCCESS -> "安装成功"
                     PackageInstaller.STATUS_FAILURE_ABORTED -> "已取消安装"
                     PackageInstaller.STATUS_FAILURE_INVALID -> "安装包无效，请检查 APK 或分包是否完整"
@@ -381,11 +408,19 @@ class MainActivity : ComponentActivity() {
                     else -> "安装失败，请检查安装包后重试"
                 }
             } catch (cancelled: CancellationException) {
+                if (packageDownload.value?.cancelling == true) uiMessages.tryEmit("已取消下载")
                 throw cancelled
             } catch (error: UnsupportedPackageContents) {
                 error.message.orEmpty()
             } catch (_: Exception) {
-                "无法读取安装包或启动系统安装器"
+                val download = packageDownload.value
+                if (download != null && download.percent != 100) {
+                    "下载安装包失败，请检查网络连接和可用空间后重试"
+                } else {
+                    "无法读取安装包或启动系统安装器"
+                }
+            } finally {
+                packageDownload.value = null
             }
             uiMessages.tryEmit(message)
         }

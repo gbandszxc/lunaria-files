@@ -1,6 +1,7 @@
 package com.github.gbandszxc.lunariafiles.ui.browser
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
+import com.github.gbandszxc.lunariafiles.ui.components.TvProgressBar
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.components.TvTextField
 import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
@@ -308,6 +310,58 @@ internal fun RecycleBinScreen(
 @Composable
 internal fun FileBusyDialog(label: String) {
     TvDialog(true, {}, label, dismissible = false, content = { TvSpinner() }, actions = {})
+}
+
+@Composable
+internal fun PackageDownloadDialog(name: String, percent: Int?, cancelling: Boolean, onCancel: () -> Unit) {
+    val cancelFocus = remember { FocusRequester() }
+    TvDialog(
+        visible = true,
+        onDismissRequest = onCancel,
+        title = "下载安装包",
+        icon = TvIcons.Archive,
+        dismissible = !cancelling,
+        content = {
+            Text(name, color = TvColors.TextPrimary, style = TvType.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = TvSpacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+            ) {
+                Text(
+                    text = when {
+                        cancelling -> "正在取消…"
+                        percent == null -> "正在连接 SMB…"
+                        percent == 100 -> "正在准备安装…"
+                        else -> "正在下载…"
+                    },
+                    modifier = Modifier.weight(1f),
+                    color = TvColors.TextSecondary,
+                    style = TvType.meta,
+                )
+                if (cancelling || percent == null || percent == 100) {
+                    TvSpinner(modifier = Modifier.progressSemantics(), size = 16.dp)
+                } else {
+                    Text("$percent%", color = TvColors.TextSecondary, style = TvType.meta)
+                }
+            }
+            if (percent != null) {
+                val fraction = percent / 100f
+                TvProgressBar(fraction, Modifier.padding(top = TvSpacing.sm).progressSemantics(fraction))
+            }
+        },
+        actions = {
+            LaunchedEffect(Unit) { cancelFocus.requestFocus() }
+            TvActionButton(
+                icon = TvIcons.X,
+                label = "取消",
+                onClick = onCancel,
+                enabled = !cancelling,
+                modifier = Modifier.focusRequester(cancelFocus),
+                labelMode = TvLabelMode.Always,
+            )
+        },
+    )
 }
 
 @Composable

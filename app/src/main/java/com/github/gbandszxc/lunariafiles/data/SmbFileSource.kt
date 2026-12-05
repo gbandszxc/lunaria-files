@@ -113,6 +113,7 @@ internal inline fun copyStreamCancellable(
     output: OutputStream,
     bufferSize: Int = DEFAULT_BUFFER_SIZE,
     ensureActive: () -> Unit,
+    onCopied: (Long) -> Unit = {},
 ): Long {
     require(bufferSize > 0)
     val buffer = ByteArray(bufferSize)
@@ -123,6 +124,7 @@ internal inline fun copyStreamCancellable(
         if (count < 0) return total
         output.write(buffer, 0, count)
         total += count
+        onCopied(total)
     }
 }
 
@@ -315,16 +317,24 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         }
     }
 
-    internal suspend fun copyFileContents(path: String, expectedSize: Long?, output: OutputStream): Long =
+    internal suspend fun copyFileContents(
+        path: String,
+        expectedSize: Long?,
+        output: OutputStream,
+        onProgress: ((copied: Long, total: Long) -> Unit)? = null,
+    ): Long =
         withContext(Dispatchers.IO) {
             val (shareName, relative) = resolveSmbSharePath(info.share, path)
             fun stat() = withShare(shareName) { it.share.getFileInformation(relative) }
             val before = stat()
             val size = before.standardInformation.endOfFile
             if (expectedSize != null && size != expectedSize) throw EOFException("SMB 文件大小已发生变化")
+            onProgress?.invoke(0L, size)
             val coroutine = currentCoroutineContext()
             val copied = openStream(path, size, size).use { input ->
-                copyStreamCancellable(input, output, READ_AHEAD_CHUNK_BYTES, coroutine::ensureActive)
+                copyStreamCancellable(input, output, READ_AHEAD_CHUNK_BYTES, coroutine::ensureActive) {
+                    onProgress?.invoke(it, size)
+                }
             }
             val after = stat()
             if (copied != size || after.standardInformation.endOfFile != size ||
