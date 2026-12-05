@@ -260,7 +260,7 @@ Release 默认启用 R8 代码压缩、混淆和资源压缩，生成 `arm64-v8a
 .\gradlew.bat :app:bundleRelease
 ```
 
-运行 `.\dev.ps1 build -h` 查看打包子命令及选项。版本号与 versionCode 可通过脚本选项覆盖。留空时，版本号取自 `gradle.properties`，versionCode 使用 `app/build.gradle.kts` 中的本地默认值。
+运行 `.\dev.ps1 build -h` 查看打包子命令及选项。本地构建默认使用 `gradle.properties` 中的 `appVersionName` 和 `appVersionCode`，也可以通过脚本选项临时覆盖。
 
 ```powershell
 .\dev.ps1 build release -VersionName 0.1.2 -VersionCode 1002
@@ -270,12 +270,13 @@ Release 默认启用 R8 代码压缩、混淆和资源压缩，生成 `arm64-v8a
 
 ### GitHub Actions 发布
 
-`.github/workflows/release.yml` 提供手动触发的发布流水线（Actions → Release → Run workflow）：
+在 `main` 分支上通过 Actions → Release → Run workflow 手动触发 `.github/workflows/release.yml`。
 
-- `version` 和 `release_body` 均可留空。`version` 留空时，比较 `gradle.properties` 的项目版本和仓库中的 `x.y.z` 版本标签，取最高版本的补丁号加一。
+- `version` 和 `release_body` 均可留空。省略 `version` 时，如果项目版本高于最新 `x.y.z` 标签，就发布该项目版本。否则将最新标签的补丁号加一。
+- CI 在打包前将版本名和 versionCode 写入 `gradle.properties`。确认两个 APK 产物齐全后，CI 原子推送版本提交和指向该提交的新 tag，再上传 Release 附件。`main` 在构建期间有新提交时，推送会失败，可基于最新的 `main` 重试。
 - 以解析出的版本号作为 APK 版本名、Git tag 与 Release 标题。Release 上传 `lunaria-files-release-<版本号>-arm64-v8a.apk` 和 `lunaria-files-release-<版本号>-universal.apk` 两个签名附件。
 - versionCode 按 `（主 × 1000000 + 次 × 1000 + 修订）× 1000 + 构建号` 计算，构建号取 `run_number` 低三位。
-- 同版本重新运行时覆盖两个同名附件。填写 `release_body` 会更新发版说明，留空则沿用已有说明。
+- 用已存在的 tag 显式重跑时，CI 从该 tag 构建并覆盖两个同名附件。新流程创建的 tag 会保留初次发布的 versionCode。若首次上传失败，可显式指定这个版本重试。填写 `release_body` 会更新发版说明，留空则沿用已有说明。
 - 签名信息通过仓库 secrets 注入（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`），不得提交密钥文件与口令。
 
 正式版在主页启动时读取 GitHub Releases 网页，设置中的「检查更新」可手动触发同一流程。检查按数字比较版本，优先选择当前 ABI 对应的附件，通用 APK 作为兼容包。经用户确认后才下载到应用私有缓存。响应提供文件大小时按已接收字节数显示百分比。下载完成后校验包名和版本，再通过 FileProvider 将 APK 交给 Android 安装器进行签名验证与覆盖安装。

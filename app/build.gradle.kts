@@ -70,7 +70,6 @@ val prepareMiSansResources by tasks.registering(PrepareMiSansResources::class) {
 
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties()
-// CI 通过 Gradle 属性覆盖项目版本与本地构建号。
 val appVersionName = providers.gradleProperty("appVersionName").get()
 val appVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 4
 if (keystorePropertiesFile.exists()) {

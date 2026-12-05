@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "版本号（如 0.2.1，留空时递增当前补丁号）"
+        description: "版本号（留空时发布待发版本，或递增最新补丁号）"
         required: false
         type: string
       release_body:
@@ -23,11 +23,13 @@ concurrency:
 jobs:
   release:
     name: 打包并发布
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
 
       - name: 配置 JDK 17
@@ -39,29 +41,57 @@ jobs:
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
 
-      - name: 校验版本号并计算 versionCode
+      - name: 统一 APK 与仓库版本
         env:
           VERSION_INPUT: ${{ inputs.version }}
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $format = '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$'
+          $properties = @(Get-Content -LiteralPath gradle.properties)
+          [string]$projectVersion = ($properties -clike 'appVersionName=*') -creplace '^appVersionName=', ''
+          if ($projectVersion -cnotmatch $format) { throw 'gradle.properties 中的 appVersionName 必须为 x.y.z。' }
+          $tags = git tag --list
+          $latestTag = $tags | Where-Object { $_ -cmatch $format } |
+            ForEach-Object { [version]$_ } | Sort-Object -Descending | Select-Object -First 1
           $version = "$env:VERSION_INPUT".Trim()
           if (!$version) {
-            [string]$projectVersion = (Get-Content -LiteralPath gradle.properties | Where-Object { $_ -clike 'appVersionName=*' }) -creplace '^appVersionName=', ''
-            if ($projectVersion -cnotmatch $format) { throw 'gradle.properties 中的 appVersionName 必须为 x.y.z。' }
-            $tags = git tag --list
-            if ($LASTEXITCODE -ne 0) { throw '无法读取版本标签。' }
-            $current = (@($projectVersion) + @($tags)) | Where-Object { $_ -cmatch $format } |
-              ForEach-Object { [version]$_ } | Sort-Object -Descending | Select-Object -First 1
-            $version = '{0}.{1}.{2}' -f $current.Major, $current.Minor, ($current.Build + 1)
+            $version = $projectVersion
+            if ($latestTag -and [version]$projectVersion -le $latestTag) {
+              $version = '{0}.{1}.{2}' -f $latestTag.Major, $latestTag.Minor, ($latestTag.Build + 1)
+            }
           }
           if ($version -cnotmatch $format) { throw '版本号必须为 x.y.z，每段最多三位且无前导零。' }
           $parts = [version]$version
+          $tagExists = $tags -ccontains $version
+          if (!$tagExists -and ($parts -lt [version]$projectVersion -or ($latestTag -and $parts -lt $latestTag))) {
+            throw '新发布的版本号不能低于项目版本或最新发布标签。'
+          }
+
           $versionBase = $parts.Major * 1000000 + $parts.Minor * 1000 + $parts.Build
           $versionCode = [long]$versionBase * 1000 + ([int]$env:GITHUB_RUN_NUMBER % 1000)
-          if ($versionCode -gt 2100000000) { throw 'versionCode 超过 Android 发布上限。' }
+          if ($tagExists) {
+            [string]$projectCode = ($properties -clike 'appVersionCode=*') -creplace '^appVersionCode=', ''
+            git checkout --detach "refs/tags/$version"
+            $properties = @(Get-Content -LiteralPath gradle.properties)
+            [string]$tagCode = ($properties -clike 'appVersionCode=*') -creplace '^appVersionCode=', ''
+            if ($tagCode) {
+              if ($properties -cnotcontains "appVersionName=$version") { throw "标签 $version 与 gradle.properties 中的版本不一致。" }
+              $versionCode = [long]$tagCode
+            } elseif ($version -ceq $projectVersion -and $projectCode) {
+              $versionCode = [long]$projectCode
+            }
+          }
+          if ($versionCode -lt 1 -or $versionCode -gt 2100000000) { throw 'versionCode 超出 Android 发布范围。' }
+          $properties = $properties -cnotmatch '^appVersion(Name|Code)='
+          @($properties) + @("appVersionName=$version", "appVersionCode=$versionCode") |
+            Set-Content -LiteralPath gradle.properties -Encoding utf8NoBOM
+          if (!$tagExists -and (git status --porcelain -- gradle.properties)) {
+            git -c 'user.name=github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' `
+              commit -m "chore(release): 将应用版本提升至 $version" -- gradle.properties
+          }
           Write-Host "发布版本 $version（versionCode $versionCode）"
-          @("APP_VERSION_NAME=$version", "APP_VERSION_CODE=$versionCode", "RELEASE_TAG=$version") |
+          @("RELEASE_TAG=$version", "RELEASE_TAG_EXISTS=$tagExists") |
             Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
 
       - name: 还原签名密钥
@@ -84,10 +114,20 @@ jobs:
           } > key.properties
 
       - name: 打包 Release APK
-        run: >
-          ./gradlew :app:assembleRelease
-          -PappVersionName="$APP_VERSION_NAME"
-          -PappVersionCode="$APP_VERSION_CODE"
+        run: ./gradlew :app:assembleRelease
+
+      - name: 验证产物并同步版本提交与标签
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $prefix = "app/build/outputs/apk/release/lunaria-files-release-$env:RELEASE_TAG"
+          foreach ($apk in @("$prefix-arm64-v8a.apk", "$prefix-universal.apk")) {
+            if (!(Test-Path -LiteralPath $apk -PathType Leaf) -or (Get-Item -LiteralPath $apk).Length -eq 0) {
+              throw "缺少产物 $apk"
+            }
+          }
+          if ($env:RELEASE_TAG_EXISTS -eq 'True') { return }
+          git push --atomic origin HEAD:refs/heads/main "HEAD:refs/tags/$env:RELEASE_TAG"
 
       - name: 创建或更新 Release
         env:
@@ -95,14 +135,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_BODY: ${{ inputs.release_body }}
         run: |
-          APK_PREFIX="app/build/outputs/apk/release/lunaria-files-release-$APP_VERSION_NAME"
+          APK_PREFIX="app/build/outputs/apk/release/lunaria-files-release-$RELEASE_TAG"
           APKS=("$APK_PREFIX-arm64-v8a.apk" "$APK_PREFIX-universal.apk")
-          for APK in "${APKS[@]}"; do
-            if [ ! -s "$APK" ]; then
-              echo "::error::缺少产物 $APK"
-              exit 1
-            fi
-          done
           if gh release view "$RELEASE_TAG" --json id > /dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${APKS[@]}" --clobber
             if [ -n "$RELEASE_BODY" ]; then
@@ -110,8 +144,8 @@ jobs:
             fi
           else
             gh release create "$RELEASE_TAG" \
-              --target "$GITHUB_SHA" \
-              --title "$APP_VERSION_NAME" \
+              --verify-tag \
+              --title "$RELEASE_TAG" \
               --notes="$RELEASE_BODY" \
               "${APKS[@]}"
           fi

@@ -12,6 +12,10 @@
 - 只打包时用 `.\dev.ps1 build debug`，明确需要 Release 时用 `.\dev.ps1 build release`。打包选项查阅 `.\dev.ps1 build -h`，其余命令查阅 `.\dev.ps1 -h`。
 - Agent 可在开发过程中自行迭代 `dev.ps1`，把复杂且反复执行的项目操作封装为子命令。新增或修改命令时同步更新 `-h` 并实际验证。带二级命令的命令组在省略二级命令或传入 `-h` 时显示该组的帮助。
 
+## 版本迭代
+
+- 接到版本迭代请求时，同步更新 `gradle.properties` 的 `appVersionName` 和 `appVersionCode`。发版由 CI 将新 tag 指向包含这两个值的提交。验收时核对 `main`、新 tag 和 APK 的版本信息。
+
 ## 统一持久化约束
 
 1. 所有需要跨进程、重启或页面重建保存的业务状态，必须使用 `app/src/main/java/com/github/gbandszxc/lunariafiles/data/persistence/` 中的 Room / SQLite 公共存储层。
