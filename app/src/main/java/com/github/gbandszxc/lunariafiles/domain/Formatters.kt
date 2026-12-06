@@ -2,21 +2,35 @@ package com.github.gbandszxc.lunariafiles.domain
 
 import java.text.DateFormat
 import java.util.Date
-import kotlin.math.log10
-import kotlin.math.pow
+import java.util.Locale
 
 object Formatters {
+    private val SIZE_UNITS = arrayOf("KB", "MB", "GB", "TB")
+    private val dateFormats = ThreadLocal<Pair<Locale, DateFormat>>()
+
     fun size(bytes: Long?): String {
         if (bytes == null) return ""
         if (bytes < 1024) return "$bytes B"
-        val units = arrayOf("KB", "MB", "GB", "TB")
-        val index = (log10(bytes.toDouble()) / log10(1024.0)).toInt().coerceIn(1, units.size)
-        val value = bytes / 1024.0.pow(index.toDouble())
-        return "%.1f %s".format(value, units[index - 1])
+        var value = bytes / 1024.0
+        var unitIndex = 0
+        while (value >= 1024.0 && unitIndex < SIZE_UNITS.lastIndex) {
+            value /= 1024.0
+            unitIndex++
+        }
+        return "%.1f %s".format(value, SIZE_UNITS[unitIndex])
     }
 
     fun time(millis: Long?): String {
         if (millis == null || millis <= 0) return ""
-        return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(millis))
+        val locale = Locale.getDefault()
+        val cached = dateFormats.get()
+        val format = if (cached != null && cached.first == locale) {
+            cached.second
+        } else {
+            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).also {
+                dateFormats.set(locale to it)
+            }
+        }
+        return format.format(Date(millis))
     }
 }

@@ -140,6 +140,23 @@ private val GridCellMinWidth = 144.dp
 private val ListThumbSize = 36.dp
 private val StateIconSize = 34.dp
 private val ThumbIconSize = 28.dp
+private val THUMBNAIL_FILE_KINDS = setOf(FileKind.Image, FileKind.Audio, FileKind.Video)
+private val CompactFocusedThumbBrush by lazy {
+    Brush.verticalGradient(listOf(TvColors.OnFocus.copy(alpha = 0.08f), TvColors.OnFocus.copy(alpha = 0.12f)))
+}
+private val KindBackgroundBrushes: Map<FileKind, Brush> by lazy {
+    FileKind.entries.associateWith { kind ->
+        val (top, bottom) = when (kind) {
+            FileKind.Directory -> TvFileKindColors.DirectoryGradient
+            FileKind.Audio -> TvFileKindColors.AudioGradient
+            FileKind.Video -> TvFileKindColors.VideoGradient
+            FileKind.Text -> TvFileKindColors.TextGradient
+            FileKind.Image -> TvFileKindColors.ImageGradient
+            FileKind.Other -> TvFileKindColors.OtherGradient
+        }
+        Brush.linearGradient(listOf(top, bottom))
+    }
+}
 
 @Composable
 internal fun BrowserScreen(
@@ -281,8 +298,8 @@ internal fun BrowserScreen(
     BackHandler(enabled = selection.isNotEmpty() || rangeStart != null) {
         if (rangeStart != null) rangeStart = null else selection = emptySet()
     }
-    LaunchedEffect(preview?.handle?.sourceKey, preview?.handle?.path) {
-        preview?.let(onPreviewMetadataRequest)
+    LaunchedEffect(viewMode, preview?.handle?.sourceKey, preview?.handle?.path) {
+        if (viewMode == BrowserViewMode.List) preview?.let(onPreviewMetadataRequest)
     }
     LaunchedEffect(fileInfoItem?.handle?.sourceKey, fileInfoItem?.handle?.path) {
         fileInfoItem?.let(onPreviewMetadataRequest)
@@ -1797,28 +1814,18 @@ private fun MediaThumb(
     compact: Boolean = false,
 ) {
     DisposableEffect(item, thumbnail) {
-        val requested = item.kind in setOf(FileKind.Image, FileKind.Audio, FileKind.Video) && thumbnail == null
+        val requested = item.kind in THUMBNAIL_FILE_KINDS && thumbnail == null
         if (requested) onThumbnailVisible(item)
         onDispose { if (requested) onThumbnailHidden(item) }
     }
     val model: Any? = thumbnail
-    val motionEnabled = LocalTvMotionEnabled.current
-    val placeholderIconColor by animateColorAsState(
-        targetValue = when {
-            compact && focused -> TvColors.OnFocus
-            focused -> Color.White
-            else -> kindAccentTint(item.kind)
-        },
-        animationSpec = TvMotion.colorSpec(motionEnabled),
-        label = "thumb-icon-tint",
-    )
 
     Box(
         modifier
             .clip(shape)
             .background(
                 if (compact && focused) {
-                    Brush.verticalGradient(listOf(TvColors.OnFocus.copy(alpha = 0.08f), TvColors.OnFocus.copy(alpha = 0.12f)))
+                    CompactFocusedThumbBrush
                 } else {
                     kindBackgroundBrush(item.kind)
                 },
@@ -1833,6 +1840,16 @@ private fun MediaThumb(
                 contentScale = ContentScale.Crop,
             )
         } else {
+            val motionEnabled = LocalTvMotionEnabled.current
+            val placeholderIconColor by animateColorAsState(
+                targetValue = when {
+                    compact && focused -> TvColors.OnFocus
+                    focused -> Color.White
+                    else -> kindAccentTint(item.kind)
+                },
+                animationSpec = TvMotion.colorSpec(motionEnabled),
+                label = "thumb-icon-tint",
+            )
             Icon(
                 imageVector = fileKindIcon(item.kind),
                 contentDescription = kindLabel(item.kind),
@@ -1865,17 +1882,7 @@ private fun MediaThumb(
     }
 }
 
-private fun kindBackgroundBrush(kind: FileKind): Brush {
-    val (top, bottom) = when (kind) {
-        FileKind.Directory -> TvFileKindColors.DirectoryGradient
-        FileKind.Audio -> TvFileKindColors.AudioGradient
-        FileKind.Video -> TvFileKindColors.VideoGradient
-        FileKind.Text -> TvFileKindColors.TextGradient
-        FileKind.Image -> TvFileKindColors.ImageGradient
-        FileKind.Other -> TvFileKindColors.OtherGradient
-    }
-    return Brush.linearGradient(listOf(top, bottom))
-}
+private fun kindBackgroundBrush(kind: FileKind): Brush = KindBackgroundBrushes.getValue(kind)
 
 private fun kindAccentTint(kind: FileKind): Color = when (kind) {
     FileKind.Directory -> TvFileKindColors.DirectoryIcon

@@ -40,6 +40,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -56,7 +57,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.EmptyCoroutineContext
 
 sealed interface Screen {
@@ -195,28 +198,44 @@ internal suspend fun searchDirectoryTree(
     rootItems: List<FileItem>,
     query: String,
 ): List<FileItem> {
-    val matches = mutableListOf<FileItem>()
-    val visitedDirectories = mutableSetOf(rootPath)
+    val visitedDirectories = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    visitedDirectories.add(rootPath)
+    val listSemaphore = Semaphore(6)
 
-    suspend fun visit(items: List<FileItem>) {
+    suspend fun visit(items: List<FileItem>): List<FileItem> {
+        val localMatches = mutableListOf<FileItem>()
+        val subdirectories = mutableListOf<FileItem>()
         items.forEach { item ->
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            if (item.name.contains(query, ignoreCase = true)) matches += item
+            if (item.name.contains(query, ignoreCase = true)) localMatches += item
             if (item.kind == FileKind.Directory && visitedDirectories.add(item.handle.path)) {
-                val children = try {
-                    source.list(item.handle.path)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                visit(children)
+                subdirectories += item
             }
+        }
+        if (subdirectories.isEmpty()) return localMatches
+        val nestedMatches = coroutineScope {
+            subdirectories.map { directory ->
+                async(Dispatchers.IO) {
+                    val children = listSemaphore.withPermit {
+                        try {
+                            source.list(directory.handle.path)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    }
+                    visit(children)
+                }
+            }.awaitAll()
+        }
+        return buildList(localMatches.size + nestedMatches.sumOf(List<FileItem>::size)) {
+            addAll(localMatches)
+            nestedMatches.forEach(::addAll)
         }
     }
 
-    visit(rootItems)
-    return matches
+    return visit(rootItems)
 }
 
 internal fun navigateBack(
@@ -305,6 +324,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val thumbnailSources = mutableMapOf<String, FileSource>(local.key to local)
     private val thumbnailRequests = RefCountedRequestRegistry(viewModelScope)
     private val browserCache = BrowserMemoryCache()
+    private val previewMetadataCache = object : LinkedHashMap<String, CachedPreviewMetadata>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedPreviewMetadata>?): Boolean =
+            size > PREVIEW_METADATA_CACHE_LIMIT
+    }
     private val fastThumbnailSemaphore = Semaphore(6)
     private val videoThumbnailSemaphore = Semaphore(2)
     private val pendingThumbnails = mutableMapOf<String, File>()
@@ -329,6 +352,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         source = { sources[it] as? WritableFileSource },
         filesChanged = {
             browserCache.clear()
+            synchronized(previewMetadataCache) { previewMetadataCache.clear() }
             if (_state.value.screen is Screen.Browser) refresh()
         },
         showMessage = { _uiMessages.tryEmit(it) },
@@ -357,6 +381,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     cancelThumbnailRequests()
                 }
                 browserCache.clear()
+                synchronized(previewMetadataCache) { previewMetadataCache.clear() }
                 val oldSources = sources.values.filterIsInstance<SmbFileSource>()
                 val oldThumbnailSources = thumbnailSources.values.filterIsInstance<SmbFileSource>()
                 sources.keys.filter { it.startsWith("smb:") }.forEach { sources.remove(it) }
@@ -442,6 +467,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onMediaPermissionsChanged() {
         browserCache.clear()
+        synchronized(previewMetadataCache) { previewMetadataCache.clear() }
         val screen = (_state.value.screen as? Screen.Browser)?.takeIf { it.sourceKey == local.key } ?: return
         viewModelScope.launch { openBrowser(screen.sourceKey, screen.path, forceRefresh = true) }
     }
@@ -471,16 +497,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val key = thumbKey(item)
         if (_state.value.browserPreviewMetadata.itemKey == key) return
         browserMetadataJob?.cancel()
-        if (item.kind !in setOf(FileKind.Image, FileKind.Audio, FileKind.Video, FileKind.Text)) {
+        if (item.kind !in PREVIEW_METADATA_KINDS) {
             _state.update { it.copy(browserPreviewMetadata = BrowserPreviewMetadataState(itemKey = key)) }
+            return
+        }
+        synchronized(previewMetadataCache) { previewMetadataCache[key] }?.let { cached ->
+            _state.update {
+                it.copy(
+                    browserPreviewMetadata = BrowserPreviewMetadataState(
+                        itemKey = key,
+                        metadata = cached.metadata,
+                        textSnippet = cached.textSnippet,
+                    ),
+                )
+            }
             return
         }
         val source = sources[item.handle.sourceKey] ?: return
         _state.update { it.copy(browserPreviewMetadata = BrowserPreviewMetadataState(itemKey = key, loading = true)) }
         browserMetadataJob = viewModelScope.launch {
             try {
+                if (source.kind == SourceKind.Smb) delay(120)
                 val metadata = previewMetadata.read(source, item)
                 val textSnippet = if (item.kind == FileKind.Text) source.readPrefix(item.handle.path, 1024).toString(Charsets.UTF_8).trim().take(240) else null
+                synchronized(previewMetadataCache) {
+                    previewMetadataCache[key] = CachedPreviewMetadata(metadata, textSnippet)
+                }
                 if (_state.value.browserPreviewMetadata.itemKey == key) {
                     _state.update { it.copy(browserPreviewMetadata = BrowserPreviewMetadataState(itemKey = key, metadata = metadata, textSnippet = textSnippet)) }
                 }
@@ -538,7 +580,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         browserMetadataJob?.cancel()
         previewJob?.cancel()
         cancelThumbnailRequests()
-        if (forceRefresh) browserCache.remove(screen)
+        if (forceRefresh) {
+            browserCache.remove(screen)
+            synchronized(previewMetadataCache) { previewMetadataCache.clear() }
+        }
         browserCache[screen]?.let { cached ->
             val focusAnchorPath = explicitFocusAnchor ?: withContext(Dispatchers.IO) {
                 navigation.focusAnchorFor(sourceKey, path)
@@ -1052,7 +1097,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         super.onCleared()
     }
 
+    private data class CachedPreviewMetadata(
+        val metadata: PreviewMetadata,
+        val textSnippet: String?,
+    )
+
     companion object {
+        private const val PREVIEW_METADATA_CACHE_LIMIT = 256
+        private val PREVIEW_METADATA_KINDS = setOf(FileKind.Image, FileKind.Audio, FileKind.Video, FileKind.Text)
         private val MEDIA_THUMBNAIL_KINDS = setOf(FileKind.Image, FileKind.Audio, FileKind.Video)
         fun thumbKey(item: FileItem): String = item.cacheKey()
     }

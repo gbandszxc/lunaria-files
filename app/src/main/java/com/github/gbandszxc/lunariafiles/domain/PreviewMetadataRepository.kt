@@ -4,6 +4,8 @@ import android.graphics.BitmapFactory
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.FileSource
+import com.github.gbandszxc.lunariafiles.data.RandomAccessReader
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -17,9 +19,9 @@ data class PreviewMetadataEntry(val label: String, val value: String)
 class PreviewMetadataRepository {
     suspend fun read(source: FileSource, item: FileItem): PreviewMetadata = withContext(Dispatchers.IO) {
         when (item.kind) {
-            FileKind.Image -> imageMetadata(readPrefix(source, item, IMAGE_PREFIX_BYTES))
+            FileKind.Image -> imageMetadata(source, item)
             FileKind.Audio -> audioMetadata(readPrefix(source, item, MEDIA_PROBE_BYTES), item.size, item.name)
-            FileKind.Video -> videoMetadata(readPrefix(source, item, MEDIA_PROBE_BYTES), readSuffix(source, item, MEDIA_PROBE_BYTES), item.size, item.name)
+            FileKind.Video -> videoMetadata(source, item)
             FileKind.Directory, FileKind.Text, FileKind.Other -> PreviewMetadata()
         }
     }
@@ -29,21 +31,47 @@ class PreviewMetadataRepository {
         return if (length <= 0) ByteArray(0) else source.readRange(item.handle.path, 0, length)
     }
 
-    private suspend fun readSuffix(source: FileSource, item: FileItem, maximum: Int): ByteArray {
-        val size = item.size ?: return ByteArray(0)
-        val length = size.coerceAtMost(maximum.toLong()).toInt()
-        return if (length <= 0) ByteArray(0) else source.readRange(item.handle.path, size - length, length)
+    private suspend fun readUpTo(reader: RandomAccessReader, offset: Long, maxBytes: Int): ByteArray {
+        if (maxBytes <= 0) return ByteArray(0)
+        var currentOffset = offset
+        var remaining = maxBytes
+        val out = ByteArrayOutputStream(minOf(maxBytes, IMAGE_INITIAL_PROBE_BYTES))
+        while (remaining > 0) {
+            val chunk = reader.readAt(currentOffset, remaining)
+            if (chunk.isEmpty()) break
+            out.write(chunk)
+            currentOffset += chunk.size
+            remaining -= chunk.size
+        }
+        return out.toByteArray()
     }
 
-    private fun imageMetadata(bytes: ByteArray): PreviewMetadata {
-        if (bytes.isEmpty()) return PreviewMetadata()
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        return PreviewMetadata(buildList {
-            if (options.outWidth > 0 && options.outHeight > 0) add(PreviewMetadataEntry("分辨率", "${options.outWidth} × ${options.outHeight}"))
-            options.outMimeType?.substringAfterLast('/')?.uppercase(Locale.ROOT)?.let { add(PreviewMetadataEntry("格式", it)) }
-        })
+    private suspend fun imageMetadata(source: FileSource, item: FileItem): PreviewMetadata {
+        val maxProbe = item.size?.coerceAtMost(IMAGE_PREFIX_BYTES.toLong())?.toInt() ?: IMAGE_PREFIX_BYTES
+        if (maxProbe <= 0) return PreviewMetadata()
+        val initialLength = minOf(maxProbe, IMAGE_INITIAL_PROBE_BYTES)
+        return source.openRandomAccess(item.handle.path, item.size).use { reader ->
+            val initial = readUpTo(reader, 0L, initialLength)
+            if (initial.isEmpty()) return@use PreviewMetadata()
+            var options = decodeImageBounds(initial)
+            if ((options.outWidth <= 0 || options.outHeight <= 0) &&
+                initial.size == initialLength &&
+                maxProbe > initialLength
+            ) {
+                val extra = readUpTo(reader, initial.size.toLong(), maxProbe - initial.size)
+                if (extra.isNotEmpty()) options = decodeImageBounds(initial + extra)
+            }
+            PreviewMetadata(buildList {
+                if (options.outWidth > 0 && options.outHeight > 0) add(PreviewMetadataEntry("分辨率", "${options.outWidth} × ${options.outHeight}"))
+                options.outMimeType?.substringAfterLast('/')?.uppercase(Locale.ROOT)?.let { add(PreviewMetadataEntry("格式", it)) }
+            })
+        }
     }
+
+    private fun decodeImageBounds(bytes: ByteArray): BitmapFactory.Options =
+        BitmapFactory.Options().apply { inJustDecodeBounds = true }.also {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it)
+        }
 
     private fun audioMetadata(bytes: ByteArray, size: Long?, name: String): PreviewMetadata {
         if (AudioBinaryTags.startsWithAscii(bytes, "fLaC")) return flacMetadata(bytes, size)
@@ -51,13 +79,26 @@ class PreviewMetadataRepository {
         return if (metadata.entries.isEmpty()) PreviewMetadata(listOf(PreviewMetadataEntry("格式", extension(name)))) else metadata
     }
 
-    private fun videoMetadata(prefix: ByteArray, suffix: ByteArray, size: Long?, name: String): PreviewMetadata {
-        val duration = mp4Duration(prefix) ?: mp4Duration(suffix)
-        if (duration == null) return PreviewMetadata(listOf(PreviewMetadataEntry("格式", extension(name))))
+    private suspend fun videoMetadata(source: FileSource, item: FileItem): PreviewMetadata {
+        val ext = item.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (ext !in MP4_EXTENSIONS) return PreviewMetadata(listOf(PreviewMetadataEntry("格式", extension(item.name))))
+        val prefixLength = item.size?.coerceAtMost(MEDIA_PROBE_BYTES.toLong())?.toInt() ?: MEDIA_PROBE_BYTES
+        if (prefixLength <= 0) return PreviewMetadata(listOf(PreviewMetadataEntry("格式", extension(item.name))))
+        val duration = source.openRandomAccess(item.handle.path, item.size).use { reader ->
+            val prefix = readUpTo(reader, 0L, prefixLength)
+            val prefixDuration = mp4Duration(prefix)
+            if (prefixDuration != null) return@use prefixDuration
+            val totalSize = item.size ?: return@use null
+            if (totalSize <= prefix.size) return@use null
+            val suffixLength = totalSize.coerceAtMost(MEDIA_PROBE_BYTES.toLong()).toInt()
+            val suffix = readUpTo(reader, totalSize - suffixLength, suffixLength)
+            mp4Duration(suffix)
+        }
+        if (duration == null) return PreviewMetadata(listOf(PreviewMetadataEntry("格式", extension(item.name))))
         return PreviewMetadata(buildList {
             add(PreviewMetadataEntry("时长", formatDuration(duration)))
-            size?.let { bitrate(it, duration)?.let { value -> add(PreviewMetadataEntry("码率", value)) } }
-            add(PreviewMetadataEntry("格式", extension(name)))
+            item.size?.let { bitrate(it, duration)?.let { value -> add(PreviewMetadataEntry("码率", value)) } }
+            add(PreviewMetadataEntry("格式", extension(item.name)))
         })
     }
 
@@ -178,8 +219,10 @@ class PreviewMetadataRepository {
     private fun extension(name: String): String = name.substringAfterLast('.', "文件").uppercase(Locale.ROOT)
 
     private companion object {
+        const val IMAGE_INITIAL_PROBE_BYTES = 64 * 1024
         const val IMAGE_PREFIX_BYTES = 256 * 1024
         const val MEDIA_PROBE_BYTES = 512 * 1024
+        val MP4_EXTENSIONS = setOf("mp4", "m4v", "mov")
         val MP3_MPEG1_LAYER3_BITRATES = arrayOf<Long?>(null, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, null)
         val MP3_MPEG2_LAYER3_BITRATES = arrayOf<Long?>(null, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, null)
     }
