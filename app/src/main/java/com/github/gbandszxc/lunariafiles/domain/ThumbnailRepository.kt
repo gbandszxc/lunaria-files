@@ -3,16 +3,17 @@ package com.github.gbandszxc.lunariafiles.domain
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.MediaMetadataRetriever
 import android.media.MediaDataSource
-import android.media.ThumbnailUtils
+import android.media.MediaMetadataRetriever
 import android.os.Build
-import android.util.Base64
-import android.util.Size
+import com.github.gbandszxc.lunariafiles.data.BufferedRandomAccessReader
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.FileSource
+import com.github.gbandszxc.lunariafiles.data.LocalFileSource
+import com.github.gbandszxc.lunariafiles.data.RandomAccessReader
+import com.github.gbandszxc.lunariafiles.data.SmbFileSource
 import com.github.gbandszxc.lunariafiles.data.cacheKey
 import com.github.gbandszxc.lunariafiles.data.commitCacheFile
 import kotlinx.coroutines.CancellationException
@@ -22,29 +23,91 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.io.SequenceInputStream
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class ThumbnailRepository internal constructor(
     private val cacheDir: File,
     private val exifThumbnailer: (ByteArray, File) -> File?,
+    private val coverWriter: (ByteArray, File) -> File?,
 ) {
-    // ponytail: 浏览百万唯一文件时改用带引用计数的锁池；常规目录规模下永久保留最简单可靠。
-    private val imageLocks = ConcurrentHashMap<String, Mutex>()
-    // 目录 → 封面图片字节（空数组表示已确认无封面）；仓库实例生命周期内有效。
-    private val siblingCovers = ConcurrentHashMap<String, ByteArray>()
-    // 同一目录首次扫描只允许一个请求列目录/读封面，其余等待后直接命中缓存。
-    private val siblingLocks = ConcurrentHashMap<String, Mutex>()
+    internal constructor(
+        cacheDir: File,
+        exifThumbnailer: (ByteArray, File) -> File?,
+    ) : this(cacheDir, exifThumbnailer, ::writeCoverWithBitmapFactory)
 
-    constructor(context: Context) : this(context.cacheDir, ::createExifThumbnail)
+    // 已确认存在的缩略图缓存（cacheKey → File），受 CacheRepository.generation 自动失效保护。
+    private val imageLocks = ConcurrentHashMap<String, Mutex>()
+    private val resolvedThumbnails = ConcurrentHashMap<String, File>()
+    // 仅记录“确认不存在缩略图/封面”的文件，绝不缓存网络超时等瞬时失败。
+    private val missingThumbnails = ConcurrentHashMap<String, Boolean>()
+    // 目录 → 共享封面缓存文件（NO_COVER_SENTINEL 表示已确认该目录无同级封面文件）。
+    private val siblingCoverFiles = ConcurrentHashMap<String, File>()
+    // 同一目录首次扫描只允许一个请求列目录/读封面，其余等待后直接复用共享文件。
+    private val siblingLocks = ConcurrentHashMap<String, Mutex>()
+    // 最近浏览过的目录条目清单（directoryKey → items），用于零开销定位同目录封面。
+    private val knownDirectories = ConcurrentHashMap<String, List<FileItem>>()
+    private val cacheInvalidationLock = Any()
+    @Volatile private var lastCacheGeneration = CacheRepository.currentGeneration()
+
+    constructor(context: Context) : this(context.cacheDir, ::createExifThumbnail, ::writeCoverWithBitmapFactory)
+
+    fun rememberDirectory(sourceKey: String, parentPath: String, items: List<FileItem>) {
+        invalidateIfCacheCleared()
+        val key = directoryKey(sourceKey, parentPath)
+        if (knownDirectories.size >= MAX_KNOWN_DIRECTORIES && !knownDirectories.containsKey(key)) {
+            knownDirectories.clear()
+        }
+        knownDirectories[key] = items
+    }
+
+    /** O(1) 内存级命中检查（不触发磁盘或网络 I/O），供音频打开瞬间同步展示封面。 */
+    fun peekCachedFile(item: FileItem): File? {
+        invalidateIfCacheCleared()
+        if (item.kind !in MEDIA_KINDS) return null
+        val key = item.cacheKey()
+        resolvedThumbnails[key]?.takeIf { it.exists() && it.length() > 0L }?.let { return it }
+        if (item.kind == FileKind.Audio) {
+            val dirKey = directoryKey(item.handle.sourceKey, item.handle.path.substringBeforeLast('/', ""))
+            val dirCover = siblingCoverFiles[dirKey]
+            if (dirCover != null && dirCover !== NO_COVER_SENTINEL && dirCover.exists() && dirCover.length() > 0L) {
+                return dirCover
+            }
+        }
+        return null
+    }
+
+    /** 在 IO 线程批量查找目录内已落盘或内存命中的缩略图，避免浏览器加载首帧白闪。 */
+    suspend fun findCachedFiles(items: List<FileItem>): Map<String, File> = withContext(Dispatchers.IO) {
+        invalidateIfCacheCleared()
+        val result = HashMap<String, File>(items.size)
+        for (item in items) {
+            if (item.kind !in MEDIA_KINDS) continue
+            val key = item.cacheKey()
+            val cached = peekCachedFile(item) ?: diskCacheFile(item.kind, key)?.takeIf { it.exists() && it.length() > 0L }?.also {
+                resolvedThumbnails[key] = it
+            }
+            if (cached != null) result[key] = cached
+        }
+        result
+    }
 
     suspend fun thumbnailFile(source: FileSource, item: FileItem): File? = withContext(Dispatchers.IO) {
+        invalidateIfCacheCleared()
+        if (item.kind !in MEDIA_KINDS) return@withContext null
         val key = item.cacheKey()
+        peekCachedFile(item)?.let { return@withContext it }
+        if (missingThumbnails.containsKey(key)) return@withContext null
         lockFor(key).withLock {
+            peekCachedFile(item)?.let { return@withLock it }
+            if (missingThumbnails.containsKey(key)) return@withLock null
             when (item.kind) {
                 FileKind.Image -> thumbnailFileLocked(source, item, key)
                 FileKind.Audio -> audioCover(source, item, key)
@@ -56,32 +119,131 @@ class ThumbnailRepository internal constructor(
 
     private suspend fun thumbnailFileLocked(source: FileSource, item: FileItem, key: String): File? {
         val file = File(cacheDir, "image-thumbs/${hash(key)}.jpg")
-        if (file.exists() && file.length() > 0L) return file
+        if (file.exists() && file.length() > 0L) {
+            resolvedThumbnails[key] = file
+            return file
+        }
         val path = item.handle.path
-        var prefix = source.readPrefix(path, EXIF_INITIAL_BYTES)
+        if (source is LocalFileSource) {
+            val localFile = runCatching { source.resolveExistingFile(path) }.getOrNull()
+            if (localFile != null && localFile.isFile) {
+                return localImageThumbnail(localFile, file, key)
+            }
+        }
+        var prefix = ByteArray(0)
+        var incomplete = false
+        var embedded: ByteArray? = null
+        source.openRandomAccess(path, item.size).use { reader ->
+            prefix = reader.readAt(0L, EXIF_INITIAL_BYTES)
+            embedded = extractExifThumbnail(prefix) { incomplete = true }
+            if (incomplete && prefix.size == EXIF_INITIAL_BYTES) {
+                val extra = reader.readAt(prefix.size.toLong(), EXIF_MAX_BYTES - prefix.size)
+                if (extra.isNotEmpty()) {
+                    prefix += extra
+                    embedded = extractExifThumbnail(prefix)
+                }
+            }
+        }
+        embedded?.let { exifBytes ->
+            exifThumbnailer(exifBytes, file)?.let { thumbnail ->
+                resolvedThumbnails[key] = thumbnail
+                return thumbnail
+            }
+        }
+        return streamThumbnail(source, item, file, prefix, key)?.also { resolvedThumbnails[key] = it }
+    }
+
+    private fun localImageThumbnail(localFile: File, target: File, key: String): File? {
+        var prefix = readFilePrefix(localFile, EXIF_INITIAL_BYTES)
         var incomplete = false
         var embedded = extractExifThumbnail(prefix) { incomplete = true }
         if (incomplete && prefix.size == EXIF_INITIAL_BYTES) {
-            prefix += source.readRange(path, prefix.size.toLong(), EXIF_MAX_BYTES - prefix.size)
+            prefix = readFilePrefix(localFile, EXIF_MAX_BYTES)
             embedded = extractExifThumbnail(prefix)
         }
-        embedded?.let { exifThumbnailer(it, file)?.let { thumbnail -> return thumbnail } }
-        return streamThumbnail(source, item, file, prefix)
+        embedded?.let { exifBytes ->
+            exifThumbnailer(exifBytes, target)?.let { thumbnail ->
+                resolvedThumbnails[key] = thumbnail
+                return thumbnail
+            }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(prefix, 0, prefix.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            BitmapFactory.decodeFile(localFile.path, bounds)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            missingThumbnails[key] = true
+            return null
+        }
+        val bitmap = BitmapFactory.decodeFile(localFile.path, thumbnailOptions(bounds))
+        if (bitmap == null) {
+            missingThumbnails[key] = true
+            return null
+        }
+        return try {
+            writeThumbnail(target) { bitmap.compress(Bitmap.CompressFormat.JPEG, 70, it) }
+                ?.also { resolvedThumbnails[key] = it }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun readFilePrefix(file: File, maxBytes: Int): ByteArray = RandomAccessFile(file, "r").use { raf ->
+        val toRead = minOf(maxBytes.toLong(), raf.length().coerceAtLeast(0L)).toInt()
+        if (toRead <= 0) return@use ByteArray(0)
+        val buffer = ByteArray(toRead)
+        var total = 0
+        while (total < toRead) {
+            val read = raf.read(buffer, total, toRead - total)
+            if (read <= 0) break
+            total += read
+        }
+        if (total == toRead) buffer else buffer.copyOf(total)
     }
 
     private fun lockFor(key: String): Mutex = imageLocks[key] ?: Mutex().let { imageLocks.putIfAbsent(key, it) ?: it }
 
-    private suspend fun streamThumbnail(source: FileSource, item: FileItem, target: File, prefix: ByteArray): File? {
+    private suspend fun streamThumbnail(
+        source: FileSource,
+        item: FileItem,
+        target: File,
+        prefix: ByteArray,
+        key: String,
+    ): File? {
         val path = item.handle.path
+        val fullInPrefix = item.size != null && prefix.size.toLong() >= item.size
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(prefix, 0, prefix.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-            source.openStream(path).use { BitmapFactory.decodeStream(it, null, bounds) }
+        val hadBoundsInPrefix = bounds.outWidth > 0 && bounds.outHeight > 0
+        if (!hadBoundsInPrefix) {
+            if (fullInPrefix) {
+                missingThumbnails[key] = true
+                return null
+            }
+            source.openStream(path, item.size).use { BitmapFactory.decodeStream(it, null, bounds) }
         }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val bitmap = source.openStream(path, item.size).use { input ->
-            BitmapFactory.decodeStream(input, null, thumbnailOptions(bounds))
-        } ?: return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            missingThumbnails[key] = true
+            return null
+        }
+        val options = thumbnailOptions(bounds)
+        val bitmap = when {
+            fullInPrefix -> BitmapFactory.decodeByteArray(prefix, 0, prefix.size, options)
+            hadBoundsInPrefix && source is SmbFileSource -> {
+                val tailStream = source.openStreamFrom(path, prefix.size.toLong(), item.size)
+                SequenceInputStream(ByteArrayInputStream(prefix), tailStream).use { combined ->
+                    BitmapFactory.decodeStream(combined, null, options)
+                }
+            }
+            else -> source.openStream(path, item.size).use { input ->
+                BitmapFactory.decodeStream(input, null, options)
+            }
+        }
+        if (bitmap == null) {
+            missingThumbnails[key] = true
+            return null
+        }
         return try {
             currentCoroutineContext().ensureActive()
             writeThumbnail(target) { bitmap.compress(Bitmap.CompressFormat.JPEG, 70, it) }
@@ -92,220 +254,373 @@ class ThumbnailRepository internal constructor(
 
     private suspend fun audioCover(source: FileSource, item: FileItem, key: String): File? {
         val target = File(cacheDir, "covers/${hash(key)}.jpg")
-        if (target.exists() && target.length() > 0L) return target
-        val picture = siblingCover(source, item)
-            ?: embeddedCoverFast(source, item)
-            ?: runCatching { withRetriever(source, item) { it.embeddedPicture } }.getOrNull()
-            ?: return null
-        return writeCover(target, picture)
+        if (target.exists() && target.length() > 0L) {
+            resolvedThumbnails[key] = target
+            return target
+        }
+        siblingCoverFile(source, item)?.let { shared ->
+            resolvedThumbnails[key] = shared
+            return shared
+        }
+        when (val embedded = probeEmbeddedCover(source, item)) {
+            is EmbeddedCoverResult.Found -> {
+                val written = writeCover(target, embedded.bytes)
+                if (written != null) {
+                    resolvedThumbnails[key] = written
+                    return written
+                }
+                missingThumbnails[key] = true
+                return null
+            }
+            EmbeddedCoverResult.Absent -> {
+                missingThumbnails[key] = true
+                return null
+            }
+            EmbeddedCoverResult.Failed -> return null
+            EmbeddedCoverResult.Unsupported -> {
+                val picture = try {
+                    withRetriever(source, item) { it.embeddedPicture }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    return null
+                }
+                if (picture == null) {
+                    missingThumbnails[key] = true
+                    return null
+                }
+                val written = writeCover(target, picture)
+                if (written != null) resolvedThumbnails[key] = written else missingThumbnails[key] = true
+                return written
+            }
+        }
     }
 
     /**
      * 只读取标签区解析内嵌封面，避免 MediaMetadataRetriever 在 SMB 上随机读取整段数据。
-     * 未覆盖的容器（M4A/Ogg/WAV 等）返回 null，交给 MediaMetadataRetriever 兜底。
      * internal 供单测直接构造 fake FileSource 验证局部读取。
      */
-    internal suspend fun embeddedCoverFast(source: FileSource, item: FileItem): ByteArray? = try {
+    internal suspend fun embeddedCoverFast(source: FileSource, item: FileItem): ByteArray? =
+        (probeEmbeddedCover(source, item) as? EmbeddedCoverResult.Found)?.bytes
+
+    private suspend fun probeEmbeddedCover(source: FileSource, item: FileItem): EmbeddedCoverResult = try {
         val path = item.handle.path
-        val prefix = source.readPrefix(path, TAG_PREFIX_BYTES)
-        when {
-            prefix.isEmpty() -> null
-            AudioBinaryTags.startsWithAscii(prefix, "fLaC") -> flacEmbeddedCover(source, path, prefix)
-            AudioBinaryTags.startsWithAscii(prefix, "ID3") -> id3EmbeddedCover(source, path, prefix)
-            else -> null
+        source.openRandomAccess(path, item.size).use { reader ->
+            val prefix = reader.readAt(0L, TAG_PREFIX_BYTES)
+            when {
+                prefix.isEmpty() -> EmbeddedCoverResult.Absent
+                AudioBinaryTags.startsWithAscii(prefix, "fLaC") -> flacEmbeddedCover(reader, prefix)
+                AudioBinaryTags.startsWithAscii(prefix, "ID3") -> id3EmbeddedCover(reader, prefix)
+                prefix.size >= 8 && AudioBinaryTags.ascii(prefix, 4, 4) == "ftyp" -> {
+                    val bytes = AudioBinaryTags.mp4EmbeddedCover(reader, item.size, MAX_EMBEDDED_PICTURE_BYTES)
+                    if (bytes != null) EmbeddedCoverResult.Found(bytes) else EmbeddedCoverResult.Absent
+                }
+                AudioBinaryTags.startsWithAscii(prefix, "OggS") -> {
+                    val bytes = AudioBinaryTags.oggEmbeddedCover(reader, prefix)
+                    if (bytes != null) EmbeddedCoverResult.Found(bytes) else EmbeddedCoverResult.Absent
+                }
+                item.name.endsWith(".mp3", ignoreCase = true) && prefix.size >= 2 &&
+                    (prefix[0].toInt() and 0xff) == 0xff && (prefix[1].toInt() and 0xe0) == 0xe0 -> {
+                    EmbeddedCoverResult.Absent
+                }
+                else -> EmbeddedCoverResult.Unsupported
+            }
         }
     } catch (error: CancellationException) {
         throw error
     } catch (_: Exception) {
-        null
+        EmbeddedCoverResult.Failed
     }
 
     /**
      * FLAC 元数据块是链表结构，块头自带本块长度，因此按块头逐块跳转：
      * 只读块头（前缀内切片或精确读 4 字节）即可跳过任意大小的 padding/seektable，
-     * 不会因块体超出前缀而放弃。
+     * 不会因块体超出前缀而放弃；在单一 [RandomAccessReader] 句柄上完成全部跳转。
      */
-    private suspend fun flacEmbeddedCover(source: FileSource, path: String, prefix: ByteArray): ByteArray? {
+    private suspend fun flacEmbeddedCover(reader: RandomAccessReader, prefix: ByteArray): EmbeddedCoverResult {
         var offset = 4
         var visited = 0
         while (visited++ < MAX_FLAC_METADATA_BLOCKS) {
-            val header = readFlacHeaderAt(source, path, prefix, offset) ?: return null
+            val header = readFlacHeaderAt(reader, prefix, offset) ?: return EmbeddedCoverResult.Absent
             val start = offset + 4L
             val end = start + header.length
-            if (end > MAX_FLAC_BLOCK_BYTES) return null
+            if (end > MAX_FLAC_BLOCK_BYTES) return EmbeddedCoverResult.Absent
             when (header.type) {
                 FLAC_PICTURE_BLOCK -> {
-                    val body = readFlacBlock(source, path, prefix, start, end, MAX_EMBEDDED_PICTURE_BYTES) ?: return null
-                    val picture = AudioBinaryTags.flacPicture(body) ?: return null
-                    return picture.data.takeIf(ByteArray::isNotEmpty)
+                    val body = readFlacBlock(reader, prefix, start, end, MAX_EMBEDDED_PICTURE_BYTES)
+                        ?: return EmbeddedCoverResult.Absent
+                    val picture = AudioBinaryTags.flacPicture(body) ?: return EmbeddedCoverResult.Absent
+                    return if (picture.data.isNotEmpty()) {
+                        EmbeddedCoverResult.Found(picture.data)
+                    } else {
+                        EmbeddedCoverResult.Absent
+                    }
                 }
                 FLAC_VORBIS_COMMENT_BLOCK -> {
                     // 注释块读不到或没有封面时继续向后找 PICTURE 块，而不是直接放弃。
-                    val body = readFlacBlock(source, path, prefix, start, end, MAX_VORBIS_COMMENT_BYTES)
+                    val body = readFlacBlock(reader, prefix, start, end, MAX_VORBIS_COMMENT_BYTES)
                     val encoded = body?.let { AudioBinaryTags.vorbisComments(it)["METADATA_BLOCK_PICTURE"] }
                     if (encoded != null) {
-                        val decoded = try {
-                            Base64.decode(encoded, Base64.DEFAULT)
-                        } catch (_: IllegalArgumentException) {
-                            null
-                        }
+                        val decoded = AudioBinaryTags.decodeBase64(encoded)
                         val picture = decoded?.let(AudioBinaryTags::flacPicture)
-                        if (picture != null && picture.data.isNotEmpty()) return picture.data
+                        if (picture != null && picture.data.isNotEmpty()) {
+                            return EmbeddedCoverResult.Found(picture.data)
+                        }
                     }
                 }
             }
-            if (header.last) return null
-            if (end <= offset) return null
+            if (header.last || end <= offset) return EmbeddedCoverResult.Absent
             offset = end.toInt()
         }
-        return null
+        return EmbeddedCoverResult.Absent
     }
 
-    /** 读取指定偏移的 FLAC 块头：前缀内有则直接解析，否则只向源读取 4 字节。 */
-    private suspend fun readFlacHeaderAt(source: FileSource, path: String, prefix: ByteArray, offset: Int): AudioBinaryTags.FlacBlockHeader? = try {
+    private suspend fun readFlacHeaderAt(reader: RandomAccessReader, prefix: ByteArray, offset: Int): AudioBinaryTags.FlacBlockHeader? {
         if (offset >= 0 && offset + 4 <= prefix.size) {
-            AudioBinaryTags.flacBlockHeader(prefix, offset)
-        } else {
-            source.readRange(path, offset.toLong(), FLAC_BLOCK_HEADER_BYTES)
-                .takeIf { it.size == FLAC_BLOCK_HEADER_BYTES }
-                ?.let { AudioBinaryTags.flacBlockHeader(it, 0) }
+            return AudioBinaryTags.flacBlockHeader(prefix, offset)
         }
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: Exception) {
-        null
+        val bytes = reader.readAt(offset.toLong(), FLAC_BLOCK_HEADER_BYTES)
+        return bytes.takeIf { it.size == FLAC_BLOCK_HEADER_BYTES }
+            ?.let { AudioBinaryTags.flacBlockHeader(it, 0) }
     }
 
-    /** 块体完全在前缀内直接切片，否则按块头声明的偏移/长度精确读取；读取不完整返回 null。 */
-    private suspend fun readFlacBlock(source: FileSource, path: String, prefix: ByteArray, start: Long, end: Long, maxBytes: Int): ByteArray? {
+    private suspend fun readFlacBlock(
+        reader: RandomAccessReader,
+        prefix: ByteArray,
+        start: Long,
+        end: Long,
+        maxBytes: Int,
+    ): ByteArray? {
         val length = end - start
         if (length !in 1..maxBytes.toLong()) return null
         val body = if (end <= prefix.size) {
             prefix.copyOfRange(start.toInt(), end.toInt())
         } else {
-            source.readRange(path, start, length.toInt())
+            reader.readAt(start, length.toInt())
         }
         return body.takeIf { it.size >= length }
     }
 
-    private suspend fun id3EmbeddedCover(source: FileSource, path: String, prefix: ByteArray): ByteArray? {
-        val tagLength = AudioBinaryTags.id3TagLength(prefix) ?: return null
-        if (tagLength > MAX_ID3_TAG_BYTES) return null
-        val tag = if (tagLength <= prefix.size) prefix else source.readRange(path, 0, tagLength)
-        if (tag.size < tagLength) return null
-        return AudioBinaryTags.id3Picture(tag)?.data?.takeIf(ByteArray::isNotEmpty)
+    private suspend fun id3EmbeddedCover(reader: RandomAccessReader, prefix: ByteArray): EmbeddedCoverResult {
+        val tagLength = AudioBinaryTags.id3TagLength(prefix) ?: return EmbeddedCoverResult.Unsupported
+        if (tagLength > MAX_ID3_TAG_BYTES) return EmbeddedCoverResult.Unsupported
+        val tag = if (tagLength <= prefix.size) {
+            prefix
+        } else {
+            prefix + reader.readAt(prefix.size.toLong(), tagLength - prefix.size)
+        }
+        if (tag.size < tagLength) return EmbeddedCoverResult.Absent
+        val data = AudioBinaryTags.id3Picture(tag)?.data?.takeIf(ByteArray::isNotEmpty)
+        return if (data != null) EmbeddedCoverResult.Found(data) else EmbeddedCoverResult.Absent
     }
 
-    /** 同目录封面文件优先于内嵌封面；每个目录只列举一次并缓存图片字节。 */
-    private suspend fun siblingCover(source: FileSource, item: FileItem): ByteArray? {
+    /** 同目录封面文件优先于内嵌封面；同一目录只解码/落盘一次，多首曲目共享同一个缓存文件。 */
+    private suspend fun siblingCoverFile(source: FileSource, item: FileItem): File? {
         val parentPath = item.handle.path.substringBeforeLast('/', "")
-        val directoryKey = "${item.handle.sourceKey}|$parentPath"
-        siblingCovers[directoryKey]?.let { return it.takeIf(ByteArray::isNotEmpty) }
+        val directoryKey = directoryKey(item.handle.sourceKey, parentPath)
+        siblingCoverFiles[directoryKey]?.let { cached ->
+            if (cached === NO_COVER_SENTINEL) return null
+            if (cached.exists() && cached.length() > 0L) return cached
+        }
         return siblingLockFor(directoryKey).withLock {
-            siblingCovers[directoryKey]?.let { return@withLock it.takeIf(ByteArray::isNotEmpty) }
-            // 列举失败不缓存结论，避免一次网络抖动把目录永久判定为无封面。
-            val names = try {
-                source.list(parentPath).map(FileItem::name)
+            siblingCoverFiles[directoryKey]?.let { cached ->
+                if (cached === NO_COVER_SENTINEL) return@withLock null
+                if (cached.exists() && cached.length() > 0L) return@withLock cached
+            }
+            val items = knownDirectories[directoryKey] ?: try {
+                source.list(parentPath).also { knownDirectories[directoryKey] = it }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
+                // 列举失败不缓存结论，避免一次网络抖动把目录永久判定为无封面。
                 return@withLock null
             }
-            var bytes: ByteArray? = null
-            for (name in siblingCoverCandidates(names)) {
-                val data = readSiblingCover(source, parentPath, name)
-                if (data != null) {
-                    bytes = data
+            val itemsByName = items.associateBy(FileItem::name)
+            var resolvedFile: File? = null
+            var hadTransientFailure = false
+            for (name in siblingCoverCandidates(items.map(FileItem::name))) {
+                val candidate = itemsByName[name] ?: continue
+                val dirCacheKey = "$directoryKey|$name|${candidate.size ?: ""}|${candidate.modifiedAtMillis ?: ""}"
+                val target = File(cacheDir, "covers/dir-${hash(dirCacheKey)}.jpg")
+                if (target.exists() && target.length() > 0L) {
+                    resolvedFile = target
                     break
                 }
+                val candidatePath = if (parentPath.isEmpty()) name else "$parentPath/$name"
+                if (source is LocalFileSource) {
+                    val localFile = runCatching { source.resolveExistingFile(candidatePath) }.getOrNull()
+                    if (localFile != null && localFile.isFile) {
+                        val written = writeCoverFromFile(target, localFile)
+                        if (written != null) {
+                            resolvedFile = written
+                            break
+                        }
+                        continue
+                    }
+                }
+                val readSize = candidate.size?.coerceAtMost(COVER_PREFIX_BYTES.toLong())?.toInt() ?: COVER_PREFIX_BYTES
+                val data = try {
+                    source.readPrefix(candidatePath, readSize)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    hadTransientFailure = true
+                    break
+                }
+                if (data.isNotEmpty()) {
+                    val written = writeCover(target, data)
+                    if (written != null) {
+                        resolvedFile = written
+                        break
+                    }
+                }
             }
-            siblingCovers[directoryKey] = bytes ?: EMPTY_COVER
-            bytes
+            if (resolvedFile != null) {
+                siblingCoverFiles[directoryKey] = resolvedFile
+            } else if (!hadTransientFailure) {
+                siblingCoverFiles[directoryKey] = NO_COVER_SENTINEL
+            }
+            resolvedFile
         }
     }
 
     private fun siblingLockFor(directoryKey: String): Mutex =
         siblingLocks[directoryKey] ?: Mutex().let { siblingLocks.putIfAbsent(directoryKey, it) ?: it }
 
-    private suspend fun readSiblingCover(source: FileSource, parentPath: String, name: String): ByteArray? {
-        val path = if (parentPath.isEmpty()) name else "$parentPath/$name"
-        return runCatching { source.readPrefix(path, COVER_PREFIX_BYTES) }.getOrNull()?.takeIf(::isImage)
+    private fun writeCoverFromFile(target: File, file: File): File? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = coverSampleSize(bounds.outWidth, bounds.outHeight)
+        val bitmap = decodeCoverFile(file.path, sample, Bitmap.Config.ARGB_8888)
+            ?: decodeCoverFile(file.path, sample, Bitmap.Config.RGB_565)
+            ?: return null
+        return writeCoverBitmap(target, bitmap)
     }
 
-    /**
-     * 将任意格式的封面压缩为缓存 JPEG：先降采样到 [COVER_MAX_EDGE_PX] 以内，
-     * 优先 ARGB_8888（透明 PNG 不失真），解码失败再用 RGB_565 重试。
-     */
-    private fun writeCover(target: File, picture: ByteArray): File? {
-        if (picture.isEmpty()) return null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(picture, 0, picture.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > COVER_MAX_EDGE_PX) sample *= 2
-        val bitmap = decodeCover(picture, sample, Bitmap.Config.ARGB_8888)
-            ?: decodeCover(picture, sample, Bitmap.Config.RGB_565)
-            ?: return null
-        target.parentFile?.mkdirs()
-        val partial = File(target.parentFile, ".${target.name}.${UUID.randomUUID()}.part")
+    private fun writeCover(target: File, picture: ByteArray): File? = coverWriter(picture, target)
+
+    private suspend fun videoFrame(source: FileSource, item: FileItem, key: String): File? {
+        val target = File(cacheDir, "video-frames/${hash(key)}.jpg")
+        if (target.exists() && target.length() > 0L) {
+            resolvedThumbnails[key] = target
+            return target
+        }
+        val bitmap = try {
+            withRetriever(source, item) { retriever ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        VIDEO_FRAME_TIME_US,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        THUMBNAIL_EDGE_PX,
+                        THUMBNAIL_EDGE_PX,
+                    ) ?: retriever.getScaledFrameAtTime(
+                        0L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        THUMBNAIL_EDGE_PX,
+                        THUMBNAIL_EDGE_PX,
+                    )
+                } else {
+                    retriever.getFrameAtTime(VIDEO_FRAME_TIME_US, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return null
+        }
+        if (bitmap == null) {
+            missingThumbnails[key] = true
+            return null
+        }
         return try {
-            val compressed = partial.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            when {
-                !compressed -> null
-                target.exists() && target.length() > 0L -> target
-                commitCacheFile(partial, target) -> target
-                else -> null
+            val scaled = scaleDownIfNeeded(bitmap, THUMBNAIL_EDGE_PX)
+            try {
+                writeThumbnail(target) { scaled.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+                    ?.also { resolvedThumbnails[key] = it }
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
             }
         } finally {
-            partial.delete()
             bitmap.recycle()
         }
     }
 
-    private fun decodeCover(picture: ByteArray, sample: Int, config: Bitmap.Config): Bitmap? = runCatching {
-        BitmapFactory.decodeByteArray(
-            picture,
-            0,
-            picture.size,
-            BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = config
-            },
-        )
-    }.getOrNull()
-
-    private fun isImage(bytes: ByteArray): Boolean {
-        if (bytes.isEmpty()) return false
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        return bounds.outWidth > 0 && bounds.outHeight > 0
+    private fun scaleDownIfNeeded(bitmap: Bitmap, maxEdge: Int): Bitmap {
+        val width = bitmap.width
+        val height = bitmap.height
+        val longest = maxOf(width, height)
+        if (longest <= maxEdge || longest <= 0) return bitmap
+        val ratio = maxEdge.toFloat() / longest
+        val targetWidth = (width * ratio).toInt().coerceAtLeast(1)
+        val targetHeight = (height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
     }
 
-    private suspend fun videoFrame(source: FileSource, item: FileItem, key: String): File? {
-        val target = File(cacheDir, "video-frames/${hash(key)}.jpg")
-        if (target.exists() && target.length() > 0L) return target
-        return runCatching {
-            val bitmap = withRetriever(source, item) { it.getFrameAtTime(VIDEO_FRAME_TIME_US, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) } ?: return null
-            target.also {
-                it.parentFile?.mkdirs()
-                it.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out) }
+    private fun diskCacheFile(kind: FileKind, key: String): File? = when (kind) {
+        FileKind.Image -> File(cacheDir, "image-thumbs/${hash(key)}.jpg")
+        FileKind.Audio -> File(cacheDir, "covers/${hash(key)}.jpg")
+        FileKind.Video -> File(cacheDir, "video-frames/${hash(key)}.jpg")
+        FileKind.Directory, FileKind.Text, FileKind.Other -> null
+    }
+
+    private fun invalidateIfCacheCleared() {
+        val current = CacheRepository.currentGeneration()
+        if (current == lastCacheGeneration) return
+        synchronized(cacheInvalidationLock) {
+            if (current != lastCacheGeneration) {
+                resolvedThumbnails.clear()
+                missingThumbnails.clear()
+                siblingCoverFiles.clear()
+                knownDirectories.clear()
+                lastCacheGeneration = current
             }
-        }.getOrNull()
+        }
     }
+
+    private fun directoryKey(sourceKey: String, parentPath: String): String = "$sourceKey|$parentPath"
 
     private fun hash(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
-        return digest.take(16).joinToString("") { "%02x".format(it) }
+        val chars = CharArray(32)
+        for (i in 0 until 16) {
+            val b = digest[i].toInt() and 0xff
+            chars[i * 2] = HEX_CHARS[b ushr 4]
+            chars[i * 2 + 1] = HEX_CHARS[b and 0x0f]
+        }
+        return String(chars)
     }
 
     private inline fun <T> withRetriever(source: FileSource, item: FileItem, block: (MediaMetadataRetriever) -> T): T {
         val retriever = MediaMetadataRetriever()
+        var mediaDataSource: MediaDataSource? = null
         return try {
-            retriever.setDataSource(FileSourceMediaDataSource(source, item.handle.path, item.size ?: -1L))
+            val localFile = (source as? LocalFileSource)?.let {
+                runCatching { it.resolveExistingFile(item.handle.path) }.getOrNull()
+            }
+            if (localFile != null && localFile.isFile) {
+                retriever.setDataSource(localFile.path)
+            } else {
+                val buffered = BufferedRandomAccessReader.forMetadata(
+                    source.openRandomAccess(item.handle.path, item.size),
+                    item.size,
+                )
+                mediaDataSource = BufferedMediaDataSource(buffered, item.size ?: -1L)
+                retriever.setDataSource(mediaDataSource)
+            }
             block(retriever)
         } finally {
-            retriever.release()
+            runCatching { mediaDataSource?.close() }
+            runCatching { retriever.release() }
         }
+    }
+
+    private sealed interface EmbeddedCoverResult {
+        class Found(val bytes: ByteArray) : EmbeddedCoverResult
+        data object Absent : EmbeddedCoverResult
+        data object Failed : EmbeddedCoverResult
+        data object Unsupported : EmbeddedCoverResult
     }
 
     private companion object {
@@ -324,7 +639,67 @@ class ThumbnailRepository internal constructor(
         const val FLAC_PICTURE_BLOCK = 6
         const val FLAC_VORBIS_COMMENT_BLOCK = 4
         const val VIDEO_FRAME_TIME_US = 3_000_000L
-        val EMPTY_COVER = ByteArray(0)
+        const val MAX_KNOWN_DIRECTORIES = 64
+        val MEDIA_KINDS = setOf(FileKind.Image, FileKind.Audio, FileKind.Video)
+        val NO_COVER_SENTINEL = File("")
+        val HEX_CHARS = "0123456789abcdef".toCharArray()
+
+        fun writeCoverWithBitmapFactory(picture: ByteArray, target: File): File? {
+            if (picture.isEmpty()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(picture, 0, picture.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val sample = coverSampleSize(bounds.outWidth, bounds.outHeight)
+            val bitmap = decodeCover(picture, sample, Bitmap.Config.ARGB_8888)
+                ?: decodeCover(picture, sample, Bitmap.Config.RGB_565)
+                ?: return null
+            return writeCoverBitmap(target, bitmap)
+        }
+
+        fun coverSampleSize(width: Int, height: Int): Int {
+            var sample = 1
+            while (maxOf(width, height) / sample > COVER_MAX_EDGE_PX) sample *= 2
+            return sample
+        }
+
+        fun writeCoverBitmap(target: File, bitmap: Bitmap): File? {
+            target.parentFile?.mkdirs()
+            val partial = File(target.parentFile, ".${target.name}.${UUID.randomUUID()}.part")
+            return try {
+                val compressed = partial.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                when {
+                    !compressed -> null
+                    target.exists() && target.length() > 0L -> target
+                    commitCacheFile(partial, target) -> target
+                    else -> null
+                }
+            } finally {
+                partial.delete()
+                bitmap.recycle()
+            }
+        }
+
+        fun decodeCover(picture: ByteArray, sample: Int, config: Bitmap.Config): Bitmap? = runCatching {
+            BitmapFactory.decodeByteArray(
+                picture,
+                0,
+                picture.size,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = config
+                },
+            )
+        }.getOrNull()
+
+        fun decodeCoverFile(path: String, sample: Int, config: Bitmap.Config): Bitmap? = runCatching {
+            BitmapFactory.decodeFile(
+                path,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = config
+                },
+            )
+        }.getOrNull()
 
         fun thumbnailOptions(bounds: BitmapFactory.Options): BitmapFactory.Options {
             var sample = 1
@@ -339,16 +714,25 @@ class ThumbnailRepository internal constructor(
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            if (maxOf(bounds.outWidth, bounds.outHeight) <= THUMBNAIL_EDGE_PX && bounds.outMimeType == "image/jpeg") {
+                val probe = BitmapFactory.decodeByteArray(
+                    bytes,
+                    0,
+                    bytes.size,
+                    BitmapFactory.Options().apply {
+                        inSampleSize = 4
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    },
+                ) ?: return null
+                probe.recycle()
+                return writeThumbnail(target) { output ->
+                    output.write(bytes)
+                    true
+                }
+            }
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, thumbnailOptions(bounds)) ?: return null
             return try {
-                writeThumbnail(target) { output ->
-                    if (maxOf(bounds.outWidth, bounds.outHeight) <= THUMBNAIL_EDGE_PX) {
-                        output.write(bytes)
-                        true
-                    } else {
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 70, output)
-                    }
-                }
+                writeThumbnail(target) { bitmap.compress(Bitmap.CompressFormat.JPEG, 70, it) }
             } finally {
                 bitmap.recycle()
             }
@@ -366,16 +750,19 @@ class ThumbnailRepository internal constructor(
     }
 }
 
-private class FileSourceMediaDataSource(private val source: FileSource, private val path: String, private val size: Long) : MediaDataSource() {
+private class BufferedMediaDataSource(
+    private val reader: RandomAccessReader,
+    private val size: Long,
+) : MediaDataSource() {
     override fun getSize(): Long = size
+
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, requested: Int): Int {
         if (position < 0 || requested <= 0) return -1
-        val bytes = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { source.readRange(path, position, requested.coerceAtMost(1024 * 1024)) }
-        if (bytes.isEmpty()) return -1
-        bytes.copyInto(buffer, offset)
-        return bytes.size
+        val read = reader.readAtBlocking(position, buffer, offset, requested)
+        return if (read <= 0) -1 else read
     }
-    override fun close() = Unit
+
+    override fun close() = reader.close()
 }
 
 internal fun extractExifThumbnail(jpeg: ByteArray, onIncomplete: () -> Unit = {}): ByteArray? {

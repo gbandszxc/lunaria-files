@@ -303,7 +303,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val thumbnailSources = mutableMapOf<String, FileSource>(local.key to local)
     private val thumbnailRequests = RefCountedRequestRegistry(viewModelScope)
     private val browserCache = BrowserMemoryCache()
-    private val thumbnailSemaphore = Semaphore(3)
+    private val fastThumbnailSemaphore = Semaphore(6)
+    private val videoThumbnailSemaphore = Semaphore(2)
     private val pendingThumbnails = mutableMapOf<String, File>()
     private var imagePreviewThumbnail: FileItem? = null
     private var thumbnailBatchJob: Job? = null
@@ -550,6 +551,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     browserPreviewMetadata = BrowserPreviewMetadataState(),
                 )
             }
+            browserJob = viewModelScope.launch {
+                val preCached = thumbnails.findCachedFiles(cached.items)
+                if (preCached.isNotEmpty() && _state.value.screen == screen) {
+                    _state.update { state ->
+                        if (state.screen == screen) state.copy(thumbnails = state.thumbnails + preCached) else state
+                    }
+                }
+            }
             return
         }
         _state.update {
@@ -565,16 +574,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         browserJob = viewModelScope.launch {
             try {
+                if (source is SmbFileSource) {
+                    launch { thumbnailSources[sourceKey]?.warmUp(path) }
+                }
                 val items = source.list(path)
+                thumbnails.rememberDirectory(sourceKey, path, items)
+                val preCached = thumbnails.findCachedFiles(items)
                 if (_state.value.screen == screen) {
-                    val thumbnailKeys = items.asSequence().filter { it.kind == FileKind.Image }.map(::thumbKey).toSet()
+                    val thumbnailKeys = items.asSequence().filter { it.kind in MEDIA_THUMBNAIL_KINDS }.map(::thumbKey).toSet()
                     val browser = BrowserState(items = items)
                     browserCache[screen] = browser
                     _state.update {
                         it.copy(
                             browser = browser,
                             focusAnchorPath = focusAnchorPath,
-                            thumbnails = it.thumbnails.filterKeys(thumbnailKeys::contains),
+                            thumbnails = it.thumbnails.filterKeys(thumbnailKeys::contains) + preCached,
                         )
                     }
                     _state.value.browserSearchQuery.takeIf(String::isNotBlank)?.let { query ->
@@ -617,13 +631,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun requestThumbnailWork(item: FileItem): Boolean {
-        if (item.kind !in setOf(FileKind.Image, FileKind.Audio, FileKind.Video)) return false
+        if (item.kind !in MEDIA_THUMBNAIL_KINDS) return false
         val key = thumbKey(item)
         if (_state.value.thumbnails.containsKey(key) || pendingThumbnails.containsKey(key)) return false
         val source = thumbnailSources[item.handle.sourceKey] ?: return false
+        val semaphore = if (item.kind == FileKind.Video) videoThumbnailSemaphore else fastThumbnailSemaphore
         thumbnailRequests.request(key) {
             try {
-                thumbnailSemaphore.withPermit { thumbnails.thumbnailFile(source, item) }
+                semaphore.withPermit { thumbnails.thumbnailFile(source, item) }
                     ?.let { queueThumbnail(key, it) }
             } catch (error: CancellationException) {
                 throw error
@@ -925,7 +940,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val media = StreamingMedia(source, item)
         val current = _state.value
         val browserItems = current.browser.items
-        val cachedCover = current.thumbnails[thumbKey(item)]
+        val cachedCover = current.thumbnails[thumbKey(item)] ?: thumbnails.peekCachedFile(item)
         // 跨目录搜索命中时先补齐队列，以免短音频播完时还无法续播下一首。
         val loadingQueue = current.screen !is Screen.AudioPreview && browserItems.none { it.handle == item.handle }
         val auxSource = thumbnailSources[item.handle.sourceKey] ?: source
@@ -1031,6 +1046,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        private val MEDIA_THUMBNAIL_KINDS = setOf(FileKind.Image, FileKind.Audio, FileKind.Video)
         fun thumbKey(item: FileItem): String = item.cacheKey()
     }
 

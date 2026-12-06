@@ -1,6 +1,9 @@
 package com.github.gbandszxc.lunariafiles.domain
 
+import com.github.gbandszxc.lunariafiles.data.RandomAccessReader
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -80,6 +83,91 @@ class AudioEmbeddedPictureTest {
         assertNull(AudioBinaryTags.flacPicture(body.copyOfRange(0, body.size - 2)))
         assertNull(AudioBinaryTags.flacPicture(ByteArray(4)))
         assertNull(AudioBinaryTags.flacPicture(byteArrayOf(0, 0, 0, 3, 0, 0, 0)))
+    }
+
+    @Test
+    fun `M4A 位于文件尾的 moov 跳过 mdat 并提取 covr 封面`() = runBlocking {
+        val ftyp = mp4Box("ftyp", "M4A ".encodeToByteArray() + ByteArray(8))
+        val mdatStart = ftyp.size.toLong()
+        val mdat = mp4Box("mdat", ByteArray(64 * 1024))
+        val mdatEnd = mdatStart + mdat.size
+        val dataPayload = ByteArray(8) + JPEG
+        val dataBox = mp4Box("data", dataPayload)
+        val covr = mp4Box("covr", dataBox)
+        val ilst = mp4Box("ilst", covr)
+        val meta = mp4Box("meta", ByteArray(4) + ilst)
+        val udta = mp4Box("udta", meta)
+        val moov = mp4Box("moov", udta)
+        val m4a = ftyp + mdat + moov
+        val reader = RecordingByteArrayReader(m4a)
+
+        val picture = assertNotNull(AudioBinaryTags.mp4EmbeddedCover(reader, m4a.size.toLong()))
+
+        assertContentEquals(JPEG, picture)
+        // 只读 mdat 的 16 字节盒子头，不能读取 mdat 媒体正文区间。
+        assertTrue(reader.ranges.none { (offset, len) -> offset > mdatStart + 16 && offset < mdatEnd && len > 16 })
+    }
+
+    @Test
+    fun `Ogg Vorbis 解析跨包 METADATA_BLOCK_PICTURE 封面`() = runBlocking {
+        val idPacket = byteArrayOf(1) + "vorbis".encodeToByteArray() + ByteArray(23)
+        val pictureB64 = java.util.Base64.getEncoder().encodeToString(flacPictureBody("image/png", PNG))
+        val commentField = "METADATA_BLOCK_PICTURE=$pictureB64".encodeToByteArray()
+        val vendor = "lunaria".encodeToByteArray()
+        val vorbisComment = byteArrayOf(3) + "vorbis".encodeToByteArray() +
+            u32le(vendor.size) + vendor + u32le(1) + u32le(commentField.size) + commentField
+        val ogg = oggPage(idPacket) + oggPage(vorbisComment)
+        val reader = RecordingByteArrayReader(ogg)
+
+        val picture = assertNotNull(AudioBinaryTags.oggEmbeddedCover(reader, ByteArray(0)))
+
+        assertContentEquals(PNG, picture)
+    }
+
+    private class RecordingByteArrayReader(private val bytes: ByteArray) : RandomAccessReader {
+        val ranges = mutableListOf<Pair<Long, Int>>()
+
+        override fun readAtBlocking(offset: Long, target: ByteArray, targetOffset: Int, maxBytes: Int): Int {
+            ranges += offset to maxBytes
+            if (offset < 0 || offset >= bytes.size) return 0
+            val count = minOf(maxBytes, bytes.size - offset.toInt())
+            bytes.copyInto(target, targetOffset, offset.toInt(), offset.toInt() + count)
+            return count
+        }
+
+        override suspend fun readAt(offset: Long, maxBytes: Int): ByteArray {
+            ranges += offset to maxBytes
+            if (offset < 0 || offset >= bytes.size) return ByteArray(0)
+            val end = minOf(bytes.size.toLong(), offset + maxBytes).toInt()
+            return bytes.copyOfRange(offset.toInt(), end)
+        }
+
+        override fun close() = Unit
+    }
+
+    private fun mp4Box(type: String, payload: ByteArray): ByteArray =
+        u32(8 + payload.size) + type.encodeToByteArray() + payload
+
+    private fun u32le(value: Int): ByteArray = byteArrayOf(
+        value.toByte(),
+        (value ushr 8).toByte(),
+        (value ushr 16).toByte(),
+        (value ushr 24).toByte(),
+    )
+
+    private fun oggPage(packet: ByteArray): ByteArray {
+        val segments = mutableListOf<Byte>()
+        var remaining = packet.size
+        while (remaining >= 255) {
+            segments += 255.toByte()
+            remaining -= 255
+        }
+        segments += remaining.toByte()
+        return "OggS".encodeToByteArray() +
+            ByteArray(22) +
+            byteArrayOf(segments.size.toByte()) +
+            segments.toByteArray() +
+            packet
     }
 
     private fun id3Tag(version: Int, frames: List<Pair<String, ByteArray>>): ByteArray {

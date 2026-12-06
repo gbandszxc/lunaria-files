@@ -1,5 +1,7 @@
 package com.github.gbandszxc.lunariafiles.domain
 
+import com.github.gbandszxc.lunariafiles.data.RandomAccessReader
+import java.io.ByteArrayOutputStream
 import java.nio.charset.Charset
 import java.util.Locale
 
@@ -287,7 +289,149 @@ internal object AudioBinaryTags {
 
     fun synchsafeInt(bytes: ByteArray, offset: Int): Int = ((bytes[offset].toInt() and 0x7f) shl 21) or ((bytes[offset + 1].toInt() and 0x7f) shl 14) or ((bytes[offset + 2].toInt() and 0x7f) shl 7) or (bytes[offset + 3].toInt() and 0x7f)
 
+    /** 跨平台 Base64 解码（忽略空白/换行），兼容 API 23 与 JVM 单元测试。 */
+    fun decodeBase64(encoded: String): ByteArray? {
+        val clean = buildString(encoded.length) {
+            for (ch in encoded) {
+                if (!ch.isWhitespace()) append(ch)
+            }
+        }
+        if (clean.isEmpty() || clean.length % 4 != 0) return null
+        val out = ByteArray((clean.length / 4) * 3)
+        var outIndex = 0
+        var i = 0
+        while (i < clean.length) {
+            val c0 = base64Value(clean[i++])
+            val c1 = base64Value(clean[i++])
+            val p2 = clean[i++]
+            val p3 = clean[i++]
+            if (c0 < 0 || c1 < 0) return null
+            val c2 = if (p2 == '=') -2 else base64Value(p2)
+            val c3 = if (p3 == '=') -2 else base64Value(p3)
+            if (c2 == -1 || c3 == -1) return null
+            if (c2 == -2 && c3 != -2) return null
+            val triple = (c0 shl 18) or (c1 shl 12) or ((if (c2 >= 0) c2 else 0) shl 6) or (if (c3 >= 0) c3 else 0)
+            out[outIndex++] = (triple ushr 16).toByte()
+            if (c2 >= 0) out[outIndex++] = (triple ushr 8).toByte()
+            if (c3 >= 0) out[outIndex++] = triple.toByte()
+        }
+        return if (outIndex == out.size) out else out.copyOf(outIndex)
+    }
+
+    private fun base64Value(ch: Char): Int = when (ch) {
+        in 'A'..'Z' -> ch - 'A'
+        in 'a'..'z' -> ch - 'a' + 26
+        in '0'..'9' -> ch - '0' + 52
+        '+', '-' -> 62
+        '/', '_' -> 63
+        else -> -1
+    }
+
+    /**
+     * 按 ISO BMFF 盒子头跳过 `mdat` 等大块数据，仅定位 `moov -> udta -> meta -> ilst -> covr -> data`
+     * 提取内嵌封面字节。仅当确认为合法 MP4/M4A 却无有效封面时返回 null。
+     */
+    suspend fun mp4EmbeddedCover(reader: RandomAccessReader, fileSize: Long? = null, maxPictureBytes: Int = 16 * 1024 * 1024): ByteArray? {
+        val totalEnd = fileSize?.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val moov = findMp4Box(reader, 0L, totalEnd, "moov") ?: return null
+        val udta = findMp4Box(reader, moov.payloadStart, moov.end, "udta") ?: return null
+        val meta = findMp4Box(reader, udta.payloadStart, udta.end, "meta") ?: return null
+        // 标准 ISO 14496-12 `meta` 为 FullBox（4 字节 version/flags），少数非标文件省略该 4 字节。
+        val ilst = findMp4Box(reader, meta.payloadStart + 4L, meta.end, "ilst")
+            ?: findMp4Box(reader, meta.payloadStart, meta.end, "ilst")
+            ?: return null
+        val covr = findMp4Box(reader, ilst.payloadStart, ilst.end, "covr") ?: return null
+        val dataBox = findMp4Box(reader, covr.payloadStart, covr.end, "data") ?: return null
+        val imageStart = dataBox.payloadStart + 8L
+        val imageLength = dataBox.end - imageStart
+        if (imageLength !in 1..maxPictureBytes.toLong()) return null
+        val bytes = reader.readAt(imageStart, imageLength.toInt())
+        return bytes.takeIf { it.size >= imageLength }
+    }
+
+    private data class Mp4Box(val payloadStart: Long, val end: Long)
+
+    private suspend fun findMp4Box(reader: RandomAccessReader, start: Long, end: Long, targetType: String): Mp4Box? {
+        var cursor = start
+        var visited = 0
+        while (cursor >= 0L && cursor + 8L <= end && visited++ < MAX_MP4_BOXES) {
+            val header = reader.readAt(cursor, 16)
+            if (header.size < 8) return null
+            val rawSize = u32(header, 0)
+            val type = ascii(header, 4, 4)
+            val (headerSize, boxSize) = when (rawSize) {
+                0L -> if (end != Long.MAX_VALUE) 8L to (end - cursor) else return null
+                1L -> {
+                    if (header.size < 16) return null
+                    16L to u64(header, 8)
+                }
+                else -> 8L to rawSize
+            }
+            if (boxSize < headerSize || cursor > Long.MAX_VALUE - boxSize) return null
+            val boxEnd = minOf(end, cursor + boxSize)
+            if (type == targetType) return Mp4Box(cursor + headerSize, boxEnd)
+            if (boxEnd <= cursor) return null
+            cursor = boxEnd
+        }
+        return null
+    }
+
+    /**
+     * 解析 Ogg/Opus 前两个逻辑包（ID + Comment），支持跨页拼接大体积 `METADATA_BLOCK_PICTURE`。
+     */
+    suspend fun oggEmbeddedCover(reader: RandomAccessReader, initialPrefix: ByteArray, maxScanBytes: Int = 4 * 1024 * 1024): ByteArray? {
+        var offset = 0L
+        var packetIndex = -1
+        var commentBytes = ByteArrayOutputStream()
+        var capturingComment = false
+        var visitedPages = 0
+        suspend fun readAt(pos: Long, len: Int): ByteArray =
+            if (pos + len <= initialPrefix.size) initialPrefix.copyOfRange(pos.toInt(), (pos + len).toInt())
+            else reader.readAt(pos, len)
+
+        while (offset < maxScanBytes && visitedPages++ < 512) {
+            val header = readAt(offset, 27)
+            if (header.size < 27 || !startsWithAscii(header, "OggS")) return null
+            val headerType = header[5].toInt() and 0xff
+            val continued = (headerType and 0x01) != 0
+            val segmentsCount = header[26].toInt() and 0xff
+            val lacing = readAt(offset + 27L, segmentsCount)
+            if (lacing.size < segmentsCount) return null
+            var bodySize = 0
+            for (i in 0 until segmentsCount) bodySize += lacing[i].toInt() and 0xff
+            val bodyStart = offset + 27L + segmentsCount
+            if (bodyStart + bodySize > maxScanBytes) return null
+
+            if (!continued) {
+                if (capturingComment) break
+                packetIndex++
+                if (packetIndex == 1) capturingComment = true
+            }
+            if (capturingComment && bodySize > 0) {
+                val body = readAt(bodyStart, bodySize)
+                if (body.size < bodySize) return null
+                commentBytes.write(body)
+            }
+            // 页内最后一段 < 255 表示当前逻辑包结束；若在 comment 包则可立即解析返回。
+            val packetCompleted = segmentsCount == 0 || (lacing[segmentsCount - 1].toInt() and 0xff) < 255
+            if (capturingComment && packetCompleted) break
+            offset = bodyStart + bodySize
+        }
+
+        val packet = commentBytes.toByteArray()
+        val commentOffset = when {
+            packet.size >= 7 && packet[0] == 3.toByte() &&
+                ascii(packet, 1, 6) == "vorbis" -> 7
+            packet.size >= 8 && startsWithAscii(packet, "OpusTags") -> 8
+            else -> return null
+        }
+        val encoded = vorbisComments(packet.copyOfRange(commentOffset, packet.size))["METADATA_BLOCK_PICTURE"] ?: return null
+        val decoded = decodeBase64(encoded) ?: return null
+        return flacPicture(decoded)?.data?.takeIf(ByteArray::isNotEmpty)
+    }
+
     private const val ID3_PICTURE_TYPE_FRONT_COVER = 3
     private const val MAX_FLAC_METADATA_BLOCKS = 128
+    private const val MAX_MP4_BOXES = 256
     private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
 }

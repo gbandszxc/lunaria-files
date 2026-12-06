@@ -330,6 +330,14 @@ fun ImageViewer(
             filmstripState.scrollToItem(selectedFilmIndex)
         }
     }
+    DisposableEffect(selectedFilmIndex, images) {
+        val adjacent = listOfNotNull(
+            images.getOrNull(selectedFilmIndex - 1),
+            images.getOrNull(selectedFilmIndex + 1),
+        )
+        adjacent.forEach(onThumbnailVisible)
+        onDispose { adjacent.forEach(onThumbnailHidden) }
+    }
     LaunchedEffect(controlsVisible, filmstripState, images) {
         if (!controlsVisible) return@LaunchedEffect
         val heldItems = mutableMapOf<String, FileItem>()

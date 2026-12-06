@@ -92,9 +92,11 @@ class CacheRepository(context: Context) {
             }
         }
 
-    private companion object {
+    internal companion object {
         val cacheLock = Any()
         val downloadPrefix = "download-${UUID.randomUUID()}-"
-        var generation = 0L
+        @Volatile var generation = 0L
+
+        fun currentGeneration(): Long = generation
     }
 }

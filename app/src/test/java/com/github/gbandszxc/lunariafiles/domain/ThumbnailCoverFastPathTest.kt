@@ -13,6 +13,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 
@@ -54,7 +55,49 @@ class ThumbnailCoverFastPathTest {
         assertEquals(bytes.size.toLong(), source.totalBytesRead)
     }
 
-    private fun repository() = ThumbnailRepository(cacheDir) { _, _ -> null }
+    @Test
+    fun `确认无封面的 FLAC 跳过 Retriever 并缓存无封面结论`() = runBlocking {
+        val flacWithoutPicture = "fLaC".encodeToByteArray() + flacBlock(type = 0, last = true, body = ByteArray(STREAMINFO_BYTES))
+        val source = FakeSource(flacWithoutPicture)
+        val repo = repository()
+        val item = audioItem(flacWithoutPicture.size)
+        repo.rememberDirectory("smb:test", "music", listOf(item))
+
+        assertNull(repo.thumbnailFile(source, item))
+        val readsAfterFirst = source.requests.size
+        assertEquals(0, source.listCalls)
+
+        // 第二次命中确认无封面负缓存，不产生任何源读取（未触碰 MediaMetadataRetriever）。
+        assertNull(repo.thumbnailFile(source, item))
+        assertEquals(readsAfterFirst, source.requests.size)
+    }
+
+    @Test
+    fun `同目录多首曲目共享单一封面文件且不重复列举目录`() = runBlocking {
+        val track1 = audioItem(100).copy(name = "01.mp3", handle = FileHandle("smb:test", SourceKind.Smb, "album/01.mp3"))
+        val track2 = audioItem(120).copy(name = "02.mp3", handle = FileHandle("smb:test", SourceKind.Smb, "album/02.mp3"))
+        val coverItem = FileItem("cover.jpg", FileHandle("smb:test", SourceKind.Smb, "album/cover.jpg"), FileKind.Image, JPEG.size.toLong(), 42L)
+        val source = FakeSource(ByteArray(0), files = mapOf("album/cover.jpg" to JPEG))
+        val repo = repository()
+        repo.rememberDirectory("smb:test", "album", listOf(track1, track2, coverItem))
+
+        val first = assertNotNull(repo.thumbnailFile(source, track1))
+        val second = assertNotNull(repo.thumbnailFile(source, track2))
+
+        assertEquals(first.absolutePath, second.absolutePath)
+        assertEquals(0, source.listCalls)
+        assertEquals(listOf("album/cover.jpg"), source.requestedPaths)
+    }
+
+    private fun repository() = ThumbnailRepository(
+        cacheDir = cacheDir,
+        exifThumbnailer = { _, _ -> null },
+        coverWriter = { bytes, target ->
+            target.parentFile?.mkdirs()
+            target.writeBytes(bytes)
+            target
+        },
+    )
 
     private fun audioItem(size: Int) = FileItem(
         name = "a.flac",
@@ -64,27 +107,38 @@ class ThumbnailCoverFastPathTest {
         modifiedAtMillis = null,
     )
 
-    private class FakeSource(private val bytes: ByteArray) : FileSource {
+    private class FakeSource(
+        private val bytes: ByteArray,
+        private val files: Map<String, ByteArray> = emptyMap(),
+    ) : FileSource {
         override val key = "smb:test"
         override val kind = SourceKind.Smb
         override val title = "test"
 
         /** 按调用顺序记录 (offset, maxBytes)。 */
         val requests = mutableListOf<Pair<Long, Int>>()
+        val requestedPaths = mutableListOf<String>()
+        var listCalls = 0
+            private set
         var totalBytesRead = 0L
             private set
 
-        override suspend fun list(path: String): List<FileItem> = emptyList()
+        override suspend fun list(path: String): List<FileItem> {
+            listCalls++
+            return emptyList()
+        }
 
         override suspend fun readRange(path: String, offset: Long, maxBytes: Int): ByteArray {
             requests += offset to maxBytes
-            if (offset < 0 || offset >= bytes.size) return ByteArray(0)
+            requestedPaths += path
+            val payload = files[path] ?: bytes
+            if (offset < 0 || offset >= payload.size) return ByteArray(0)
             val start = offset.toInt()
-            val end = minOf(bytes.size.toLong(), start.toLong() + maxBytes).toInt()
-            return bytes.copyOfRange(start, end).also { totalBytesRead += it.size }
+            val end = minOf(payload.size.toLong(), start.toLong() + maxBytes).toInt()
+            return payload.copyOfRange(start, end).also { totalBytesRead += it.size }
         }
 
-        override suspend fun openStream(path: String): InputStream = ByteArrayInputStream(bytes)
+        override suspend fun openStream(path: String): InputStream = ByteArrayInputStream(files[path] ?: bytes)
 
         override suspend fun copyTo(path: String, target: File) = Unit
     }
