@@ -68,7 +68,8 @@ Application
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
 - `smb_connections.password` 保存版本化的 AES-256-GCM 密文信封；密钥由 Android Keystore 按设备生成，随机 IV 与认证标签随密文存储，连接 ID 作为 AAD。
 - `smb_connections.share` 允许为空字符串，表示连接未绑定共享目录：浏览来源根目录时改为枚举服务器暴露的磁盘共享，目标共享由路径首段推导，无需额外持久化状态。
-- `SmbConnectionRepository` 在保存与读取边界完成加解密，`SmbConnectionInfo` 和上层调用方式保持不变。密文格式无效、被篡改或无法认证时直接失败，不回退为明文。
+- `SmbConnectionRepository` 在保存与读取边界于 `Dispatchers.IO` 完成加解密（默认连接密钥实例延迟单例复用），`SmbConnectionInfo` 和上层调用方式保持不变。密文格式无效、被篡改或无法认证时直接失败，不回退为明文。
+- `AppPreferencesSnapshotRepository` 通过 `AppPreferenceDao.observeAll()` 在单次 SQLite 查询中汇聚冷启动字体缩放与播放配置，`MainViewModel` 和 `FileManagement` 将定时清理调度、导航状态读写及本地路径规范化移出主线程同步阻塞路径。
 - 数据库版本 1 升级至版本 2 时，在同一迁移事务中加密旧密码；随后执行一次安全删除、WAL checkpoint 和 `VACUUM`，清理数据库文件中的旧值残留。
 - 数据库域从 Android 云备份和设备间迁移中排除，避免设备绑定密钥缺失时恢复出无法解密的连接数据。
 - 更换应用 ID 后，旧应用与 Lunaria Files 各用独立的 Android 应用沙箱和 Keystore 命名空间。旧数据继续属于旧应用，新应用以空库启动。
@@ -106,14 +107,16 @@ interface FileSource {
     suspend fun list(path: String): List<FileItem>
     suspend fun readRange(path: String, offset: Long, maxBytes: Int): ByteArray
     suspend fun openStream(path: String): InputStream
+    fun openRandomAccess(path: String, sizeHint: Long? = null): RandomAccessReader
+    suspend fun warmUp(path: String = "")
     suspend fun copyTo(path: String, target: File)
 }
 ```
 
 实现：
 
-- `LocalFileSource`：以 Android 主要共享存储为逻辑根目录，使用相对路径和 canonical 边界校验，支持范围读取与流式复制。
-- `SmbFileSource`：基于 [SMBJ](https://github.com/hierynomus/smbj)，支持连接复用、重试与流水线读取。
+- `LocalFileSource`：以 Android 主要共享存储为逻辑根目录，使用相对路径和 canonical 边界校验，目录枚举在 API 26+ 使用单次 `BasicFileAttributes` 读取并缓存排序键，随机访问使用持久 `FileChannel` 定位读取（支持范围读取与流式复制）。
+- `SmbFileSource`：基于 [SMBJ](https://github.com/hierynomus/smbj)，支持连接复用、持久句柄、重试与流水线读取。
 
 `WritableFileSource` 为本机与 SMB 提供新建目录、排他写入、移动和删除。跨来源粘贴先将内容流式写入目标目录的临时位置，再提交目标。剪切在目标提交后删除原件，同一来源同一卷优先直接移动。命名冲突时自动追加序号。剪切板由 ViewModel 管理浏览会话，成功粘贴的条目即时移除，失败项可以重试。ZIP 压缩经 Java ZIP 流写入，解压用 [Zip4j](https://github.com/srikanth-lingala/zip4j) 和 [7-Zip-JBinding-4Android](https://github.com/omicronapps/7-Zip-JBinding-4Android/tree/Release-16.02-2.03) 读取 ZIP、RAR 和 7z。解压先校验归档路径并在缓存完成解码，再写入当前目录。密码只用于本次解压。
 
@@ -132,15 +135,16 @@ interface FileSource {
 
 `SmbFileSource` 内部维护一个 `ReusableResource<SmbResources>` 池，每个 SMB 连接持有 client、connection、session：
 
-- **连接复用**：同一个文件源的目录、范围读取与图片原图流复用 SMB 会话。切图关闭当前文件句柄并取消它的预读，其他读取继续使用已有会话；浏览缩略图使用独立的文件源和会话。
-- **树连接复用**：目录操作按来源路径推导目标共享（连接绑定了共享目录时固定为该共享，否则取路径首段），并通过会话的树连接表复用 `TREE_CONNECT`；发现缓存的树连接失效时重新树连接，保持自愈行为。
-- **共享枚举**：连接未绑定共享目录时，来源根目录通过 MS-SRVS（smbj-rpc 在 IPC$ 上调用 `NetShareEnum`）列出服务器暴露的磁盘共享，非磁盘类型（打印机、串口、IPC$）不展示。
-- **自动重试**：传输异常、请求超时及会话或句柄失效时，淘汰失败的连接代际并重试一次；流从已读取的偏移续读。访问拒绝和文件不存在直接返回。SMB 请求超时为 8 秒，套接字接收超时为 60 秒。
+- **连接复用**：同一个文件源的目录、范围读取、持久随机访问与图片原图流复用 SMB 会话与连接池；切图关闭当前文件句柄并取消其预读，其他读取继续使用已有会话；浏览缩略图与侧车字幕发现使用独立的缩略图会话。
+- **传输与加密**：`SmbSocketFactory` 配置 5 秒连接超时、`TCP_NODELAY`、`SO_KEEPALIVE` 与 1 MiB 接收 / 256 KiB 发送缓冲区；`HybridSecurityProvider` 优先走 Android JCE/BoringSSL 硬件加速并回退缓存的 Bouncy Castle 算法实例。
+- **树连接复用**：目录操作按来源路径推导目标共享，并在 `SmbResources` 内缓存已打开的 `DiskShare`；发现失效时自愈重连。
+- **共享枚举**：连接未绑定共享目录时，来源根目录复用连接池中的 SMB 会话在 IPC$ 上通过 MS-SRVS（smbj-rpc `NetShareEnum`）枚举磁盘共享，并即时关闭 `IPC$` 管道句柄；非磁盘类型不展示。
+- **自动重试**：传输异常、请求超时及会话或句柄失效时，淘汰失败的连接代际并重试一次；流从已读取的偏移续读。访问拒绝和文件不存在直接返回。SMB 连接超时 5 秒、请求超时 8 秒、套接字读取超时 60 秒。
 
 ### 读取优化
 
-- **范围读取**：`readRange` 按协商的 `maxReadSize` 分块读取，支持协程取消。
-- **流水线读取**：已知大小至少为 4 MiB 的文件通过 SMBJ 并发发起最多 4 个预读请求，按偏移顺序交给图片解码器或缓存复制。遇到服务端短读时，先补齐缺口再消费下一块已预读的数据。
+- **范围读取与持久句柄**：`SmbRandomAccessReader` 在单次预览/抽帧或探测周期内复用已打开的 SMB 句柄并发起流水线分块读取；`readRange` 按协商的 `maxReadSize` 分块读取并支持协程取消。
+- **流水线与分块预读**：`BufferedRandomAccessReader` 为流式播放提供 512 KiB × 8 块缓存与 4 块异步预读（为元数据/封面探测提供 64 KiB × 12 块与 1 块预读），并在 seek 时取消过期预读；顺序流在文件大于等于 256 KiB 时并发发起最多 6 个 512 KiB SMBJ 预读请求并处理服务端短读缺口。
 
 ### 身份验证
 
@@ -158,9 +162,10 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 
 ### 缩略图生成策略
 
-1. **EXIF 缩略图优先**：先读取 64 KiB 文件头。只在 JPEG 元数据未读完时扩大到 256 KiB。有效且最长边不超过 640px 的内置 JPEG 验证后直接缓存；尺寸更大的内置图按需降采样。
-2. **流式缩略图回退**：内置图不可用时，优先从已读取的文件头获取尺寸，再流式降采样并原子写入 JPEG 缓存。
-3. **并发控制**：按文件 key 加 `Mutex` 锁，避免同一文件重复下载或生成。
+1. **快速信号量与本地直通**：视图切换后优先批量查找已有磁盘缓存填充 UI；图片与音频缩略图使用 6 并发信号量，视频关键帧使用独立 2 并发信号量，避免视频抽帧阻塞图库加载。`LocalFileSource` 直接调用本地文件路径解码及抽帧，不经过 SMB 缓冲适配层。
+2. **EXIF 缩略图优先与单句柄续读**：在单个 `RandomAccessReader` 上先读 64 KiB 文件头，仅当头部元数据未读完时扩大到 256 KiB；命中可直接复用或需降采样的内置缩略图按需校验并缓存，回退完整解码时通过 `SequenceInputStream` 复用已读字节避免重连读文件头。
+3. **音频封面与确认无封面负缓存**：按 ID3v2（`APIC`/`PIC`）、FLAC `PICTURE`、MP4/M4A `ilst/covr`、Ogg Vorbis/Opus `METADATA_BLOCK_PICTURE` 解析结果区分 `Found` / `Absent` / `Failed` / `Unsupported`，仅在结构未覆盖时回退系统提取器，对已确认无封面的容器建立负缓存并跳过重复探测；同目录共享封面直接指向 `covers/dir-<hash>.jpg` 并记忆目录文件列表减少重复列目录请求。
+4. **视频抽帧与并发控制**：视频在 API 27+ 优先通过 `getScaledFrameAtTime`（先首微秒/关键帧策略再回退 `0L`）直接按目标边长解码，借助 `BufferedRandomAccessReader.forMetadata` 缓存索引读取并及时释放 Bitmap；同一缓存目录由 `CacheRepository.currentGeneration()` 同步感知手动清理失效，并按文件 key 加 `Mutex` 锁去重。
 
 ### 图片加载
 
@@ -175,7 +180,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 | 音频 | Media3 ExoPlayer 播放，`MainViewModel` 持有会话级播放器；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
 | 文本 | `readPrefix` 读取前 1MB，UTF-8 解码，显示行号、自动换行和遥控器翻页 |
 
-`FileSourceDataSource` 将 Media3 的读取请求映射为 `FileSource.readRange`，用 256 KiB 内存窗口合并解析器的小范围顺序读取，单次最多读取 1 MiB。SMB 播放和进度跳转不完整缓存媒体文件。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制。优先读取 UTF-8 和带 BOM 的 UTF-16，带 Big5 或 GB 系列编码标记时支持相应旧编码。自动匹配使用同目录列表，支持完全同名和点号分隔的多段后缀，较长的同目录视频名优先拥有其字幕。完全同名优先，同组内按 ASS、SSA、SRT 与文件名排序，仅读取第一条可用字幕。用户可在当前视频会话切换到同名候选或手动选择文件。Android 11 及以上可从字幕选择器打开本机共享存储的授权设置。
+`SharedMediaReader` 为 Media3 与 LibVLC 的单个播放会话复用持久 `RandomAccessReader` 和 `BufferedRandomAccessReader.forStreaming`（空闲 3 秒后延迟关闭），`FileSourceDataSource` 将 ExoPlayer 探测与跳转请求映射到该流式预读窗口，SMB 播放与进度跳转不完整缓存媒体文件。Media3 启动与解码采用调优后的 `DefaultLoadControl`（本机 5s/15s/250ms/500ms 32 MiB；SMB 15s/30s/500ms/1000ms 48 MiB），Extractor 工厂按小写扩展名匹配路径并在 `AssFontCache` 与对话样式路径复用 APK 内嵌 MiSans 字体；进入视频预览时立即展示播放界面并在后台异步于缩略图会话上发现并加载外挂字幕与音轨。LibVLC 回退路径在代理文件描述符层启用流式分块预读与 `--file-caching=500`。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，优先读取 UTF-8 和带 BOM 的 UTF-16，并在声明 Big5/GB 编码时支持对应旧编码。自动匹配复用同目录列表与多段后缀优先级规则，仅读取首条可用候选字幕；Android 11 及以上可从字幕选择器打开本机共享存储授权设置。
 
 - 默认按系统硬解、系统软解、LibVLC 软解顺序尝试。优先软解时，将两种软解放在硬解之前。当前解码路径缺失、解析失败或解码出错时会尝试后续路径，保留进度、播放状态和倍速。
 - LibVLC 使用本机只读文件描述符或 Android 8.0 起可用的 SMB 代理文件描述符。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。Android 6.0–7.1 的 SMB 视频使用设备自带的解码器。
@@ -188,8 +193,8 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 
 - **播放器归属**：`MainViewModel` 持有会话级 `AudioPlaybackController`，内部只有一个 Media3 `ExoPlayer` 实例，音频属性配置为音乐并启用拔出耳机自动暂停；首次打开音频时创建，离开音频页或 ViewModel 清理时释放。UI 只订阅 `audioState` 并派发动作，不再自行创建播放器。
 - **队列与模式**：播放队列复用当前目录中同类型、当前排序的条目；`advanceAudioQueue` 通过 `nextQueueIndex` / `previousQueueIndex` 计算目标下标，实现顺序播放、单曲循环、列表循环和随机播放。播放器进入 `STATE_ENDED` 时触发自动续播，顺序播放到末尾即停止。
-- **歌词**：`AudioLyricsRepository` 先读取同目录同名 `.lrc`（最多 1 MiB），为空时再解析音频头部（最多 512 KiB）的内嵌歌词（ID3v2.3/2.4 `USLT`、FLAC Vorbis `LYRICS` / `UNSYNCEDLYRICS`）；文本按 UTF-8 BOM、UTF-16 BOM、严格 UTF-8、GB18030 的顺序解码。含时间标签的文本解析为 LRC 行并支持 `[offset:±毫秒]`，内嵌纯文本降级为单行。
-- **封面**：`ThumbnailRepository.audioCover` 优先读取同目录的 `cover` / `folder` / `front` / `albumart` / `album` / `artwork` 图片（按目录缓存字节，同一专辑只读一次）；其次读取内嵌封面：先读 16 KiB 文件头，FLAC 沿元数据块头链表逐块跳转（每次只读 4 字节块头，按 `PICTURE` 块声明精确读取块体，不受 padding/seektable 大小影响），MP3 按 ID3 标签长度读取 `APIC`/`PIC`，避免 `MediaMetadataRetriever` 扫描整文件；其他容器仍回退到系统解析器。结果降采样到最长边 1280 后按文件 key 以 JPEG 缓存在 `covers/`。
+- **歌词**：`AudioLyricsRepository` 先并行/快速读取同目录同名 `.lrc`（最多 1 MiB），为空时在单次 `RandomAccessReader` 上先读 16 KiB 文件头判断容器并按标签声明长度定向补读解析内嵌歌词（ID3v2.3/2.4 `USLT`、FLAC Vorbis `LYRICS` / `UNSYNCEDLYRICS`），解析顺序为 UTF-8 BOM、UTF-16 BOM、严格 UTF-8、GB18030，含时间标签的文本支持 `[offset:±毫秒]`。
+- **封面**：`ThumbnailRepository` 优先共享浏览阶段已落盘的音频/同目录共享封面缓存，未命中时再在缩略图会话并行拉取同目录封面（按目录共享 `covers/dir-<hash>.jpg`）或按 ID3v2 / FLAC / MP4 / Ogg 容器精准提取内嵌封面并降采样至最长边 1280px；切曲先通过 `peekCachedFile` 即时显示已有缓存并取消过期请求。
 - **会话状态**：播放模式与定时退出只保存在 `AudioPlaybackController` 的内存状态中，不写入 Room。定时器按墙上时钟计时，暂停播放期间继续倒计时；到期暂停并停止播放、返回文件列表。
 - **当前范围**：不含 MediaSession、前台服务、后台播放与通知栏控制；如需离开音频页后继续播放，应单独立项。
 
@@ -198,12 +203,12 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 - **导航模型**：`Screen` 密封类表示 Network / Browser / ImageViewer / TextPreview / AudioPreview / VideoPreview。
 - **返回处理**：`BackHandler` 统一拦截返回键，根据当前屏幕执行返回上级目录或退出预览。
 - **焦点系统**：列表/网格项使用 `focusable()` + `onFocusChanged` + 自定义 `FocusSurface`，适配电视 D-pad；聚焦时高亮边框与背景变色。
-- **浏览模式**：列表与网格可切换；右侧固定 260dp 预览面板显示当前焦点文件信息。
-- **搜索与排序**：按名称递归搜索当前目录树；按名称、大小或修改时间升序 / 降序排列，目录始终优先。
+- **浏览模式与元信息探测**：列表与网格可切换；仅列表模式右侧预览面板及文件详情弹窗主动探测元信息，`MainViewModel` 维护 256 条 LRU 元信息缓存并对 SMB 缓存未命中施加 120ms 防抖。`PreviewMetadataRepository` 对非 MP4/M4V/MOV 视频跳过网络读取，MP4 若头部 `moov` 已含时长则跳过文件尾探测，图片先探测 64 KiB 文件头按需扩至 256 KiB；列表项预先缓存背景渐变、格式图标集、文件大小单位与 `ThreadLocal<DateFormat>` 降低滚动分配开销。
+- **搜索与排序**：使用 `Semaphore(6)` 并发遍历子目录树搜索文件名；按名称、大小或修改时间升序 / 降序排列，目录始终优先。
 - **路径跳转**：工具栏可直接编辑当前路径并跳转，路径仍经过文件源边界校验。
 - **显示设置**：支持全局字体缩放，通过 `CompositionLocalProvider(LocalDensity)` 注入。
 - **浏览恢复**：最近目录与目录焦点锚点持久化到 SQLite；切换来源或重启后可恢复上次目录和默认焦点。
-- **图片胶卷懒加载**：LazyRow 从网格和列表共用的缓存加载可见项。切图时保留仍可见项的请求，仅在选中的照片移出可视范围时滚动胶卷；大图加载期间独立保留当前照片的缩略图请求。
+- **图片胶卷懒加载**：LazyRow 从网格和列表共用的缓存加载可见项。切图时保留仍可见项的请求，仅在选中的照片移出可视范围时滚动胶卷；切图期间预热前后相邻图片缩略图并在大图加载期间独立保留当前照片的缩略图请求。
 
 ## 开发与构建
 
