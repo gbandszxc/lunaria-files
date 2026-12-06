@@ -38,6 +38,7 @@ import com.github.gbandszxc.lunariafiles.ui.preview.previousQueueIndex
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -862,30 +863,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 updatedAtMillis = System.currentTimeMillis(),
             )
         }
+        val media = StreamingMedia(source, item)
+        val browserItems = _state.value.browser.items
+        val inBrowserDir = browserItems.any { it.handle == item.handle }
+        val immediateSubMatches = if (inBrowserDir) matchVideoSubtitles(item, browserItems) else emptyList()
+        val immediateAudioMatches = if (inBrowserDir) matchVideoAudio(item, browserItems) else emptyList()
+        val auxSource = thumbnailSources[item.handle.sourceKey] ?: source
         previewJob?.cancel()
-        _state.update { it.copy(screen = screen, previewItems = items, preview = PreviewState(loading = true)) }
+        _state.update {
+            it.copy(
+                screen = screen,
+                previewItems = items,
+                preview = PreviewState(
+                    media = media,
+                    videoSubtitleMatches = immediateSubMatches,
+                    videoAudioMatches = immediateAudioMatches,
+                ),
+            )
+        }
         previewJob = viewModelScope.launch {
-            val siblings = mediaDirectoryItems(source, item, _state.value.browser.items, items)
+            val siblings = mediaDirectoryItems(auxSource, item, browserItems, items)
+            val subMatches = if (inBrowserDir) immediateSubMatches else matchVideoSubtitles(item, siblings)
+            val audioMatches = if (inBrowserDir) immediateAudioMatches else matchVideoAudio(item, siblings)
             if (_state.value.screen == screen) {
-                _state.update { it.copy(previewItems = previewItems(siblings, it.browserSort, item)) }
+                _state.update {
+                    it.copy(
+                        previewItems = if (inBrowserDir) it.previewItems else previewItems(siblings, it.browserSort, item),
+                        preview = it.preview.copy(
+                            videoSubtitleMatches = subMatches,
+                            videoAudioMatches = audioMatches,
+                        ),
+                    )
+                }
             }
-            val matches = matchVideoSubtitles(item, siblings)
-            val subtitle = matches.firstNotNullOfOrNull { (file) ->
+            val subtitle = subMatches.firstNotNullOfOrNull { (file) ->
                 try {
-                    LoadedVideoSubtitle(file, readVideoSubtitle(source, file.handle.path))
+                    LoadedVideoSubtitle(file, readVideoSubtitle(auxSource, file.handle.path))
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
                     null
                 }
             }
-            if (_state.value.screen == screen) _state.update {
-                it.copy(preview = PreviewState(
-                    media = StreamingMedia(source, item),
-                    videoSubtitle = subtitle,
-                    videoSubtitleMatches = matches,
-                    videoAudioMatches = matchVideoAudio(item, siblings),
-                ))
+            if (subtitle != null && _state.value.screen == screen) {
+                _state.update { it.copy(preview = it.preview.copy(videoSubtitle = subtitle)) }
             }
         }
     }
@@ -904,10 +925,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val media = StreamingMedia(source, item)
         val current = _state.value
         val browserItems = current.browser.items
+        val cachedCover = current.thumbnails[thumbKey(item)]
         // 跨目录搜索命中时先补齐队列，以免短音频播完时还无法续播下一首。
         val loadingQueue = current.screen !is Screen.AudioPreview && browserItems.none { it.handle == item.handle }
+        val auxSource = thumbnailSources[item.handle.sourceKey] ?: source
         previewJob?.cancel()
-        val preview = PreviewState(media = media, lyricsLoading = true)
+        val preview = PreviewState(media = media, cover = cachedCover, lyricsLoading = true)
         _state.update {
             it.copy(
                 screen = screen,
@@ -917,40 +940,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (!loadingQueue) ensureAudioController().load(media)
         previewJob = viewModelScope.launch {
-            val siblings = mediaDirectoryItems(source, item, browserItems, items)
+            val siblings = mediaDirectoryItems(auxSource, item, browserItems, items)
             if (loadingQueue) {
                 if (_state.value.screen != screen) return@launch
                 _state.update { it.copy(previewItems = previewItems(siblings, it.browserSort, item), preview = preview) }
                 ensureAudioController().load(media)
             }
-            try {
-                val cover = thumbnails.thumbnailFile(source, item)
-                if (cover != null && _state.value.screen == screen) {
-                    _state.update { it.copy(preview = it.preview.copy(cover = cover)) }
+            coroutineScope {
+                if (cachedCover == null) {
+                    launch {
+                        try {
+                            val cover = thumbnails.thumbnailFile(auxSource, item)
+                            if (cover != null && _state.value.screen == screen) {
+                                _state.update { it.copy(preview = it.preview.copy(cover = cover)) }
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            // 封面失败不影响播放
+                        }
+                    }
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // 封面失败不影响播放
-            }
-            // 歌词异常不写入 preview.error，按无歌词处理。
-            val lyrics = try {
-                val lrcName = "${item.name.substringBeforeLast('.', item.name)}.lrc"
-                audioLyrics.load(source, item, siblings.firstOrNull { it.name.equals(lrcName, ignoreCase = true) })
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                null
-            }
-            if (_state.value.screen == screen) {
-                _state.update {
-                    it.copy(
-                        preview = it.preview.copy(
-                            timedText = lyrics?.cues.orEmpty(),
-                            lyricsLoading = false,
-                            lyricsSource = lyrics?.source?.label?.takeIf { label -> label.isNotBlank() },
-                        ),
-                    )
+                launch {
+                    // 歌词异常不写入 preview.error，按无歌词处理。
+                    val lyrics = try {
+                        val lrcName = "${item.name.substringBeforeLast('.', item.name)}.lrc"
+                        audioLyrics.load(auxSource, item, siblings.firstOrNull { it.name.equals(lrcName, ignoreCase = true) })
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (_state.value.screen == screen) {
+                        _state.update {
+                            it.copy(
+                                preview = it.preview.copy(
+                                    timedText = lyrics?.cues.orEmpty(),
+                                    lyricsLoading = false,
+                                    lyricsSource = lyrics?.source?.label?.takeIf { label -> label.isNotBlank() },
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -9,8 +9,10 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import com.github.gbandszxc.lunariafiles.domain.FileSourceDataSource
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import kotlin.random.Random
@@ -73,7 +75,15 @@ class AudioPlaybackController(
     private val onSleepTimerExpired: () -> Unit,
 ) {
     private val appContext: Context = context.applicationContext
+    private val extractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
     private val player: ExoPlayer = ExoPlayer.Builder(appContext)
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(5_000, 15_000, 200, 400)
+                .setBackBuffer(10_000, true)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build(),
+        )
         .setAudioAttributes(AUDIO_ATTRIBUTES, true)
         .setHandleAudioBecomingNoisy(true)
         .build()
@@ -82,6 +92,7 @@ class AudioPlaybackController(
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
 
     private var loadedMedia: StreamingMedia? = null
+    private var activeFactory: FileSourceDataSource.Factory? = null
     private var endedNotified = false
     private var ticker: Job? = null
     private var sleepTimerDeadlineMs: Long? = null
@@ -156,10 +167,13 @@ class AudioPlaybackController(
                 error = null,
             )
         }
-        val mediaSource = DefaultMediaSourceFactory(appContext)
-            .setDataSourceFactory(FileSourceDataSource.Factory(media))
+        val previousFactory = activeFactory
+        val factory = FileSourceDataSource.Factory(media)
+        activeFactory = factory
+        val mediaSource = DefaultMediaSourceFactory(factory, extractorsFactory)
             .createMediaSource(MediaItem.fromUri(media.uri))
         player.setMediaSource(mediaSource)
+        runCatching { previousFactory?.close() }
         player.prepare()
         player.playWhenReady = playWhenReady
         startTicker()
@@ -213,6 +227,8 @@ class AudioPlaybackController(
         sleepTimerDeadlineMs = null
         player.removeListener(listener)
         player.release()
+        runCatching { activeFactory?.close() }
+        activeFactory = null
     }
 
     private fun startTicker() {

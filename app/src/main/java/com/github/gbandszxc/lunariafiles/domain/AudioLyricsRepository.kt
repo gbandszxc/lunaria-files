@@ -2,6 +2,7 @@ package com.github.gbandszxc.lunariafiles.domain
 
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileSource
+import com.github.gbandszxc.lunariafiles.data.RandomAccessReader
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
@@ -22,7 +23,7 @@ class AudioLyricsRepository {
                 val cues = parseLrc(text)
                 if (cues.isNotEmpty()) return@withContext AudioLyrics(cues, AudioLyricsSource.ExternalLrc)
             }
-            val text = extractEmbeddedLyrics(source.readPrefix(item.handle.path, EMBEDDED_HEADER_BYTES), item.name)
+            val text = loadEmbeddedLyricsSelective(source, item)
             if (text == null) return@withContext AudioLyrics()
             val cues = parseLrc(text)
             when {
@@ -37,9 +38,60 @@ class AudioLyricsRepository {
         }
     }
 
+    private suspend fun loadEmbeddedLyricsSelective(source: FileSource, item: FileItem): String? =
+        source.openRandomAccess(item.handle.path, item.size).use { reader ->
+            val prefix = reader.readAt(0L, PROBE_INITIAL_BYTES)
+            when {
+                AudioBinaryTags.startsWithAscii(prefix, "ID3") -> {
+                    val tagLength = AudioBinaryTags.id3TagLength(prefix)?.coerceAtMost(EMBEDDED_HEADER_BYTES)
+                    val header = if (tagLength != null && tagLength > prefix.size) {
+                        prefix + reader.readAt(prefix.size.toLong(), tagLength - prefix.size)
+                    } else {
+                        prefix
+                    }
+                    id3Lyrics(header)
+                }
+                AudioBinaryTags.startsWithAscii(prefix, "fLaC") -> flacLyricsSelective(reader, prefix)
+                else -> null
+            }
+        }
+
+    private suspend fun flacLyricsSelective(reader: RandomAccessReader, prefix: ByteArray): String? {
+        var offset = 4
+        var visited = 0
+        while (visited++ < MAX_FLAC_METADATA_BLOCKS) {
+            val headerBytes = if (offset + 4 <= prefix.size) {
+                prefix.copyOfRange(offset, offset + 4)
+            } else {
+                reader.readAt(offset.toLong(), 4)
+            }
+            val header = AudioBinaryTags.flacBlockHeader(headerBytes, 0) ?: return null
+            val start = offset + 4L
+            val end = start + header.length
+            if (header.type == VORBIS_COMMENT_BLOCK && header.length in 1..EMBEDDED_HEADER_BYTES) {
+                val body = if (end <= prefix.size) {
+                    prefix.copyOfRange(start.toInt(), end.toInt())
+                } else {
+                    reader.readAt(start, header.length)
+                }
+                if (body.size >= header.length) {
+                    val tags = AudioBinaryTags.vorbisComments(body)
+                    val lyrics = tags["LYRICS"]?.takeIf { it.isNotBlank() } ?: tags["UNSYNCEDLYRICS"]?.takeIf { it.isNotBlank() }
+                    if (lyrics != null) return lyrics.trim()
+                }
+            }
+            if (header.last || end <= offset || end > MAX_FLAC_HEADER_SCAN_BYTES) return null
+            offset = end.toInt()
+        }
+        return null
+    }
+
     private companion object {
         const val EXTERNAL_LRC_BYTES = 1024 * 1024
+        const val PROBE_INITIAL_BYTES = 16 * 1024
         const val EMBEDDED_HEADER_BYTES = 512 * 1024
+        const val MAX_FLAC_METADATA_BLOCKS = 128
+        const val MAX_FLAC_HEADER_SCAN_BYTES = 64L * 1024 * 1024
     }
 }
 

@@ -8,14 +8,20 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import com.github.gbandszxc.lunariafiles.data.BufferedRandomAccessReader
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileSource
+import com.github.gbandszxc.lunariafiles.data.LocalFileSource
+import com.github.gbandszxc.lunariafiles.data.RandomAccessReader
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 data class StreamingMedia(val source: FileSource, val item: FileItem) {
     val uri: Uri = "lunariafiles://media/${Uri.encode(item.name)}".toUri()
@@ -23,15 +29,81 @@ data class StreamingMedia(val source: FileSource, val item: FileItem) {
 
 data class TimedTextCue(val startMs: Long, val endMs: Long, val text: String)
 
+internal class SharedMediaReader(private val media: StreamingMedia) : AutoCloseable {
+    private val lock = Any()
+    private var reader: RandomAccessReader? = null
+    private var activeSources = 0
+    private var idleCloseFuture: ScheduledFuture<*>? = null
+    @Volatile private var closed = false
+
+    fun acquireReader(): RandomAccessReader = synchronized(lock) {
+        if (closed) throw IOException("媒体读取器已关闭")
+        idleCloseFuture?.cancel(false)
+        idleCloseFuture = null
+        activeSources++
+        reader ?: createReader().also { reader = it }
+    }
+
+    fun releaseSource() {
+        synchronized(lock) {
+            activeSources = (activeSources - 1).coerceAtLeast(0)
+            if (activeSources == 0 && !closed && reader != null) {
+                idleCloseFuture?.cancel(false)
+                idleCloseFuture = idleScheduler.schedule({ closeIfIdle() }, IDLE_CLOSE_SECONDS, TimeUnit.SECONDS)
+            }
+        }
+    }
+
+    private fun createReader(): RandomAccessReader {
+        val raw = media.source.openRandomAccess(media.item.handle.path, media.item.size)
+        return if (media.source is LocalFileSource) {
+            raw
+        } else {
+            BufferedRandomAccessReader.forStreaming(raw, media.item.size)
+        }
+    }
+
+    private fun closeIfIdle() {
+        val toClose = synchronized(lock) {
+            if (activeSources == 0) reader.also { reader = null } else null
+        }
+        runCatching { toClose?.close() }
+    }
+
+    override fun close() {
+        val toClose = synchronized(lock) {
+            closed = true
+            idleCloseFuture?.cancel(false)
+            idleCloseFuture = null
+            activeSources = 0
+            reader.also { reader = null }
+        }
+        runCatching { toClose?.close() }
+    }
+
+    private companion object {
+        const val IDLE_CLOSE_SECONDS = 3L
+        val idleScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "MediaReaderIdle").apply { isDaemon = true }
+        }
+    }
+}
+
 @OptIn(UnstableApi::class)
-class FileSourceDataSource(private val media: StreamingMedia) : BaseDataSource(false) {
+class FileSourceDataSource internal constructor(
+    private val media: StreamingMedia,
+    private val sharedReader: SharedMediaReader,
+    private val ownsReader: Boolean = false,
+) : BaseDataSource(false) {
+    constructor(media: StreamingMedia) : this(media, SharedMediaReader(media), ownsReader = true)
+
     private var position = 0L
     private var remaining = 0L
     private var opened = false
-    private var readBuffer = ByteArray(0)
-    private var bufferPosition = 0L
+    private var activeReader: RandomAccessReader? = null
 
     override fun open(dataSpec: DataSpec): Long {
+        if (opened) close()
         transferInitializing(dataSpec)
         val size = media.item.size ?: C.LENGTH_UNSET.toLong()
         position = dataSpec.position
@@ -40,8 +112,8 @@ class FileSourceDataSource(private val media: StreamingMedia) : BaseDataSource(f
             size != C.LENGTH_UNSET.toLong() -> (size - position).coerceAtLeast(0)
             else -> C.LENGTH_UNSET.toLong()
         }
+        activeReader = sharedReader.acquireReader()
         opened = true
-        readBuffer = ByteArray(0)
         transferStarted(dataSpec)
         return remaining
     }
@@ -49,39 +121,38 @@ class FileSourceDataSource(private val media: StreamingMedia) : BaseDataSource(f
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (remaining == 0L) return C.RESULT_END_OF_INPUT
-        if (position !in bufferPosition until bufferPosition + readBuffer.size) {
-            val requested = minOf(
-                maxOf(length, READ_AHEAD_BYTES).toLong(),
-                remaining.takeIf { it != C.LENGTH_UNSET.toLong() } ?: MAX_READ_BYTES.toLong(),
-                MAX_READ_BYTES.toLong(),
-            ).toInt()
-            bufferPosition = position
-            readBuffer = runBlocking(Dispatchers.IO) { media.source.readRange(media.item.handle.path, position, requested) }
-            if (readBuffer.isEmpty()) return C.RESULT_END_OF_INPUT
+        val reader = activeReader ?: return C.RESULT_END_OF_INPUT
+        val requested = if (remaining != C.LENGTH_UNSET.toLong()) {
+            minOf(length.toLong(), remaining).toInt()
+        } else {
+            length
         }
-        val sourceOffset = (position - bufferPosition).toInt()
-        val copied = minOf(length.toLong(), (readBuffer.size - sourceOffset).toLong(), remaining.takeIf { it != C.LENGTH_UNSET.toLong() } ?: length.toLong()).toInt()
-        readBuffer.copyInto(destination = buffer, destinationOffset = offset, startIndex = sourceOffset, endIndex = sourceOffset + copied)
-        position += copied
-        if (remaining != C.LENGTH_UNSET.toLong()) remaining -= copied
-        bytesTransferred(copied)
-        return copied
+        val read = reader.readAtBlocking(position, buffer, offset, requested)
+        if (read <= 0) return C.RESULT_END_OF_INPUT
+        position += read
+        if (remaining != C.LENGTH_UNSET.toLong()) remaining -= read
+        bytesTransferred(read)
+        return read
     }
 
     override fun getUri(): Uri = media.uri
 
     override fun close() {
-        if (opened) transferEnded()
-        opened = false
+        if (opened) {
+            opened = false
+            activeReader = null
+            sharedReader.releaseSource()
+            transferEnded()
+        }
+        if (ownsReader) sharedReader.close()
     }
 
-    class Factory(private val media: StreamingMedia) : DataSource.Factory {
-        override fun createDataSource(): DataSource = FileSourceDataSource(media)
-    }
+    class Factory(private val media: StreamingMedia) : DataSource.Factory, AutoCloseable {
+        private val sharedReader = SharedMediaReader(media)
 
-    private companion object {
-        const val MAX_READ_BYTES = 1024 * 1024
-        const val READ_AHEAD_BYTES = 256 * 1024
+        override fun createDataSource(): DataSource = FileSourceDataSource(media, sharedReader, ownsReader = false)
+
+        override fun close() = sharedReader.close()
     }
 }
 

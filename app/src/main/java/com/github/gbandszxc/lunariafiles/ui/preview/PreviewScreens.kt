@@ -1150,10 +1150,11 @@ private fun VideoPlayer(
     val trackBitrates = remember(media, decoderPreference, attempt) { VideoTrackBitrates() }
     val readVlcSubtitles = decoder == VideoDecoder.Vlc &&
         media.item.name.substringAfterLast('.').lowercase(Locale.ROOT) in setOf("mkv", "webm")
+    val playerResources = remember(media, decoderPreference, attempt) { mutableListOf<AutoCloseable>() }
     val player: Player = remember(media, decoderPreference, attempt) {
         when (decoder) {
             VideoDecoder.Vlc -> VlcVideoPlayer(context, media, subtitle != null || readVlcSubtitles, externalAudio)
-            else -> createMediaCodecVideoPlayer(context, media, decoder, assSubtitles, externalAudio, trackBitrates)
+            else -> createMediaCodecVideoPlayer(context, media, decoder, assSubtitles, externalAudio, trackBitrates, playerResources)
         }
     }
     var playing by remember { mutableStateOf(false) }
@@ -1163,8 +1164,9 @@ private fun VideoPlayer(
     var error by remember(media, decoderPreference) { mutableStateOf<String?>(null) }
     var ready by remember(player) { mutableStateOf(false) }
     var renderedFrame by remember(player) { mutableStateOf(false) }
+    val subtitleResources = remember(player) { mutableListOf<AutoCloseable>() }
     val subtitleReader = remember(player) {
-        if (readVlcSubtitles) createVideoSubtitleReader(context, media, assSubtitles) else null
+        if (readVlcSubtitles) createVideoSubtitleReader(context, media, assSubtitles, subtitleResources) else null
     }
     val textPlayer = subtitleReader ?: player as? ExoPlayer
     var textTracks by remember(textPlayer) { mutableStateOf(Tracks.EMPTY) }
@@ -1302,7 +1304,11 @@ private fun VideoPlayer(
         player.setPlaybackSpeed(speed)
         if (attempt.positionMs > 0) player.seekTo(attempt.positionMs)
         player.prepare()
-        onDispose { player.removeListener(listener); player.release() }
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+            playerResources.forEach { runCatching { it.close() } }
+        }
     }
 
     val mergedAudio = player is ExoPlayer && externalAudio != null
@@ -1360,6 +1366,7 @@ private fun VideoPlayer(
         onDispose {
             textPlayer?.removeListener(listener)
             subtitleReader?.release()
+            subtitleResources.forEach { runCatching { it.close() } }
         }
     }
     val mergedText = mergedAudio && subtitleReader == null

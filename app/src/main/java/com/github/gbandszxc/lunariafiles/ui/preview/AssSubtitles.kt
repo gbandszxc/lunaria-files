@@ -1,6 +1,7 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
 import android.content.res.Resources
+import android.net.Uri
 import android.util.Log
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +40,8 @@ import io.github.peerless2012.ass.media.AssHandlerConfig
 import io.github.peerless2012.ass.media.type.AssRenderType
 import io.github.peerless2012.ass.media.widget.AssSubtitleView
 import kotlinx.coroutines.delay
+import java.lang.ref.SoftReference
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
@@ -87,9 +90,8 @@ internal class AssSubtitles(private val resources: Resources) {
 
     private inline fun loadTrack(load: () -> AssTrack?): AssTrack? = try {
         if (!fontsLoaded) {
-            val fonts = mapOf("MiSans-Regular.otf" to R.font.misans_regular, "MiSans-Bold.otf" to R.font.misans_bold)
-            fonts.forEach { (name, id) ->
-                resources.openRawResource(id).use { handler.ass.addFont(name, it.readBytes()) }
+            AssFontCache.fonts(resources).forEach { (name, bytes) ->
+                handler.ass.addFont(name, bytes)
             }
             fontsLoaded = true
         }
@@ -107,6 +109,21 @@ internal class AssSubtitles(private val resources: Resources) {
         released = true
         handler.release()
         embeddedTracks.clear()
+    }
+}
+
+private object AssFontCache {
+    private var cached: SoftReference<Map<String, ByteArray>>? = null
+
+    @Synchronized
+    fun fonts(resources: Resources): Map<String, ByteArray> {
+        cached?.get()?.let { return it }
+        val loaded = mapOf(
+            "MiSans-Regular.otf" to resources.openRawResource(R.font.misans_regular).use { it.readBytes() },
+            "MiSans-Bold.otf" to resources.openRawResource(R.font.misans_bold).use { it.readBytes() },
+        )
+        cached = SoftReference(loaded)
+        return loaded
     }
 }
 
@@ -140,8 +157,11 @@ private fun useMiSansInAss(script: String): String {
 
 private fun miSansFamily(font: String) = if (font.trimStart().startsWith('@')) "@MiSans" else "MiSans"
 
-private fun useMiSansInAssDialogue(dialogue: String): String = assOverride.replace(dialogue) { block ->
-    assFontTag.replace(block.value) { tag -> "\\fn${miSansFamily(tag.groupValues[1])}" }
+private fun useMiSansInAssDialogue(dialogue: String): String {
+    if ('{' !in dialogue || "\\fn" !in dialogue) return dialogue
+    return assOverride.replace(dialogue) { block ->
+        assFontTag.replace(block.value) { tag -> "\\fn${miSansFamily(tag.groupValues[1])}" }
+    }
 }
 
 @UnstableApi
@@ -152,24 +172,34 @@ internal fun AssSubtitles.extractorsFactory(): ExtractorsFactory {
         override fun supportsFormat(format: Format): Boolean =
             format.sampleMimeType != MimeTypes.TEXT_SSA && defaultSubtitles.supportsFormat(format)
     }
-    return ExtractorsFactory {
-        default.createExtractors().map { extractor ->
-            if (extractor !is MatroskaExtractor) return@map extractor
-            val matroska = MatroskaExtractor(allButStyledAss)
-            object : Extractor by matroska {
-                override fun init(output: ExtractorOutput) {
-                    val fallback = SubtitleTranscodingExtractorOutput(output, defaultSubtitles)
-                    matroska.init(object : ExtractorOutput by output {
-                        override fun track(id: Int, type: Int): TrackOutput {
-                            val delegate = output.track(id, type)
-                            return if (type == C.TRACK_TYPE_TEXT) {
-                                AssTrackOutput(delegate, this@extractorsFactory) { fallback.track(id, type) }
-                            } else delegate
-                        }
-                    })
-                }
+    fun wrap(extractors: Array<Extractor>): Array<Extractor> = extractors.map { extractor ->
+        if (extractor !is MatroskaExtractor) return@map extractor
+        val matroska = MatroskaExtractor(allButStyledAss)
+        object : Extractor by matroska {
+            override fun init(output: ExtractorOutput) {
+                val fallback = SubtitleTranscodingExtractorOutput(output, defaultSubtitles)
+                matroska.init(object : ExtractorOutput by output {
+                    override fun track(id: Int, type: Int): TrackOutput {
+                        val delegate = output.track(id, type)
+                        return if (type == C.TRACK_TYPE_TEXT) {
+                            AssTrackOutput(delegate, this@extractorsFactory) { fallback.track(id, type) }
+                        } else delegate
+                    }
+                })
             }
-        }.toTypedArray()
+        }
+    }.toTypedArray()
+
+    return object : ExtractorsFactory {
+        override fun createExtractors(): Array<Extractor> = wrap(default.createExtractors())
+
+        override fun createExtractors(uri: Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> {
+            val normalizedUri = uri.lastPathSegment?.let { last ->
+                val lower = last.lowercase(Locale.ROOT)
+                if (lower == last) uri else uri.buildUpon().path("/media/$lower").build()
+            } ?: uri
+            return wrap(default.createExtractors(normalizedUri, responseHeaders))
+        }
     }
 }
 

@@ -53,6 +53,7 @@ internal class VlcVideoPlayer(
     private var preferredSpuTrack: Int? = null
     private var durationMs = C.TIME_UNSET
     private val handler = Handler(Looper.getMainLooper())
+    private var firstFrameChecks = 0
     private val checkFirstFrame = object : Runnable {
         override fun run() {
             val nativePlayer = player ?: return
@@ -69,7 +70,8 @@ internal class VlcVideoPlayer(
                 invalidateState()
                 notifyFirstFrame = false
             } else {
-                handler.postDelayed(this, 50)
+                val intervalMs = if (firstFrameChecks++ < 15) 16L else 50L
+                handler.postDelayed(this, intervalMs)
             }
         }
     }
@@ -217,7 +219,8 @@ internal class VlcVideoPlayer(
     override fun handlePrepare() = Futures.immediateVoidFuture().also {
         try {
             descriptor = stream.openFileDescriptor(context)
-            val vlc = LibVLC(context.applicationContext, arrayListOf("--no-video-title-show"))
+            firstFrameChecks = 0
+            val vlc = LibVLC(context.applicationContext, arrayListOf("--no-video-title-show", "--file-caching=500"))
             library = vlc
             val nativePlayer = MediaPlayer(vlc)
             player = nativePlayer

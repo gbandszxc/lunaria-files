@@ -7,6 +7,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
@@ -15,6 +16,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.FilteringMediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.domain.FileSourceDataSource
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
@@ -46,7 +48,20 @@ internal fun createMediaCodecVideoPlayer(
     assSubtitles: AssSubtitles,
     externalAudio: StreamingMedia?,
     trackBitrates: VideoTrackBitrates,
+    resources: MutableList<AutoCloseable> = mutableListOf(),
 ): ExoPlayer {
+    val isLocal = media.source is LocalFileSource
+    val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            if (isLocal) 5_000 else 15_000,
+            if (isLocal) 15_000 else 30_000,
+            if (isLocal) 250 else 500,
+            if (isLocal) 500 else 1_000,
+        )
+        .setBackBuffer(5_000, true)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .setTargetBufferBytes(if (isLocal) 32 * 1024 * 1024 else 48 * 1024 * 1024)
+        .build()
     val renderers = DefaultRenderersFactory(context)
         .setEnableDecoderFallback(true)
         .setMediaCodecSelector { mimeType, secure, tunneling ->
@@ -57,23 +72,34 @@ internal fun createMediaCodecVideoPlayer(
                 codecs
             }
         }
-    val video = DefaultMediaSourceFactory(FileSourceDataSource.Factory(media), trackBitrates.observe(assSubtitles.extractorsFactory(), source = 0))
+    val videoFactory = FileSourceDataSource.Factory(media).also { resources += it }
+    val video = DefaultMediaSourceFactory(videoFactory, trackBitrates.observe(assSubtitles.extractorsFactory(), source = 0))
         .createMediaSource(MediaItem.fromUri(media.uri))
     val source = if (externalAudio == null) video else {
+        val audioFactory = FileSourceDataSource.Factory(externalAudio).also { resources += it }
         val audio = DefaultMediaSourceFactory(
-            FileSourceDataSource.Factory(externalAudio),
+            audioFactory,
             trackBitrates.observe(DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true), source = 1),
         ).createMediaSource(MediaItem.fromUri(externalAudio.uri))
         MergingMediaSource(true, video, FilteringMediaSource(audio, C.TRACK_TYPE_AUDIO))
     }
-    return ExoPlayer.Builder(context, renderers).build().apply { setMediaSource(source) }
+    return ExoPlayer.Builder(context, renderers)
+        .setLoadControl(loadControl)
+        .build()
+        .apply { setMediaSource(source) }
 }
 
 /** VLC plays video and audio while the Matroska extractor supplies subtitle tracks. */
 @OptIn(UnstableApi::class)
-internal fun createVideoSubtitleReader(context: Context, media: StreamingMedia, subtitles: AssSubtitles): ExoPlayer =
-    ExoPlayer.Builder(context)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(FileSourceDataSource.Factory(media), subtitles.extractorsFactory()))
+internal fun createVideoSubtitleReader(
+    context: Context,
+    media: StreamingMedia,
+    subtitles: AssSubtitles,
+    resources: MutableList<AutoCloseable> = mutableListOf(),
+): ExoPlayer {
+    val factory = FileSourceDataSource.Factory(media).also { resources += it }
+    return ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(factory, subtitles.extractorsFactory()))
         .build().apply {
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
@@ -81,6 +107,7 @@ internal fun createVideoSubtitleReader(context: Context, media: StreamingMedia, 
                 .build()
             setMediaItem(MediaItem.fromUri(media.uri))
         }
+}
 
 @OptIn(UnstableApi::class)
 internal fun ExoPlayer.canRetryVideoWithAnotherDecoder(error: PlaybackException): Boolean {
