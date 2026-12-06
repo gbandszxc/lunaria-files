@@ -18,6 +18,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.RecycleSettings
 import com.github.gbandszxc.lunariafiles.data.persistence.RecycledFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -48,7 +49,7 @@ internal class FileManagement(
     val state = _state.asStateFlow()
 
     init {
-        RecycleCleanupService.schedule(app)
+        scope.launch(Dispatchers.IO) { RecycleCleanupService.schedule(app) }
         scope.launch {
             recycling.settings.collect { settings -> _state.update { it.copy(recycleSettings = settings) } }
         }

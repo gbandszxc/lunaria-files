@@ -19,8 +19,12 @@ import androidx.room.withTransaction
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 @Entity(tableName = "smb_connections")
 data class SmbConnectionEntity(
@@ -74,6 +78,9 @@ interface SmbConnectionDao {
 interface AppPreferenceDao {
     @Query("SELECT value FROM app_preferences WHERE key = :key LIMIT 1")
     fun observeValue(key: String): Flow<String?>
+
+    @Query("SELECT * FROM app_preferences")
+    fun observeAll(): Flow<List<AppPreferenceEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(preference: AppPreferenceEntity)
@@ -158,11 +165,13 @@ class SmbConnectionRepository internal constructor(
 
     val all: Flow<List<SmbConnectionInfo>> = connections.observeAll().map { items ->
         items.map { it.toModel(credentialCipher) }
-    }
+    }.flowOn(Dispatchers.IO)
 
     suspend fun save(info: SmbConnectionInfo) {
         val fixed = info.copy(id = info.id.ifBlank { UUID.randomUUID().toString() })
-        connections.upsert(fixed.toEntity(credentialCipher))
+        withContext(Dispatchers.IO) {
+            connections.upsert(fixed.toEntity(credentialCipher))
+        }
     }
 
     suspend fun delete(id: String) {
@@ -175,38 +184,36 @@ class SmbConnectionRepository internal constructor(
     }
 }
 
-class DisplaySettingsRepository(context: Context) {
-    private val preferences = AppDatabaseProvider.get(context).appPreferenceDao()
+class DisplaySettingsRepository internal constructor(database: AppDatabase) {
+    constructor(context: Context) : this(AppDatabaseProvider.get(context))
 
-    val fontScale: Flow<Float> = preferences.observeValue(FONT_SCALE_KEY).map { value ->
-        value?.toFloatOrNull()?.coerceIn(0.8f, 1.2f) ?: 1f
-    }
+    private val preferences = database.appPreferenceDao()
+
+    val fontScale: Flow<Float> = preferences.observeValue(FONT_SCALE_KEY).map(::parseFontScale)
 
     suspend fun setFontScale(value: Float) {
         preferences.put(AppPreferenceEntity(FONT_SCALE_KEY, value.coerceIn(0.8f, 1.2f).toString()))
     }
 
-    private companion object {
+    internal companion object {
         const val FONT_SCALE_KEY = "font_scale"
+        fun parseFontScale(value: String?): Float = value?.toFloatOrNull()?.coerceIn(0.8f, 1.2f) ?: 1f
     }
 }
+
 class PlaybackSettingsRepository internal constructor(database: AppDatabase) {
     constructor(context: Context) : this(AppDatabaseProvider.get(context))
 
     private val preferences = database.appPreferenceDao()
 
-    val seekStepSeconds: Flow<Int> = preferences.observeValue(SEEK_STEP_KEY).map { value ->
-        value?.toIntOrNull()?.takeIf { it in SUPPORTED_SEEK_STEPS } ?: DEFAULT_SEEK_STEP_SECONDS
-    }
+    val seekStepSeconds: Flow<Int> = preferences.observeValue(SEEK_STEP_KEY).map(::parseSeekStepSeconds)
 
     suspend fun setSeekStepSeconds(seconds: Int) {
         val valid = if (seconds in SUPPORTED_SEEK_STEPS) seconds else DEFAULT_SEEK_STEP_SECONDS
         preferences.put(AppPreferenceEntity(SEEK_STEP_KEY, valid.toString()))
     }
 
-    val videoDecoderPreference: Flow<VideoDecoderPreference> = preferences.observeValue(VIDEO_DECODER_KEY).map { value ->
-        VideoDecoderPreference.entries.firstOrNull { it.storageValue == value } ?: VideoDecoderPreference.HardwareFirst
-    }
+    val videoDecoderPreference: Flow<VideoDecoderPreference> = preferences.observeValue(VIDEO_DECODER_KEY).map(::parseVideoDecoderPreference)
 
     suspend fun setVideoDecoderPreference(preference: VideoDecoderPreference) {
         preferences.put(AppPreferenceEntity(VIDEO_DECODER_KEY, preference.storageValue))
@@ -217,7 +224,34 @@ class PlaybackSettingsRepository internal constructor(database: AppDatabase) {
         internal const val VIDEO_DECODER_KEY = "playback_video_decoder"
         const val DEFAULT_SEEK_STEP_SECONDS = 10
         val SUPPORTED_SEEK_STEPS = listOf(5, 10, 15, 30)
+
+        internal fun parseSeekStepSeconds(value: String?): Int =
+            value?.toIntOrNull()?.takeIf { it in SUPPORTED_SEEK_STEPS } ?: DEFAULT_SEEK_STEP_SECONDS
+
+        internal fun parseVideoDecoderPreference(value: String?): VideoDecoderPreference =
+            VideoDecoderPreference.entries.firstOrNull { it.storageValue == value } ?: VideoDecoderPreference.HardwareFirst
     }
+}
+
+internal data class StartupPreferencesSnapshot(
+    val fontScale: Float,
+    val seekStepSeconds: Int,
+    val videoDecoderPreference: VideoDecoderPreference,
+)
+
+internal class AppPreferencesSnapshotRepository internal constructor(database: AppDatabase) {
+    constructor(context: Context) : this(AppDatabaseProvider.get(context))
+
+    private val preferences = database.appPreferenceDao()
+
+    val startupPreferences: Flow<StartupPreferencesSnapshot> = preferences.observeAll().map { entries ->
+        val values = entries.associate { it.key to it.value }
+        StartupPreferencesSnapshot(
+            fontScale = DisplaySettingsRepository.parseFontScale(values[DisplaySettingsRepository.FONT_SCALE_KEY]),
+            seekStepSeconds = PlaybackSettingsRepository.parseSeekStepSeconds(values[PlaybackSettingsRepository.SEEK_STEP_KEY]),
+            videoDecoderPreference = PlaybackSettingsRepository.parseVideoDecoderPreference(values[PlaybackSettingsRepository.VIDEO_DECODER_KEY]),
+        )
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
 }
 
 

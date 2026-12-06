@@ -18,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.core.content.ContextCompat
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -74,6 +75,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
 import com.github.gbandszxc.lunariafiles.viewmodel.Screen
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,6 +116,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { ResourcesCompat.getFont(applicationContext, R.font.misans_regular) }
+            runCatching { ResourcesCompat.getFont(applicationContext, R.font.misans_semibold) }
+            runCatching { ResourcesCompat.getFont(applicationContext, R.font.misans_bold) }
+        }
         lifecycleScope.launch { cleanInterruptedPackageDownload(applicationContext) }
         val appName = getString(R.string.app_name)
         @Suppress("DEPRECATION")

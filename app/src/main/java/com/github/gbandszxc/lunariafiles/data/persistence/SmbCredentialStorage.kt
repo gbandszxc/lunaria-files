@@ -4,7 +4,14 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-internal fun smbCredentialCipher(alias: String = "lunaria_files_smb_credentials_v1") = KeystoreCredentialCipher(alias, "SMB 凭据")
+private const val DEFAULT_SMB_ALIAS = "lunaria_files_smb_credentials_v1"
+private val defaultSmbCredentialCipher by lazy {
+    KeystoreCredentialCipher(DEFAULT_SMB_ALIAS, "SMB 凭据")
+}
+
+internal fun smbCredentialCipher(alias: String = DEFAULT_SMB_ALIAS) =
+    if (alias == DEFAULT_SMB_ALIAS) defaultSmbCredentialCipher
+    else KeystoreCredentialCipher(alias, "SMB 凭据")
 
 internal fun credentialMigration1To2(
     cipher: KeystoreCredentialCipher,

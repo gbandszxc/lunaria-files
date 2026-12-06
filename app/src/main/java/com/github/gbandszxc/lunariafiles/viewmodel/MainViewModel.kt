@@ -13,6 +13,7 @@ import com.github.gbandszxc.lunariafiles.data.SmbFileSource
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.WritableFileSource
 import com.github.gbandszxc.lunariafiles.data.cacheKey
+import com.github.gbandszxc.lunariafiles.data.persistence.AppPreferencesSnapshotRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavigationRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
@@ -38,6 +39,7 @@ import com.github.gbandszxc.lunariafiles.ui.preview.previousQueueIndex
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -293,7 +295,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val local = LocalFileSource()
     private val connectionsStore = SmbConnectionRepository(app)
     private val displaySettings = DisplaySettingsRepository(app)
-    private val playbackSettings = PlaybackSettingsRepository(app)
+    private val preferencesSnapshot = AppPreferencesSnapshotRepository(app)
     private val navigation = BrowserNavigationRepository(app)
     private val history = FileOpenHistoryRepository(app)
     private val thumbnails = ThumbnailRepository(app)
@@ -372,18 +374,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
-            displaySettings.fontScale.collectLatest { fontScale ->
-                _state.update { it.copy(fontScale = fontScale) }
-            }
-        }
-        viewModelScope.launch {
-            playbackSettings.seekStepSeconds.collectLatest { seconds ->
-                _state.update { it.copy(seekStepSeconds = seconds) }
-            }
-        }
-        viewModelScope.launch {
-            playbackSettings.videoDecoderPreference.collectLatest { preference ->
-                _state.update { it.copy(videoDecoderPreference = preference) }
+            preferencesSnapshot.startupPreferences.collectLatest { settings ->
+                _state.update {
+                    it.copy(
+                        fontScale = settings.fontScale,
+                        seekStepSeconds = settings.seekStepSeconds,
+                        videoDecoderPreference = settings.videoDecoderPreference,
+                    )
+                }
             }
         }
         openLocal()
@@ -417,7 +415,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openLocal() {
         viewModelScope.launch {
-            openBrowser(local.key, navigation.locationFor(local.key)?.path.orEmpty())
+            val savedPath = withContext(Dispatchers.IO) { navigation.locationFor(local.key)?.path.orEmpty() }
+            openBrowser(local.key, savedPath)
         }
     }
 
@@ -528,11 +527,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         explicitFocusAnchor: String? = null,
     ) {
         val source = sources[sourceKey] ?: return showError("文件源不存在")
-        val path = if (sourceKey == local.key) local.normalizePath(requestedPath) else requestedPath
+        val path = if (sourceKey == local.key) withContext(Dispatchers.IO) { local.normalizePath(requestedPath) } else requestedPath
         val screen = Screen.Browser(sourceKey, path)
         val clearSearch = _state.value.screen != screen
-        val focusAnchorPath = explicitFocusAnchor ?: navigation.focusAnchorFor(sourceKey, path)
-        navigation.recordLocation(sourceKey, path, System.currentTimeMillis())
+        viewModelScope.launch(Dispatchers.IO) {
+            navigation.recordLocation(sourceKey, path, System.currentTimeMillis())
+        }
         browserJob?.cancel()
         searchJob?.cancel()
         browserMetadataJob?.cancel()
@@ -540,6 +540,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         cancelThumbnailRequests()
         if (forceRefresh) browserCache.remove(screen)
         browserCache[screen]?.let { cached ->
+            val focusAnchorPath = explicitFocusAnchor ?: withContext(Dispatchers.IO) {
+                navigation.focusAnchorFor(sourceKey, path)
+            }
             _state.update {
                 it.copy(
                     screen = screen,
@@ -565,7 +568,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 screen = screen,
                 browser = BrowserState(loading = true),
-                focusAnchorPath = focusAnchorPath,
+                focusAnchorPath = explicitFocusAnchor,
                 browserSearchQuery = if (clearSearch) "" else it.browserSearchQuery,
                 browserSearchItems = if (clearSearch) null else it.browserSearchItems,
                 browserSearchLoading = if (clearSearch) false else it.browserSearchLoading,
@@ -577,7 +580,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (source is SmbFileSource) {
                     launch { thumbnailSources[sourceKey]?.warmUp(path) }
                 }
+                val focusAnchorDeferred = async(Dispatchers.IO) {
+                    explicitFocusAnchor ?: navigation.focusAnchorFor(sourceKey, path)
+                }
                 val items = source.list(path)
+                val focusAnchorPath = focusAnchorDeferred.await()
                 thumbnails.rememberDirectory(sourceKey, path, items)
                 val preCached = thumbnails.findCachedFiles(items)
                 if (_state.value.screen == screen) {
