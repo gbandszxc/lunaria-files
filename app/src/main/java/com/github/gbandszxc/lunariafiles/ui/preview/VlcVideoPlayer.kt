@@ -65,7 +65,7 @@ internal class VlcVideoPlayer(
             }
             if (displayed) {
                 renderedFrame = true
-                if (!shouldPlay) nativePlayer.pause()
+                if (!shouldPlay && (externalAudio == null || externalAudioSelected)) nativePlayer.pause()
                 notifyFirstFrame = true
                 invalidateState()
                 notifyFirstFrame = false
@@ -220,7 +220,7 @@ internal class VlcVideoPlayer(
         try {
             descriptor = stream.openFileDescriptor(context)
             firstFrameChecks = 0
-            val vlc = LibVLC(context.applicationContext, arrayListOf("--no-video-title-show", "--file-caching=500"))
+            val vlc = LibVLC(context.applicationContext, arrayListOf("--no-video-title-show"))
             library = vlc
             val nativePlayer = MediaPlayer(vlc)
             player = nativePlayer
@@ -367,6 +367,7 @@ internal class VlcVideoPlayer(
                 }
                 applyPendingSeek()
                 updateAudioVolume(nativePlayer)
+                if (!shouldPlay && renderedFrame && externalAudio != null && externalAudioSelected) nativePlayer.pause()
                 onMediaTracksChanged?.invoke()
             }
             MediaPlayer.Event.LengthChanged -> durationMs = event.lengthChanged

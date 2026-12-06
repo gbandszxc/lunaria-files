@@ -180,7 +180,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 | 音频 | Media3 ExoPlayer 播放，`MainViewModel` 持有会话级播放器；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
 | 文本 | `readPrefix` 读取前 1MB，UTF-8 解码，显示行号、自动换行和遥控器翻页 |
 
-`SharedMediaReader` 为 Media3 与 LibVLC 的单个播放会话复用持久 `RandomAccessReader` 和 `BufferedRandomAccessReader.forStreaming`（空闲 3 秒后延迟关闭），`FileSourceDataSource` 将 ExoPlayer 探测与跳转请求映射到该流式预读窗口，SMB 播放与进度跳转不完整缓存媒体文件。Media3 启动与解码采用调优后的 `DefaultLoadControl`（本机 5s/15s/250ms/500ms 32 MiB；SMB 15s/30s/500ms/1000ms 48 MiB），Extractor 工厂按小写扩展名匹配路径并在 `AssFontCache` 与对话样式路径复用 APK 内嵌 MiSans 字体；进入视频预览时立即展示播放界面并在后台异步于缩略图会话上发现并加载外挂字幕与音轨。LibVLC 回退路径在代理文件描述符层启用流式分块预读与 `--file-caching=500`。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，优先读取 UTF-8 和带 BOM 的 UTF-16，并在声明 Big5/GB 编码时支持对应旧编码。自动匹配复用同目录列表与多段后缀优先级规则，仅读取首条可用候选字幕；Android 11 及以上可从字幕选择器打开本机共享存储授权设置。
+`SharedMediaReader` 为 Media3 与 LibVLC 的单个播放会话复用持久 `RandomAccessReader` 和 `BufferedRandomAccessReader.forStreaming`（空闲 3 秒后延迟关闭），`FileSourceDataSource` 将 ExoPlayer 探测与跳转请求映射到该流式预读窗口，SMB 播放与进度跳转不完整缓存媒体文件。Media3 启动与解码采用调优后的 `DefaultLoadControl`（本机 5s/15s/250ms/500ms 32 MiB；SMB 15s/30s/500ms/1000ms 48 MiB），Extractor 工厂按小写扩展名匹配路径并在 `AssFontCache` 与对话样式路径复用 APK 内嵌 MiSans 字体；进入视频预览时立即展示播放界面并在后台异步于缩略图会话上发现并加载外挂字幕与音轨。LibVLC 回退路径在代理文件描述符层启用流式分块预读。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，优先读取 UTF-8 和带 BOM 的 UTF-16，并在声明 Big5/GB 编码时支持对应旧编码。自动匹配复用同目录列表与多段后缀优先级规则，仅读取首条可用候选字幕；Android 11 及以上可从字幕选择器打开本机共享存储授权设置。
 
 - 默认按系统硬解、系统软解、LibVLC 软解顺序尝试。优先软解时，将两种软解放在硬解之前。当前解码路径缺失、解析失败或解码出错时会尝试后续路径，保留进度、播放状态和倍速。
 - LibVLC 使用本机只读文件描述符或 Android 8.0 起可用的 SMB 代理文件描述符。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。Android 6.0–7.1 的 SMB 视频使用设备自带的解码器。
