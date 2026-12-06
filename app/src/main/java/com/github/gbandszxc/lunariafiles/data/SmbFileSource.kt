@@ -12,6 +12,14 @@ import com.hierynomus.mssmb2.SMBApiException
 import com.hierynomus.mssmb2.messages.SMB2ReadResponse
 import com.hierynomus.protocol.commons.concurrent.Futures
 import com.hierynomus.protocol.transport.TransportException
+import com.hierynomus.security.AEADBlockCipher
+import com.hierynomus.security.Cipher
+import com.hierynomus.security.DerivationFunction
+import com.hierynomus.security.Mac
+import com.hierynomus.security.MessageDigest
+import com.hierynomus.security.SecurityProvider
+import com.hierynomus.security.bc.BCSecurityProvider
+import com.hierynomus.security.jce.JceSecurityProvider
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
@@ -21,6 +29,7 @@ import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.AsyncFileReader
 import com.hierynomus.smbj.share.DiskShare
 import com.hierynomus.smbj.share.File as SmbFile
+import com.hierynomus.smbj.share.PipeShare
 import com.rapid7.client.dcerpc.mssrvs.ServerService
 import com.rapid7.client.dcerpc.mssrvs.dto.NetShareInfo1
 import com.rapid7.client.dcerpc.transport.SMBTransportFactories
@@ -36,11 +45,17 @@ import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.ArrayDeque
 import java.util.EnumSet
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 
 internal inline fun <T> retryConnectionOnce(
     retryable: (Throwable) -> Boolean,
@@ -175,17 +190,117 @@ internal fun smbServerShareItems(
     .sortedBy { it.name.lowercase() }
     .toList()
 
+/**
+ * 混合安全提供者：对平台 JCE（Android Conscrypt / BoringSSL 硬件指令集）支持的高频算法
+ * （SHA-256、SHA-512、MD5、HMAC-SHA256、HMAC-MD5、AES-GCM、SMB3 KDF）优先走 JCE；
+ * 不支持或初始化失败的算法（如 MD4、AES-CMAC、AES-CCM、RC4/DES）自动缓存并回退 BouncyCastle。
+ */
+internal object HybridSecurityProvider : SecurityProvider {
+    private val jce = JceSecurityProvider()
+    private val bc = BCSecurityProvider()
+    private val jceSupportCache = ConcurrentHashMap<String, Boolean>()
+
+    private val jceDigests = setOf("SHA-256", "SHA256", "SHA-512", "MD5")
+    private val jceMacs = setOf("HMACSHA256", "HMACMD5", "HMACT64")
+    private val jceCiphers = setOf("AES/CBC/NoPadding", "AES/ECB/NoPadding", "AES/CTR/NoPadding")
+    private val jceAeadCiphers = setOf("AES/GCM/NoPadding")
+    private val jceKdfs = setOf("KDF/Counter/HMACSHA256")
+
+    override fun getDigest(name: String): MessageDigest =
+        tryJceOrFallback("digest", name, name.uppercase(Locale.ROOT) in jceDigests, { jce.getDigest(name) }, { bc.getDigest(name) })
+
+    override fun getMac(name: String): Mac =
+        tryJceOrFallback("mac", name, name.uppercase(Locale.ROOT) in jceMacs, { jce.getMac(name) }, { bc.getMac(name) })
+
+    override fun getCipher(name: String): Cipher =
+        tryJceOrFallback("cipher", name, name in jceCiphers, { jce.getCipher(name) }, { bc.getCipher(name) })
+
+    override fun getAEADBlockCipher(name: String): AEADBlockCipher =
+        tryJceOrFallback("aead", name, name in jceAeadCiphers, { jce.getAEADBlockCipher(name) }, { bc.getAEADBlockCipher(name) })
+
+    override fun getDerivationFunction(name: String): DerivationFunction =
+        tryJceOrFallback("kdf", name, name in jceKdfs, { jce.getDerivationFunction(name) }, { bc.getDerivationFunction(name) })
+
+    private inline fun <T> tryJceOrFallback(
+        kind: String,
+        algorithm: String,
+        eligible: Boolean,
+        jceCall: () -> T,
+        bcCall: () -> T,
+    ): T {
+        if (!eligible) return bcCall()
+        val key = "$kind:$algorithm"
+        if (jceSupportCache[key] == false) return bcCall()
+        return try {
+            jceCall().also { jceSupportCache.putIfAbsent(key, true) }
+        } catch (_: Exception) {
+            jceSupportCache[key] = false
+            bcCall()
+        }
+    }
+}
+
+private class SmbSocketFactory(private val connectTimeoutMs: Int) : SocketFactory() {
+    override fun createSocket(): Socket = Socket().also(::configureBeforeConnect)
+
+    override fun createSocket(host: String, port: Int): Socket =
+        connectSocket(InetSocketAddress(host, port), null)
+
+    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+        connectSocket(InetSocketAddress(host, port), InetSocketAddress(localHost, localPort))
+
+    override fun createSocket(address: InetAddress, port: Int): Socket =
+        connectSocket(InetSocketAddress(address, port), null)
+
+    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+        connectSocket(InetSocketAddress(address, port), InetSocketAddress(localAddress, localPort))
+
+    private fun connectSocket(remote: InetSocketAddress, local: InetSocketAddress?): Socket {
+        val socket = Socket()
+        configureBeforeConnect(socket)
+        try {
+            if (local != null) socket.bind(local)
+            socket.connect(remote, connectTimeoutMs)
+            configureAfterConnect(socket)
+            return socket
+        } catch (error: Throwable) {
+            runCatching { socket.close() }
+            throw error
+        }
+    }
+
+    private fun configureBeforeConnect(socket: Socket) {
+        runCatching { socket.receiveBufferSize = SOCKET_RECEIVE_BUFFER_BYTES }
+        runCatching { socket.sendBufferSize = SOCKET_SEND_BUFFER_BYTES }
+        configureAfterConnect(socket)
+    }
+
+    private fun configureAfterConnect(socket: Socket) {
+        runCatching { socket.tcpNoDelay = true }
+        runCatching { socket.keepAlive = true }
+    }
+
+    private companion object {
+        const val SOCKET_RECEIVE_BUFFER_BYTES = 1024 * 1024
+        const val SOCKET_SEND_BUFFER_BYTES = 256 * 1024
+    }
+}
+
 class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, AutoCloseable {
     override val key = "smb:${info.id}"
     override val kind = SourceKind.Smb
     override val title = info.name
 
-    private val config = SmbConfig.builder()
-        .withNegotiatedBufferSize()
-        .withTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .withSoTimeout(60, TimeUnit.SECONDS)
-        .apply { if (info.isAnonymousCredentials) withDialects(*smbAnonymousDialects().toTypedArray()) }
-        .build()
+    private val config by lazy {
+        SmbConfig.builder()
+            .withSecurityProvider(HybridSecurityProvider)
+            .withSocketFactory(SmbSocketFactory(CONNECT_TIMEOUT_MS))
+            .withNegotiatedBufferSize()
+            .withTimeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .withSoTimeout(60, TimeUnit.SECONDS)
+            .apply { if (info.isAnonymousCredentials) withDialects(*smbAnonymousDialects().toTypedArray()) }
+            .build()
+    }
     private val resources = ReusableResource(
         factory = ::connectResources,
         usable = SmbResources::isUsable,
@@ -203,22 +318,35 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                 val (shareName, relativePath) = resolveSmbSharePath(info.share, path)
                 withShare(shareName) { lease ->
                     generation = lease.generation
-                    lease.share.list(relativePath)
-                        .filterNot { it.fileName == "." || it.fileName == ".." || it.fileName.startsWith(FileStagePrefix) }
-                        .map { entry ->
+                    val entries = lease.share.list(relativePath)
+                    buildList(entries.size) {
+                        for (entry in entries) {
+                            val name = entry.fileName
+                            if (name == "." || name == ".." || name.startsWith(FileStagePrefix)) continue
                             val isDirectory = (entry.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value) != 0L
-                            val childPath = join(path, entry.fileName)
-                            FileItem(
-                                name = entry.fileName,
-                                handle = FileHandle(key, kind, childPath),
-                                kind = FileTypeDetector.detect(entry.fileName, isDirectory),
-                                size = if (isDirectory) null else entry.endOfFile,
-                                modifiedAtMillis = entry.lastWriteTime.toEpochMillis(),
+                            val childPath = join(path, name)
+                            add(
+                                FileItem(
+                                    name = name,
+                                    handle = FileHandle(key, kind, childPath),
+                                    kind = FileTypeDetector.detect(name, isDirectory),
+                                    size = if (isDirectory) null else entry.endOfFile,
+                                    modifiedAtMillis = entry.lastWriteTime.toEpochMillis(),
                                     isReparsePoint = (entry.fileAttributes and FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.value) != 0L,
+                                ),
                             )
                         }
-                        .sortedWith(compareBy<FileItem> { it.kind != FileKind.Directory }.thenBy { it.name.lowercase() })
-                        .also { count = it.size }
+                    }.sortedWith(
+                        Comparator { left, right ->
+                            val leftDir = left.kind == FileKind.Directory
+                            val rightDir = right.kind == FileKind.Directory
+                            if (leftDir != rightDir) {
+                                if (leftDir) -1 else 1
+                            } else {
+                                left.name.compareTo(right.name, ignoreCase = true)
+                            }
+                        },
+                    ).also { count = it.size }
                 }
             }
         } finally {
@@ -237,12 +365,23 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
             val (shareName, relativePath) = resolveSmbSharePath(info.share, path)
             withOpenFile(shareName, relativePath, coroutine::ensureActive) { opened ->
                 generation = opened.generation
-                readRangeFully(
-                    maxBytes = maxBytes,
-                    chunkSize = opened.readBufferSize,
-                    ensureActive = coroutine::ensureActive,
-                ) { buffer, start, requested ->
-                    opened.file.read(buffer, offset + start, start, requested)
+                val chunkSize = opened.readBufferSize
+                if (maxBytes <= chunkSize) {
+                    readRangeFully(
+                        maxBytes = maxBytes,
+                        chunkSize = chunkSize,
+                        ensureActive = coroutine::ensureActive,
+                    ) { buffer, start, requested ->
+                        opened.file.read(buffer, offset + start, start, requested)
+                    }
+                } else {
+                    readRangePipelined(
+                        file = opened.file,
+                        offset = offset,
+                        maxBytes = maxBytes,
+                        chunkSize = chunkSize,
+                        ensureActive = coroutine::ensureActive,
+                    )
                 }.also { byteCount = it.size.toLong() }
             }
         } finally {
@@ -251,6 +390,24 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
     }
 
     override suspend fun openStream(path: String): InputStream = openStream(path, null)
+
+    override fun openRandomAccess(path: String, sizeHint: Long?): RandomAccessReader =
+        SmbRandomAccessReader(path)
+
+    override suspend fun warmUp(path: String) = withContext(Dispatchers.IO) {
+        try {
+            if (info.share.isBlank() && path.trim('/').isEmpty()) {
+                withSession({}) { }
+            } else {
+                val (shareName, _) = resolveSmbSharePath(info.share, path)
+                withShare(shareName) { }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // 预热失败静默忽略，实际操作仍会正常建立连接或报错。
+        }
+    }
 
     override fun location(path: String): FileLocation? {
         if (info.share.isBlank() && path.isBlank()) return null
@@ -296,7 +453,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         val (shareName, relative) = resolveSmbSharePath(info.share, path)
         val lease = resources.acquire()
         try {
-            action(connectDiskShare(lease.value.session, shareName), relative.replace('/', '\\'))
+            action(lease.value.diskShare(shareName), relative.replace('/', '\\'))
         } catch (error: Exception) {
             if (isRetryableSmbFailure(error)) resources.invalidate(lease.generation)
             throwSmbFailure(error)
@@ -304,6 +461,18 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
     }
 
     override suspend fun openStream(path: String, sizeHint: Long?): InputStream = openStream(path, sizeHint, null)
+
+    internal suspend fun openStreamFrom(path: String, startOffset: Long, sizeHint: Long?): InputStream {
+        if (startOffset <= 0L) return openStream(path, sizeHint)
+        val stream = SmbInputStream(path, sizeHint, null, currentCoroutineContext()[Job], initialOffset = startOffset)
+        return try {
+            withContext(Dispatchers.IO) { stream.open() }
+            stream
+        } catch (error: Throwable) {
+            withContext(NonCancellable + Dispatchers.IO) { stream.close() }
+            throw error
+        }
+    }
 
     private suspend fun openStream(path: String, sizeHint: Long?, length: Long?): InputStream {
         val stream = SmbInputStream(path, sizeHint, length, currentCoroutineContext()[Job])
@@ -386,7 +555,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
     private fun <T> withShare(shareName: String, ensureActive: () -> Unit = {}, block: (ShareLease) -> T): T = withSession(ensureActive) { lease ->
         block(
             ShareLease(
-                share = connectDiskShare(lease.session, shareName),
+                share = lease.resources.diskShare(shareName),
                 generation = lease.generation,
                 readBufferSize = lease.readBufferSize,
             ),
@@ -407,6 +576,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
             logPerformance("resourceAcquire", started, current.generation, null, count = 1)
             block(
                 SessionLease(
+                    resources = current.value,
                     session = current.value.session,
                     generation = current.generation,
                     readBufferSize = current.value.readBufferSize,
@@ -417,31 +587,90 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         throwSmbFailure(e)
     }
 
-    /** 复用会话内缓存的树连接；缓存连接失效时重新树连接，保持与旧连接级复用一致的自愈行为。 */
-    private fun connectDiskShare(session: Session, shareName: String): DiskShare {
-        val share = session.connectShare(shareName) as? DiskShare ?: error("不是磁盘共享：$shareName")
-        if (share.isConnected) return share
-        runCatching { share.close() }
-        return session.connectShare(shareName) as? DiskShare ?: error("不是磁盘共享：$shareName")
-    }
-
-    /** 共享目录未配置时，浏览根目录通过 MS-SRVS 枚举服务器暴露的共享。 */
+    /** 共享目录未配置时，浏览根目录通过 MS-SRVS 枚举服务器暴露的共享，复用连接池会话。 */
     private suspend fun listServerShares(started: Long): List<FileItem> = withContext(Dispatchers.IO) {
         var count = 0
         try {
-            SMBClient(config).use { client ->
-                client.connect(info.host, info.port).use { connection ->
-                    val session = connection.authenticate(smbAuthenticationContext(info))
-                    val transport = SMBTransportFactories.SRVSVC.getTransport(session)
-                    val shares = ServerService(transport).getShares1()
-                    smbServerShareItems(shares, key, kind).also { count = it.size }
+            withSession({}) { lease ->
+                val transport = SMBTransportFactories.SRVSVC.getTransport(lease.session)
+                val shares = try {
+                    ServerService(transport).getShares1()
+                } finally {
+                    // 仅关闭 IPC$ 命名管道树连接，保留主 SMB 会话继续复用。
+                    runCatching { (lease.session.connectShare("IPC$") as? PipeShare)?.close() }
                 }
+                smbServerShareItems(shares, key, kind).also { count = it.size }
             }
-        } catch (e: Exception) {
-            throwSmbFailure(e)
         } finally {
             logPerformance("listShares", started, 0L, null, count = count)
         }
+    }
+
+    private fun readRangePipelined(
+        file: SmbFile,
+        offset: Long,
+        maxBytes: Int,
+        chunkSize: Int,
+        ensureActive: () -> Unit,
+    ): ByteArray {
+        val result = ByteArray(maxBytes)
+        val pending = ArrayDeque<PendingRead>()
+        var queued = 0
+        var total = 0
+        try {
+            while (total < maxBytes) {
+                ensureActive()
+                while (queued < maxBytes && pending.size < READ_AHEAD_REQUESTS) {
+                    ensureActive()
+                    val requested = minOf(chunkSize, maxBytes - queued)
+                    pending.addLast(
+                        PendingRead(
+                            offset = offset + queued,
+                            length = requested,
+                            future = AsyncFileReader.read(file, offset + queued, requested),
+                        ),
+                    )
+                    queued += requested
+                }
+                val head = pending.removeFirst()
+                val response = try {
+                    Futures.get(head.future, REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS, TransportException.Wrapper)
+                } catch (error: Exception) {
+                    if (!head.future.isDone) runCatching { head.future.cancel(false) }
+                    throw error
+                }
+                ensureActive()
+                val bytes = decodeReadResponse(response, head.length)
+                if (bytes.isEmpty()) break
+                bytes.copyInto(result, destinationOffset = total, startIndex = 0, endIndex = bytes.size)
+                total += bytes.size
+                if (bytes.size < head.length) {
+                    var gapOffset = head.offset + bytes.size
+                    var remainingGap = head.length - bytes.size
+                    while (remainingGap > 0) {
+                        ensureActive()
+                        val count = file.read(result, gapOffset, total, remainingGap)
+                        if (count <= 0) return result.copyOf(total)
+                        gapOffset += count
+                        total += count
+                        remainingGap -= count
+                    }
+                }
+            }
+            return if (total == maxBytes) result else result.copyOf(total)
+        } finally {
+            pending.forEach { if (!it.future.isDone) runCatching { it.future.cancel(false) } }
+        }
+    }
+
+    private fun decodeReadResponse(response: SMB2ReadResponse, requestedLength: Int): ByteArray {
+        val bytes = when (response.header.statusCode) {
+            NtStatus.STATUS_SUCCESS.value -> if (response.dataLength == 0) ByteArray(0) else response.data
+            NtStatus.STATUS_END_OF_FILE.value -> ByteArray(0)
+            else -> throw SMBApiException(response.header, "SMB 文件读取失败")
+        }
+        if (bytes.size > requestedLength) throw IOException("SMB 文件返回的字节数超过请求长度")
+        return bytes
     }
 
     private fun connectResources(): SmbResources {
@@ -467,17 +696,175 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         .filter { it.isNotBlank() }
         .joinToString("/")
 
+    private inner class SmbRandomAccessReader(private val path: String) : AsyncChunkReader {
+        private val openLock = Any()
+        @Volatile private var opened: OpenedFile? = null
+        @Volatile private var closed = false
+
+        override fun ensurePrepared() {
+            ensureOpen()
+        }
+
+        private fun ensureOpen(): OpenedFile {
+            opened?.let { return it }
+            if (closed) throw IOException("SMB 读取器已关闭")
+            val created = openRetainedFile(path) {
+                if (closed) throw CancellationException("SMB 读取器已关闭")
+            }
+            synchronized(openLock) {
+                if (closed) {
+                    runCatching { created.file.close() }
+                    throw IOException("SMB 读取器已关闭")
+                }
+                opened?.let { existing ->
+                    runCatching { created.file.close() }
+                    return existing
+                }
+                opened = created
+                return created
+            }
+        }
+
+        private fun invalidateOpened(failed: OpenedFile, error: Throwable) {
+            synchronized(openLock) {
+                if (opened === failed) {
+                    opened = null
+                    runCatching { failed.file.close() }
+                }
+            }
+            if (isRetryableSmbFailure(error)) {
+                resources.invalidate(failed.generation)
+            }
+        }
+
+        override fun readChunkAsync(offset: Long, maxBytes: Int): ChunkFuture? {
+            val current = opened ?: return null
+            if (closed || offset < 0L || maxBytes <= 0) return null
+            val firstSize = minOf(maxBytes, current.readBufferSize)
+            val future = try {
+                AsyncFileReader.read(current.file, offset, firstSize)
+            } catch (error: Exception) {
+                if (!closed && isRetryableSmbFailure(error)) {
+                    invalidateOpened(current, error)
+                }
+                return null
+            }
+            return object : ChunkFuture {
+                override fun await(): ByteArray = try {
+                    val response = Futures.get(future, REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS, TransportException.Wrapper)
+                    val head = decodeReadResponse(response, firstSize)
+                    when {
+                        head.isEmpty() -> ByteArray(0)
+                        head.size == maxBytes -> head
+                        else -> {
+                            val out = ByteArray(maxBytes)
+                            head.copyInto(out, destinationOffset = 0, startIndex = 0, endIndex = head.size)
+                            var filled = head.size
+                            while (filled < maxBytes) {
+                                if (closed) throw IOException("SMB 读取器已关闭")
+                                val remaining = maxBytes - filled
+                                if (remaining > current.readBufferSize) {
+                                    val tail = readRangePipelined(
+                                        file = current.file,
+                                        offset = offset + filled,
+                                        maxBytes = remaining,
+                                        chunkSize = current.readBufferSize,
+                                        ensureActive = { if (closed) throw IOException("SMB 读取器已关闭") },
+                                    )
+                                    tail.copyInto(out, destinationOffset = filled)
+                                    filled += tail.size
+                                    break
+                                } else {
+                                    val count = current.file.read(out, offset + filled, filled, remaining)
+                                    if (count <= 0) break
+                                    filled += count
+                                }
+                            }
+                            if (filled == maxBytes) out else out.copyOf(filled)
+                        }
+                    }
+                } catch (error: Exception) {
+                    if (error !is CancellationException && !closed && isRetryableSmbFailure(error)) {
+                        invalidateOpened(current, error)
+                        readSyncFresh(offset, maxBytes)
+                    } else {
+                        throw error
+                    }
+                }
+
+                override fun cancel() {
+                    if (!future.isDone) runCatching { future.cancel(false) }
+                }
+            }
+        }
+
+        private fun readSyncFresh(offset: Long, maxBytes: Int): ByteArray {
+            val replacement = ensureOpen()
+            return try {
+                val chunkSize = replacement.readBufferSize
+                if (maxBytes <= chunkSize) {
+                    readRangeFully(maxBytes, chunkSize, { if (closed) throw IOException("SMB 读取器已关闭") }) { buffer, start, req ->
+                        replacement.file.read(buffer, offset + start, start, req)
+                    }
+                } else {
+                    readRangePipelined(replacement.file, offset, maxBytes, chunkSize) {
+                        if (closed) throw IOException("SMB 读取器已关闭")
+                    }
+                }
+            } catch (error: Exception) {
+                if (isRetryableSmbFailure(error)) invalidateOpened(replacement, error)
+                throw error
+            }
+        }
+
+        override fun readAtBlocking(offset: Long, target: ByteArray, targetOffset: Int, maxBytes: Int): Int {
+            if (offset < 0L || maxBytes <= 0) return 0
+            if (targetOffset < 0 || maxBytes > target.size - targetOffset) throw IndexOutOfBoundsException()
+            return retryConnectionOnce(retryable = { !closed && isRetryableSmbFailure(it) }) {
+                val current = ensureOpen()
+                try {
+                    var total = 0
+                    val chunkSize = current.readBufferSize
+                    while (total < maxBytes) {
+                        if (closed) throw IOException("SMB 读取器已关闭")
+                        val count = current.file.read(target, offset + total, targetOffset + total, minOf(maxBytes - total, chunkSize))
+                        if (count <= 0) break
+                        total += count
+                    }
+                    total
+                } catch (error: Exception) {
+                    if (isRetryableSmbFailure(error)) invalidateOpened(current, error)
+                    throw error
+                }
+            }
+        }
+
+        override suspend fun readAt(offset: Long, maxBytes: Int): ByteArray = withContext(Dispatchers.IO) {
+            if (offset < 0L || maxBytes <= 0) return@withContext ByteArray(0)
+            val buffer = ByteArray(maxBytes)
+            val read = readAtBlocking(offset, buffer, 0, maxBytes)
+            if (read <= 0) ByteArray(0) else if (read == maxBytes) buffer else buffer.copyOf(read)
+        }
+
+        override fun close() {
+            closed = true
+            val current = synchronized(openLock) { opened.also { opened = null } }
+            current?.let { runCatching { it.file.close() } }
+        }
+    }
+
     private inner class SmbInputStream(
         private val path: String,
         sizeHint: Long?,
         private val length: Long?,
         private val job: Job?,
+        private val initialOffset: Long = 0L,
     ) : InputStream() {
         private val readAheadEnd = sizeHint?.takeIf { it >= READ_AHEAD_MIN_BYTES } ?: 0L
         private val pending = ArrayDeque<PendingRead>()
         private var opened: OpenedFile? = null
-        private var nextOffset = 0L
-        private var offset = 0L
+        private var nextOffset = initialOffset
+        private var offset = initialOffset
         private var data = ByteArray(0)
         private var position = 0
         private var eof = false
@@ -521,6 +908,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                         pending.clear()
                         nextOffset = offset
                         opened = null
+                        runCatching { current.file.close() }
                         resources.invalidate(current.generation)
                         logPerformance("streamReconnect", started, current.generation, path, bytes = offset)
                     }
@@ -558,12 +946,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
             }
             if (next === request) pending.removeFirst()
             job?.ensureActive()
-            val bytes = when (response.header.statusCode) {
-                NtStatus.STATUS_SUCCESS.value -> if (response.dataLength == 0) ByteArray(0) else response.data
-                NtStatus.STATUS_END_OF_FILE.value -> ByteArray(0)
-                else -> throw SMBApiException(response.header, "SMB 文件读取失败")
-            }
-            if (bytes.size > request.length) throw IOException("SMB 文件返回的字节数超过请求长度")
+            val bytes = decodeReadResponse(response, request.length)
             if (bytes.isEmpty() && offset < readAheadEnd) throw EOFException("SMB 文件读取提前结束")
             return bytes
         }
@@ -576,7 +959,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
             opened?.let { current ->
                 // Closing a file only releases its own handle. Other reads may be using this session.
                 runCatching { current.file.close() }
-                logPerformance("stream", started, current.generation, path, bytes = offset, count = 1)
+                logPerformance("stream", started, current.generation, path, bytes = offset - initialOffset, count = 1)
             }
         }
     }
@@ -597,6 +980,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
     }
 
     private data class SessionLease(
+        val resources: SmbResources,
         val session: Session,
         val generation: Long,
         val readBufferSize: Int,
@@ -612,16 +996,30 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         val readBufferSize: Int,
     )
 
-    private data class SmbResources(
+    private class SmbResources(
         val client: SMBClient,
         val connection: Connection,
         val session: Session,
     ) {
         val readBufferSize = smbReadBufferSize(connection.negotiatedProtocol.maxReadSize)
+        private val shares = ConcurrentHashMap<String, DiskShare>()
+
+        fun diskShare(shareName: String): DiskShare {
+            val cacheKey = shareName.lowercase(Locale.ROOT)
+            shares[cacheKey]?.takeIf { it.isConnected }?.let { return it }
+            val share = session.connectShare(shareName) as? DiskShare ?: error("不是磁盘共享：$shareName")
+            val connected = if (share.isConnected) share else {
+                runCatching { share.close() }
+                session.connectShare(shareName) as? DiskShare ?: error("不是磁盘共享：$shareName")
+            }
+            shares[cacheKey] = connected
+            return connected
+        }
 
         fun isUsable() = connection.isConnected
 
         fun close() {
+            shares.clear()
             runCatching { connection.close(true) }
             runCatching { client.close() }
         }
@@ -629,9 +1027,10 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
 
     private companion object {
         const val TAG = "SmbFileSource"
-        const val READ_AHEAD_REQUESTS = 4
-        const val READ_AHEAD_CHUNK_BYTES = 256 * 1024
-        const val READ_AHEAD_MIN_BYTES = 4L * 1024 * 1024
+        const val CONNECT_TIMEOUT_MS = 5_000
+        const val READ_AHEAD_REQUESTS = 6
+        const val READ_AHEAD_CHUNK_BYTES = 512 * 1024
+        const val READ_AHEAD_MIN_BYTES = 256L * 1024
         const val REQUEST_TIMEOUT_SECONDS = 8L
     }
 

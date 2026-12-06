@@ -186,4 +186,26 @@ class SmbRetryTest {
 
         assertTrue(error.message.orEmpty().contains("已关闭"))
     }
+
+    @Test
+    fun `hybrid security provider supports JCE accelerated and BC fallback algorithms`() {
+        for (digest in listOf("SHA-256", "SHA256", "SHA-512", "MD5", "MD4")) {
+            val md = HybridSecurityProvider.getDigest(digest)
+            md.update("lunaria".encodeToByteArray())
+            assertTrue(md.digest().isNotEmpty(), "digest $digest failed")
+        }
+        for (macName in listOf("HMACSHA256", "HMACMD5", "HMACT64", "AESCMAC")) {
+            val mac = HybridSecurityProvider.getMac(macName)
+            mac.init(ByteArray(16) { 1 })
+            mac.update("lunaria".encodeToByteArray())
+            assertTrue(mac.doFinal().isNotEmpty(), "mac $macName failed")
+        }
+        for (cipherName in listOf("DES/ECB/NoPadding", "RC4")) {
+            HybridSecurityProvider.getCipher(cipherName)
+        }
+        for (aeadName in listOf("AES/GCM/NoPadding", "AES/CCM/NoPadding")) {
+            HybridSecurityProvider.getAEADBlockCipher(aeadName)
+        }
+        HybridSecurityProvider.getDerivationFunction("KDF/Counter/HMACSHA256")
+    }
 }

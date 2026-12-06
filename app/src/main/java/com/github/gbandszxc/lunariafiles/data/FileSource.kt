@@ -1,8 +1,22 @@
 package com.github.gbandszxc.lunariafiles.data
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+
+interface RandomAccessReader : AutoCloseable {
+    /**
+     * 从 [offset] 读取最多 [maxBytes] 字节写入 [target] 的 [targetOffset] 处。
+     * 返回实际读取的字节数；到达文件末尾（EOF）时返回 0。
+     */
+    fun readAtBlocking(offset: Long, target: ByteArray, targetOffset: Int, maxBytes: Int): Int
+
+    suspend fun readAt(offset: Long, maxBytes: Int): ByteArray
+
+    override fun close()
+}
 
 interface FileSource {
     val key: String
@@ -14,7 +28,29 @@ interface FileSource {
     suspend fun readPrefix(path: String, maxBytes: Int): ByteArray = readRange(path, 0, maxBytes)
     suspend fun openStream(path: String): InputStream
     suspend fun openStream(path: String, sizeHint: Long?): InputStream = openStream(path)
+    fun openRandomAccess(path: String, sizeHint: Long? = null): RandomAccessReader =
+        DefaultRandomAccessReader(this, path)
+    suspend fun warmUp(path: String = "") {}
     suspend fun copyTo(path: String, target: File)
+}
+
+private class DefaultRandomAccessReader(
+    private val source: FileSource,
+    private val path: String,
+) : RandomAccessReader {
+    override fun readAtBlocking(offset: Long, target: ByteArray, targetOffset: Int, maxBytes: Int): Int {
+        if (offset < 0L || maxBytes <= 0) return 0
+        val bytes = runBlocking(Dispatchers.IO) { source.readRange(path, offset, maxBytes) }
+        if (bytes.isEmpty()) return 0
+        val count = minOf(bytes.size, maxBytes)
+        bytes.copyInto(target, destinationOffset = targetOffset, startIndex = 0, endIndex = count)
+        return count
+    }
+
+    override suspend fun readAt(offset: Long, maxBytes: Int): ByteArray =
+        if (offset < 0L || maxBytes <= 0) ByteArray(0) else source.readRange(path, offset, maxBytes)
+
+    override fun close() = Unit
 }
 
 interface WritableFileSource : FileSource {
