@@ -1,5 +1,6 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
+import android.annotation.SuppressLint
 import android.content.res.Resources
 import android.net.Uri
 import android.util.Log
@@ -115,6 +116,7 @@ internal class AssSubtitles(private val resources: Resources) {
 private object AssFontCache {
     private var cached: SoftReference<Map<String, ByteArray>>? = null
 
+    @SuppressLint("ResourceType")
     @Synchronized
     fun fonts(resources: Resources): Map<String, ByteArray> {
         cached?.get()?.let { return it }

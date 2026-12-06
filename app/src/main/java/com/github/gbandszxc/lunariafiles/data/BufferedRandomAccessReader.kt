@@ -149,14 +149,14 @@ internal class BufferedRandomAccessReader(
         return try {
             val data = targetPending.future?.await() ?: fetchSyncBlock(blockStart)
             synchronized(lock) {
-                inFlight.remove(blockIndex, targetPending)
+                if (inFlight[blockIndex] === targetPending) inFlight.remove(blockIndex)
                 if (!closed) cache[blockIndex] = data
             }
             targetPending.complete(data)
             data
         } catch (error: Throwable) {
             synchronized(lock) {
-                inFlight.remove(blockIndex, targetPending)
+                if (inFlight[blockIndex] === targetPending) inFlight.remove(blockIndex)
             }
             targetPending.fail(error)
             throw error
