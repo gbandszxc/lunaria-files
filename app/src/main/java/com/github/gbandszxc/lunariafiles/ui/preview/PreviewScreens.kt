@@ -75,6 +75,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1166,6 +1167,7 @@ private fun VideoPlayer(
         }
     }
     var playing by remember { mutableStateOf(false) }
+    var keepScreenOn by remember(player) { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var speed by remember { mutableFloatStateOf(1f) }
@@ -1293,6 +1295,11 @@ private fun VideoPlayer(
                 val ended = playbackState == Player.STATE_ENDED
                 isEnded = ended
                 if (ended) controlsVisible = true
+            }
+
+            override fun onEvents(player: Player, events: Player.Events) {
+                keepScreenOn = player.isPlaying ||
+                    (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
             }
         }
         videoSize = VideoSize.UNKNOWN
@@ -1465,7 +1472,9 @@ private fun VideoPlayer(
     }
     BackHandler(enabled = controlsVisible, onBack = ::leavePlayback)
     Box(
-        Modifier.fillMaxSize().background(Color.Black).focusRequester(playerFocus)
+        Modifier.fillMaxSize().background(Color.Black)
+            .then(if (keepScreenOn && error == null) Modifier.keepScreenOn() else Modifier)
+            .focusRequester(playerFocus)
             .onPreviewKeyEvent { event ->
                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                 when {
