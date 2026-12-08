@@ -49,4 +49,34 @@ class FileOperationsTest {
         assertEquals("完整数据", original.readText())
         assertTrue(target.listFiles().orEmpty().isEmpty())
     }
+
+    @Test
+    fun createsDirectoryTrimsNameAndRejectsDuplicatesAndInvalidNames() = runBlocking {
+        val root = temp.newFolder()
+        val source = LocalFileSource(root)
+        val operations = FileOperations()
+
+        assertFalse(isValidDirectoryName("   "))
+        assertFalse(isValidDirectoryName("."))
+        assertFalse(isValidDirectoryName(".."))
+        assertFalse(isValidDirectoryName("a/b"))
+        assertFalse(isValidDirectoryName("a:b"))
+        assertTrue(isValidDirectoryName("  电影截图  "))
+
+        val created = operations.createDirectory(source, "", "  电影截图  ")
+        assertEquals("电影截图", created)
+        assertTrue(File(root, "电影截图").isDirectory)
+
+        val nested = operations.createDirectory(source, created, "2026")
+        assertEquals("电影截图/2026", nested)
+        assertTrue(File(root, "电影截图/2026").isDirectory)
+
+        assertFailsWith<IllegalArgumentException> {
+            operations.createDirectory(source, "", "电影截图")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            operations.createDirectory(source, "", "bad\\name")
+        }
+        Unit
+    }
 }

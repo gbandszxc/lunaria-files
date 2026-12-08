@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,12 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -144,33 +151,105 @@ internal fun FileInputDialog(
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit,
     initial: String = "",
+    placeholder: String = "",
     message: String? = null,
+    icon: ImageVector = TvIcons.Archive,
+    error: String? = null,
+    submitting: Boolean = false,
+    focusInput: Boolean = false,
     keyboard: KeyboardType = KeyboardType.Text,
+    onValueChanged: (() -> Unit)? = null,
     valid: (String) -> Boolean = String::isNotBlank,
 ) {
     var value by remember { mutableStateOf(initial) }
-    val cancel = remember { FocusRequester() }
-    TvDialog(true, onDismiss, title, icon = TvIcons.Archive, content = {
-        message?.let { FileDialogText(it) }
-        TvTextField(
-            value = value,
-            onValueChange = { value = it },
-            label = label,
-            keyboardType = keyboard,
-            visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
-        )
-        LaunchedEffect(Unit) { cancel.requestFocus() }
-    }, actions = {
-        FileCancelButton(onDismiss, cancel)
-        TvActionButton(
-            icon = TvIcons.Check,
-            label = action,
-            enabled = valid(value),
-            tone = TvActionTone.Primary,
-            labelMode = TvLabelMode.Always,
-            onClick = { onSubmit(value) },
-        )
-    })
+    val inputFocus = remember { FocusRequester() }
+    val cancelFocus = remember { FocusRequester() }
+    val submitFocus = remember { FocusRequester() }
+    val canSubmit = !submitting && valid(value)
+    TvDialog(
+        visible = true,
+        onDismissRequest = { if (!submitting) onDismiss() },
+        title = title,
+        icon = icon,
+        dismissible = !submitting,
+        content = {
+            message?.let {
+                FileDialogText(it)
+                Spacer(Modifier.height(TvSpacing.sm))
+            }
+            TvTextField(
+                value = value,
+                onValueChange = {
+                    value = it
+                    onValueChanged?.invoke()
+                },
+                label = label,
+                placeholder = placeholder,
+                enabled = !submitting,
+                keyboardType = keyboard,
+                imeAction = ImeAction.Done,
+                visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
+                containerModifier = Modifier.onPreviewKeyEvent { event ->
+                    when (event.key) {
+                        Key.DirectionDown -> {
+                            if (event.type == KeyEventType.KeyUp) {
+                                runCatching { (if (canSubmit) submitFocus else cancelFocus).requestFocus() }
+                            }
+                            true
+                        }
+                        Key.DirectionUp -> true
+                        else -> false
+                    }
+                },
+                modifier = Modifier
+                    .focusRequester(inputFocus)
+                    .focusProperties { down = if (canSubmit) submitFocus else cancelFocus },
+            )
+            error?.let {
+                Spacer(Modifier.height(TvSpacing.sm))
+                Text(it, color = TvColors.Error, style = TvType.meta)
+            }
+            LaunchedEffect(Unit) {
+                (if (focusInput) inputFocus else cancelFocus).requestFocus()
+            }
+        },
+        actions = {
+            if (submitting) {
+                TvSpinner(modifier = Modifier.progressSemantics(), size = 18.dp)
+            }
+            TvActionButton(
+                icon = TvIcons.X,
+                label = "取消",
+                onClick = onDismiss,
+                enabled = !submitting,
+                modifier = Modifier
+                    .focusRequester(cancelFocus)
+                    .focusProperties {
+                        up = inputFocus
+                        left = FocusRequester.Cancel
+                        right = submitFocus
+                        down = FocusRequester.Cancel
+                    },
+                labelMode = TvLabelMode.Always,
+            )
+            TvActionButton(
+                icon = TvIcons.Check,
+                label = action,
+                enabled = canSubmit,
+                tone = TvActionTone.Primary,
+                labelMode = TvLabelMode.Always,
+                modifier = Modifier
+                    .focusRequester(submitFocus)
+                    .focusProperties {
+                        up = inputFocus
+                        left = cancelFocus
+                        right = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                    },
+                onClick = { onSubmit(value) },
+            )
+        },
+    )
 }
 
 @Composable

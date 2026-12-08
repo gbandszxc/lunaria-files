@@ -11,7 +11,30 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
 
+private const val INVALID_DIRECTORY_NAME_CHARS = "/\\:*?\"<>|"
+
+internal fun isValidDirectoryName(raw: String): Boolean {
+    val name = raw.trim()
+    return name.isNotEmpty() &&
+        name !in listOf(".", "..") &&
+        name.none { it in INVALID_DIRECTORY_NAME_CHARS || it.code < 0x20 }
+}
+
 internal class FileOperations {
+    suspend fun createDirectory(
+        destination: WritableFileSource,
+        parent: String,
+        rawName: String,
+    ): String = withContext(Dispatchers.IO) {
+        val name = rawName.trim()
+        require(isValidDirectoryName(name)) { "文件夹名称包含不支持的字符" }
+        requireNotNull(destination.location(parent)) { "请先进入目标目录" }
+        val target = childPath(parent, name)
+        require(!destination.exists(target)) { "已存在同名文件或文件夹：$name" }
+        destination.createDirectory(target)
+        target
+    }
+
     suspend fun paste(
         source: WritableFileSource,
         item: FileItem,

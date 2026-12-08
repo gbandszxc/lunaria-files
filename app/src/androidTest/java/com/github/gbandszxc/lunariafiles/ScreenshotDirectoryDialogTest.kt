@@ -7,10 +7,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.gbandszxc.lunariafiles.data.FileHandle
@@ -172,6 +175,102 @@ class ScreenshotDirectoryDialogTest {
 
         composeRule.runOnIdle {
             assertEquals(null, savedDirectory)
+        }
+    }
+
+    @Test
+    fun createsNewDirectoryEntersItAndRecoversFromCreationError() {
+        val nasUnbound = SmbConnectionInfo("nas-2", "书房共享", "192.168.1.11", 445, "", "", "")
+        val shares = listOf(
+            FileItem("Shots", FileHandle("smb:nas-2", SourceKind.Smb, "Shots"), FileKind.Directory, null, null),
+        )
+        val shotChildren = mutableListOf<FileItem>()
+        var savedDirectory: ScreenshotDirectory? = null
+        var visible by mutableStateOf(true)
+
+        composeRule.setContent {
+            TvTheme {
+                if (visible) {
+                    ScreenshotDirectoryDialog(
+                        current = ScreenshotDirectory("smb:nas-2", ""),
+                        connections = listOf(nasUnbound),
+                        hasLocalAccess = true,
+                        onSave = { savedDirectory = it },
+                        onClose = { visible = false },
+                        listDirectories = { dir, _ ->
+                            when (dir.path) {
+                                "" -> shares
+                                "Shots" -> shotChildren.toList()
+                                else -> emptyList()
+                            }
+                        },
+                        createDirectory = { dir, _, rawName ->
+                            val name = rawName.trim()
+                            if (name == "Dup") throw IllegalArgumentException("已存在同名文件或文件夹：Dup")
+                            val createdPath = if (dir.path.isEmpty()) name else "${dir.path}/$name"
+                            shotChildren += FileItem(
+                                name,
+                                FileHandle("smb:nas-2", SourceKind.Smb, createdPath),
+                                FileKind.Directory,
+                                null,
+                                null,
+                            )
+                            createdPath
+                        },
+                    )
+                }
+            }
+        }
+
+        // 未绑定共享根目录不允许保存到当前位置，也不允许直接新建目录。
+        composeRule.onNodeWithContentDescription("Shots").assertIsFocused()
+        composeRule.onNodeWithContentDescription("新建目录").assertIsNotEnabled()
+
+        // 进入可写目录 Shots 后，「新建目录」可用。
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithContentDescription("保存到当前目录").assertIsFocused().assertIsEnabled()
+        repeat(3) { pressKey(KeyEvent.KEYCODE_DPAD_LEFT) }
+        composeRule.onNodeWithContentDescription("新建目录").assertIsFocused().assertIsEnabled()
+
+        // 打开新建目录弹窗，输入已存在的名称触发行内报错并留在弹窗内修正重试。
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNode(hasSetTextAction()).assertIsFocused()
+        composeRule.onNodeWithContentDescription("创建").assertIsNotEnabled()
+        composeRule.onNode(hasSetTextAction()).performTextInput("Dup")
+        composeRule.waitForIdle()
+        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithContentDescription("创建").assertIsFocused().assertIsEnabled()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("已存在同名文件或文件夹：Dup").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // 修改为新名称并创建后，自动进入新目录并聚焦「保存到当前目录」。
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("Anime")
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("已存在同名文件或文件夹：Dup").fetchSemanticsNodes().isEmpty()
+        }
+        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithContentDescription("创建").assertIsFocused().assertIsEnabled()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("书房共享 › Shots › Anime").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithContentDescription("保存到当前目录").assertIsFocused().assertIsEnabled()
+
+        // 返回上一级应在列表中展示并聚焦刚刚创建的目录，再次进入并保存。
+        pressKey(KeyEvent.KEYCODE_BACK)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("Anime").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithContentDescription("Anime").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithContentDescription("保存到当前目录").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+
+        composeRule.runOnIdle {
+            assertEquals(ScreenshotDirectory("smb:nas-2", "Shots/Anime"), savedDirectory)
         }
     }
 

@@ -56,11 +56,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.FileOperations
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.SmbFileSource
+import com.github.gbandszxc.lunariafiles.data.isValidDirectoryName
 import com.github.gbandszxc.lunariafiles.data.persistence.ScreenshotDirectory
 import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
+import com.github.gbandszxc.lunariafiles.ui.browser.FileInputDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
@@ -100,6 +103,7 @@ internal fun ScreenshotDirectoryDialog(
     connectionsLoaded: Boolean = true,
     hasLocalAccess: Boolean? = null,
     listDirectories: (suspend (ScreenshotDirectory, SmbConnectionInfo?) -> List<FileItem>)? = null,
+    createDirectory: (suspend (ScreenshotDirectory, SmbConnectionInfo?, String) -> String)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -116,9 +120,11 @@ internal fun ScreenshotDirectoryDialog(
     val retryFocus = remember { FocusRequester() }
     val firstFolderFocus = remember { FocusRequester() }
     val restoredChildFocus = remember { FocusRequester() }
+    val createDirFocus = remember { FocusRequester() }
     val cancelFocus = remember { FocusRequester() }
     val defaultFocus = remember { FocusRequester() }
     val saveFocus = remember { FocusRequester() }
+    val operations = remember { FileOperations() }
 
     var selected by remember { mutableStateOf(current ?: ScreenshotDirectory("local", "")) }
     var pendingFocus by remember {
@@ -163,10 +169,15 @@ internal fun ScreenshotDirectoryDialog(
     }
     var saveFailed by remember(selected) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var creatingDirectory by remember { mutableStateOf(false) }
+    var createDirectoryError by remember(selected) { mutableStateOf<String?>(null) }
+    var restoreCreateButtonFocus by remember { mutableStateOf(false) }
 
     val hasSmbShareSelected = selected.path.isNotEmpty() || connection?.share?.isNotBlank() == true
     val canSave = !saving && !loadFailed && folders != null &&
         ((isLocal && localAccess) || (!isLocal && connectionsLoaded && connection != null && hasSmbShareSelected))
+    val canCreateDirectory = canSave && !creatingDirectory
     val primaryActionFocus = if (canSave) saveFocus else defaultFocus
 
     LaunchedEffect(selected, connection, connectionsLoaded, localAccess, reloadToken) {
@@ -403,7 +414,7 @@ internal fun ScreenshotDirectoryDialog(
         icon = TvIcons.Folder,
         width = 660.dp,
         onDismissRequest = {
-            if (!saving) {
+            if (!saving && !creatingDirectory) {
                 if (selected.path.isNotEmpty()) goUp() else onClose()
             }
         },
@@ -466,7 +477,7 @@ internal fun ScreenshotDirectoryDialog(
                                         .focusProperties {
                                             up = FocusRequester.Cancel
                                             left = FocusRequester.Cancel
-                                            if (connections.isEmpty()) down = cancelFocus
+                                            if (connections.isEmpty()) down = createDirFocus
                                         },
                                 )
                             }
@@ -509,7 +520,7 @@ internal fun ScreenshotDirectoryDialog(
                                             }
                                             .focusProperties {
                                                 left = FocusRequester.Cancel
-                                                if (index == connections.lastIndex) down = cancelFocus
+                                                if (index == connections.lastIndex) down = createDirFocus
                                             },
                                     )
                                 }
@@ -791,7 +802,7 @@ internal fun ScreenshotDirectoryDialog(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = if (canSave) "此目录没有子目录，可直接保存到当前目录" else "此服务器没有可用的共享目录",
+                                    text = if (canSave) "此目录没有子目录，可直接保存或新建目录" else "此服务器没有可用的共享目录",
                                     color = TvColors.TextSecondary,
                                     style = TvType.meta,
                                 )
@@ -815,10 +826,34 @@ internal fun ScreenshotDirectoryDialog(
         },
         actions = {
             TvActionButton(
+                icon = TvIcons.FolderPlus,
+                label = "新建目录",
+                onClick = {
+                    createDirectoryError = null
+                    showCreateDialog = true
+                },
+                enabled = canCreateDirectory,
+                labelMode = TvLabelMode.Always,
+                modifier = Modifier
+                    .focusRequester(createDirFocus)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                            focusUpFromActions(preferSource = lastFocusedZone == DialogZone.Source)
+                            true
+                        } else false
+                    }
+                    .focusProperties {
+                        left = FocusRequester.Cancel
+                        right = cancelFocus
+                        down = FocusRequester.Cancel
+                    },
+            )
+            Spacer(Modifier.weight(1f))
+            TvActionButton(
                 icon = null,
                 label = "取消",
                 onClick = onClose,
-                enabled = !saving,
+                enabled = !saving && !creatingDirectory,
                 labelMode = TvLabelMode.Always,
                 modifier = Modifier
                     .focusRequester(cancelFocus)
@@ -829,7 +864,7 @@ internal fun ScreenshotDirectoryDialog(
                         } else false
                     }
                     .focusProperties {
-                        left = FocusRequester.Cancel
+                        left = createDirFocus
                         right = defaultFocus
                         down = FocusRequester.Cancel
                     },
@@ -838,7 +873,7 @@ internal fun ScreenshotDirectoryDialog(
                 icon = null,
                 label = "使用默认位置",
                 onClick = { save(null) },
-                enabled = !saving,
+                enabled = !saving && !creatingDirectory,
                 labelMode = TvLabelMode.Always,
                 modifier = Modifier
                     .focusRequester(defaultFocus)
@@ -859,8 +894,8 @@ internal fun ScreenshotDirectoryDialog(
                 label = "保存到当前目录",
                 onClick = { save(selected) },
                 labelMode = TvLabelMode.Always,
-                enabled = canSave,
-                tone = if (canSave) TvActionTone.Primary else TvActionTone.Neutral,
+                enabled = canSave && !creatingDirectory,
+                tone = if (canSave && !creatingDirectory) TvActionTone.Primary else TvActionTone.Neutral,
                 modifier = Modifier
                     .focusRequester(saveFocus)
                     .onPreviewKeyEvent { event ->
@@ -877,4 +912,69 @@ internal fun ScreenshotDirectoryDialog(
             )
         },
     )
+
+    LaunchedEffect(showCreateDialog, restoreCreateButtonFocus) {
+        if (!showCreateDialog && restoreCreateButtonFocus) {
+            repeat(3) {
+                withFrameNanos {}
+                if (createDirFocus.tryRequestFocus()) {
+                    restoreCreateButtonFocus = false
+                    return@LaunchedEffect
+                }
+            }
+            restoreCreateButtonFocus = false
+        }
+    }
+
+    if (showCreateDialog) {
+        FileInputDialog(
+            title = "新建目录",
+            label = "目录名称",
+            placeholder = "输入目录名称",
+            action = "创建",
+            icon = TvIcons.FolderPlus,
+            focusInput = true,
+            message = "位置：$breadcrumb",
+            error = createDirectoryError,
+            submitting = creatingDirectory,
+            valid = ::isValidDirectoryName,
+            onValueChanged = { createDirectoryError = null },
+            onDismiss = {
+                if (!creatingDirectory) {
+                    showCreateDialog = false
+                    createDirectoryError = null
+                    restoreCreateButtonFocus = true
+                }
+            },
+            onSubmit = { rawName ->
+                if (creatingDirectory) return@FileInputDialog
+                creatingDirectory = true
+                createDirectoryError = null
+                scope.launch {
+                    try {
+                        val createdPath = withContext(Dispatchers.IO) {
+                            if (createDirectory != null) {
+                                createDirectory(selected, connection, rawName.trim())
+                            } else {
+                                val targetSource = if (isLocal) LocalFileSource() else checkNotNull(activeSmbSource)
+                                operations.createDirectory(targetSource, selected.path, rawName)
+                            }
+                        }
+                        showCreateDialog = false
+                        saveFailed = false
+                        restoreTarget = null
+                        selected = selected.copy(path = createdPath)
+                        pendingFocus = PendingDirectoryFocus.RightPane
+                        reloadToken += 1
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        createDirectoryError = error.message?.takeIf(String::isNotBlank) ?: "无法创建目录，请重试"
+                    } finally {
+                        creatingDirectory = false
+                    }
+                }
+            },
+        )
+    }
 }
