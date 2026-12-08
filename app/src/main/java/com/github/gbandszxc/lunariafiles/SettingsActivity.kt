@@ -1005,8 +1005,8 @@ private val thirdPartyCredits = listOf(
         "https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt",
     ),
     ThirdPartyCredit(
-        "LibVLC", "VideoLAN · 视频软解回退 · LGPL 2.1",
-        "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html",
+        "libmpv-android", "mpv、FFmpeg 与 libmpv-android 贡献者 · 视频软解回退 · GPL 3.0",
+        "https://www.gnu.org/licenses/gpl-3.0.html",
     ),
     ThirdPartyCredit(
         "libass-android", "peerless2012 · Android 字幕渲染接口 · MIT",

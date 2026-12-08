@@ -90,7 +90,7 @@ Application
 
 联网匹配、搜索和下载需要 GitHub 会话。请求中仍有效的会话剩余有效期不超过 89 天时，服务端将其续期至请求后 90 天，兼容数据库中尚未过期的旧会话。打开视频只检查插件状态，缓存命中和本地导入可离线使用。同一 GitHub 数字用户 ID 的各台设备共享额度，默认每分钟 10 次、每 24 小时 100 次。服务达到限额时返回 HTTP 429 和 `Retry-After`。
 
-用户发起匹配后才从当前文件源流式计算前 16 MiB 的 MD5，精确结果直接加载，模糊结果显示番名和集名供选择。在线搜索、候选和弹幕缓存 6 小时，导入副本缓存 7 天。数据在解析成功后写入 `cacheDir/danmaku`，总容量上限 64 MiB。播放页在后台过滤与排轨，Canvas 复用画笔并只绘制当前可见文字。定位、暂停与倍速跟随 Media3 / LibVLC 的播放时钟。[弹弹play 的 mpv 插件实现](https://github.com/Kosette/danmaku)
+用户发起匹配后才从当前文件源流式计算前 16 MiB 的 MD5，精确结果直接加载，模糊结果显示番名和集名供选择。在线搜索、候选和弹幕缓存 6 小时，导入副本缓存 7 天。数据在解析成功后写入 `cacheDir/danmaku`，总容量上限 64 MiB。播放页在后台过滤与排轨，Canvas 复用画笔并只绘制当前可见文字。定位、暂停与倍速跟随 Media3 / libmpv 的播放时钟。[弹弹play 的 mpv 插件实现](https://github.com/Kosette/danmaku)
 
 下载中途退出应用留下的临时文件，会在下次写入弹幕缓存时回收。手动清理会立即移除缓存。正在下载的剧集仍可完成本次播放，结果不会重新写回已清空的缓存。
 
@@ -180,17 +180,17 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 | 类型 | 实现方式 |
 |------|----------|
 | 图片 | Coil3 加载 `ImageModel`，加载期间显示当前照片的共享缩略图。最终失败时提供遥控器可操作的重试按钮 |
-| 视频 | Media3 ExoPlayer 系统解码与 LibVLC 软件回退，共用沉浸控制层，支持内嵌与外挂音轨及字幕、ASS/SSA 特效、倍速、seek 与六种画面模式。缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
+| 视频 | Media3 ExoPlayer 系统解码与 libmpv 软件回退，共用沉浸控制层，支持内嵌与外挂音轨及字幕、ASS/SSA 特效、倍速、seek 与六种画面模式。缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
 | 音频 | Media3 ExoPlayer 播放，`MainViewModel` 持有会话级播放器；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
 | 文本 | `readPrefix` 读取前 1MB，UTF-8 解码，显示行号、自动换行和遥控器翻页 |
 
-`SharedMediaReader` 为 Media3 与 LibVLC 的单个播放会话复用持久 `RandomAccessReader` 和 `BufferedRandomAccessReader.forStreaming`（空闲 3 秒后延迟关闭），`FileSourceDataSource` 将 ExoPlayer 探测与跳转请求映射到该流式预读窗口，SMB 播放与进度跳转不完整缓存媒体文件。Media3 启动与解码采用调优后的 `DefaultLoadControl`（本机 5s/15s/250ms/500ms 32 MiB；SMB 15s/30s/500ms/1000ms 48 MiB），Extractor 工厂按小写扩展名匹配路径并在 `AssFontCache` 与对话样式路径复用 APK 内嵌 MiSans 字体；进入视频预览时立即展示播放界面并在后台异步于缩略图会话上发现并加载外挂字幕与音轨。LibVLC 回退路径在代理文件描述符层启用流式分块预读。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，优先读取 UTF-8 和带 BOM 的 UTF-16，并在声明 Big5/GB 编码时支持对应旧编码。自动匹配复用同目录列表与多段后缀优先级规则，仅读取首条可用候选字幕；Android 11 及以上可从字幕选择器打开本机共享存储授权设置。
+`SharedMediaReader` 为 Media3 与 libmpv 的单个播放会话复用持久 `RandomAccessReader` 和 `BufferedRandomAccessReader.forStreaming`（空闲 3 秒后延迟关闭），`FileSourceDataSource` 将 ExoPlayer 探测与跳转请求映射到该流式预读窗口，SMB 播放与进度跳转不完整缓存媒体文件。Media3 启动与解码采用调优后的 `DefaultLoadControl`（本机 5s/15s/250ms/500ms 32 MiB；SMB 15s/30s/500ms/1000ms 48 MiB），Extractor 工厂按小写扩展名匹配路径并在 `AssFontCache` 与对话样式路径复用 APK 内嵌 MiSans 字体；进入视频预览时立即展示播放界面并在后台异步于缩略图会话上发现并加载外挂字幕与音轨。libmpv 回退路径在代理文件描述符层启用流式分块预读。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，优先读取 UTF-8 和带 BOM 的 UTF-16，并在声明 Big5/GB 编码时支持对应旧编码。自动匹配复用同目录列表与多段后缀优先级规则，仅读取首条可用候选字幕；Android 11 及以上可从字幕选择器打开本机共享存储授权设置。
 
-- 默认按系统硬解、系统软解、LibVLC 软解顺序尝试。优先软解时，将两种软解放在硬解之前。当前解码路径缺失、解析失败或解码出错时会尝试后续路径，保留进度、播放状态和倍速。
-- LibVLC 使用本机只读文件描述符或 Android 8.0 起可用的 SMB 代理文件描述符。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。Android 6.0–7.1 的 SMB 视频使用设备自带的解码器。
-- LibVLC 3.7.8 以 VideoLAN 发布的独立原生动态库随 APK 打包，授权文本位于 `assets/licenses/libvlc-lgpl-2.1.txt`。源码与构建来源参见 [libvlcjni](https://code.videolan.org/videolan/libvlcjni) 和 [VLC](https://code.videolan.org/videolan/vlc)。授权信息参见 [Maven 发布记录](https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.8/libvlc-all-3.7.8.pom)。
-- Matroska 解复用保留 ASS/SSA 轨的样式和时间戳，并交给 libass 生成独立字幕层。通过 Media3 的轨道选择接口切换内封字幕，菜单与同名外挂共用。视频回退到 LibVLC 时，独立读取器提供 Matroska 字幕轨并跟随视频时钟。读取器没有可用轨道时使用 LibVLC 的原生字幕轨。外挂 ASS/SSA 直接交给同一渲染层。样式字体与行内 `\fn` 统一为 APK 内嵌 MiSans，渲染分辨率上限为 1080p。渲染器来源为 [libass-android 0.5.1](https://github.com/peerless2012/libass-android/tree/v0.5.1)，原生依赖及授权见 `assets/licenses/ass-third-party.txt`。
-- 音轨复用字幕选择器和同名匹配规则。内嵌音轨直接通过当前引擎切换。选择外挂音轨时，Media3 合并独立音频源并选择其中的音轨，LibVLC 通过流式文件描述符挂载外部音频，音视频在引擎内同步。切换外挂音轨时沿用播放位置、播放状态和字幕选择。挂载失败时回退到可用音轨。
+- 默认按系统硬解、系统软解、libmpv 软解顺序尝试。优先软解时，将两种软解放在硬解之前。当前解码路径缺失、解析失败或解码出错时会尝试后续路径，保留进度、播放状态和倍速。
+- libmpv 通过 `SurfaceView` + `vo=gpu`（OpenGL ES，`hdr-compute-peak=no`、`tone-mapping=bt.2390`）与 `hwdec=no` 进行纯软件解码与 HDR→SDR 色调映射，输入使用本机只读文件描述符或 SMB 代理文件描述符。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。
+- libmpv 1.1.0（`dev.jdtech.mpv:libmpv:1.1.0`，`minSdk = 26`）随 APK 打包，因内含 GPL-3.0 FFmpeg 原生组件，成品 APK 适用 GPL-3.0-or-later，授权文本位于 `assets/licenses/libmpv-gpl-3.0.txt`；7-Zip 适用的 LGPL 2.1 原文位于 `assets/licenses/lgpl-2.1.txt`。源码与构建来源参见 [libmpv-android](https://github.com/jarnedemeulemeester/libmpv-android/tree/v1.1.0)。
+- Matroska 解复用保留 ASS/SSA 轨的样式和时间戳，并交给 libass 生成独立字幕层。通过 Media3 的轨道选择接口切换内封字幕，菜单与同名外挂共用。视频回退到 libmpv 时，独立读取器提供 Matroska 字幕轨并跟随视频时钟。读取器没有可用轨道时使用 libmpv 的原生字幕轨（以缓存中的 MiSans 字体作为兜底字体）。外挂 ASS/SSA 直接交给同一渲染层。样式字体与行内 `\fn` 统一为 APK 内嵌 MiSans，渲染分辨率上限为 1080p。渲染器来源为 [libass-android 0.5.1](https://github.com/peerless2012/libass-android/tree/v0.5.1)，原生依赖及授权见 `assets/licenses/ass-third-party.txt`。
+- 音轨复用字幕选择器和同名匹配规则。内嵌音轨直接通过当前引擎切换。选择外挂音轨时，Media3 合并独立音频源并选择其中的音轨，libmpv 通过 `audio-add` 挂载流式文件描述符音频并在引擎内同步。切换外挂音轨时沿用播放位置、播放状态和字幕选择。挂载失败时回退到可用音轨。
 - 编码支持弹窗查询与 Media3 播放器相同的系统解码器列表，分别回显硬解、软解的设备报告。
 - 视频截图复制视频渲染表面，再叠加选中的外挂字幕与插件图层。各写入路径共用 JPG／PNG 编码。Android 10 及以上的默认位置通过 MediaStore 发布对应 MIME 类型，自选本机或 SMB 目录复用文件来源的临时文件与重命名写入。
 
@@ -221,7 +221,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 
 - Windows PowerShell
 - JDK 17
-- Android SDK API 36
+- Android SDK API 37
 - Android Studio，或项目内置的 Gradle Wrapper
 
 在项目根目录创建已被 Git 忽略的 `local.properties`：

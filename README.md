@@ -37,7 +37,7 @@ Lunaria Files 让你在电视上用同一套操作浏览本机文件和 SMB / NA
 ## 使用前准备
 
 - Android TV、电视盒子或投影设备
-- Android 6.0（API 23）及以上
+- Android 8.0（API 26）及以上
 - `arm64-v8a`、`armeabi-v7a`、`x86` 或 `x86_64` 设备
 - 遥控器或 D-pad
 - 如需访问 NAS：准备好 SMB 地址、共享名称和登录信息
@@ -70,7 +70,7 @@ Android 14 及以上可能要求你选择允许访问的照片和视频范围。
 - 视频缩略图依赖设备的系统媒体解析能力，部分格式可能无法生成或加载较慢。
 - 同目录的同名外挂字幕支持多段后缀，例如 `a.cht.ass`、`a.zh-Hant.forced.ass` 可匹配 `a.mkv`。播放页「字幕」统一列出可用的内嵌字幕轨和同名外挂候选，可按轨道标题、文件名与语言切换。ASS/SSA 保留脚本配色、定位和动画，字体使用内嵌 MiSans。外挂字幕最大 1 MiB，支持 UTF-8、带 BOM 的 UTF-16，并读取带编码后缀的 Big5 和 GB 系列字幕。Android 11 及以上读取本机共享存储的字幕时，可能需要在字幕选择器中授权访问本机文件。
 - 播放页「音轨」可切换内嵌音轨、同目录的同名外挂音轨（例如 `a.eng.flac`、`a.jpn.mka`），也可手动浏览选择。默认沿用视频的内嵌音轨。切换时保留播放进度、暂停状态和已选字幕。「信息」顶部的「当前信息」显示解码方式、视频与音频码率、当前音轨和字幕。
-- 可在「播放设置」切换解码优先级、检测常见编码的系统硬解和软解能力，在视频的「信息」查看实际解码方式。Android 8.0 及以上支持 SMB 视频的 LibVLC 软件回退。
+- 可在「播放设置」切换解码优先级、检测常见编码的系统硬解和软解能力，在视频的「信息」查看实际解码方式。本机与 SMB 视频均支持内置 libmpv 软件回退。
 
 ## 参与开发
 
@@ -86,6 +86,6 @@ Android 14 及以上可能要求你选择允许访问的照片和视频范围。
 
 ## License
 
-MIT License © 2026 Lunaria Files Contributors
+源码采用 MIT License © 2026 Lunaria Files Contributors。
 
-应用使用小米 MiSans 字体，适用 [MiSans 字体许可协议](https://hyperos.mi.com/font/download)。字体、图标及主要第三方组件的署名与许可可在「设置 → 第三方致谢」查看。
+发布的 APK 内置 `libmpv-android` / FFmpeg 原生播放库，成品安装包的分发整体适用 GPL-3.0-or-later，详见 `app/src/main/assets/licenses/libmpv-gpl-3.0.txt`。应用使用小米 MiSans 字体，适用 [MiSans 字体许可协议](https://hyperos.mi.com/font/download)。字体、图标及主要第三方组件的署名与许可可在「设置 → 第三方致谢」查看。

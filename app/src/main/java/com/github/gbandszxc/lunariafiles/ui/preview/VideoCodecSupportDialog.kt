@@ -110,7 +110,7 @@ internal fun VideoCodecSupportDialog(onDismiss: () -> Unit) {
                     CodecSupportRow("视频编码", "系统硬解", "系统软解", header = true)
                     codecs.forEach { CodecSupportRow(it.name, it.hardware.label, it.software.label) }
                     Text(
-                        "实际播放还取决于编码规格与设备性能。系统解码不可用时，可回退到内置 VLC 软解。",
+                        "实际播放还取决于编码规格与设备性能。系统解码不可用时，可回退到内置 mpv 软解。",
                         color = TvColors.TextSecondary,
                         style = TvType.meta,
                         modifier = Modifier.padding(top = TvSpacing.sm),

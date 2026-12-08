@@ -9,7 +9,7 @@ import android.Manifest
 import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
-import android.view.LayoutInflater
+import android.view.SurfaceView
 import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -186,7 +186,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import org.videolan.libvlc.util.VLCVideoLayout
 import kotlin.math.roundToInt
 
 private const val PreviewControlsFadeMs = 200
@@ -1193,12 +1192,12 @@ private fun VideoPlayer(
     val decoder = decoders[attempt.index]
     val externalAudio = remember(media, attempt.audioFile) { attempt.audioFile?.let { StreamingMedia(media.source, it) } }
     val trackBitrates = remember(media, decoderPreference, attempt) { VideoTrackBitrates() }
-    val readVlcSubtitles = decoder == VideoDecoder.Vlc &&
+    val readMpvSubtitles = decoder == VideoDecoder.Mpv &&
         media.item.name.substringAfterLast('.').lowercase(Locale.ROOT) in setOf("mkv", "webm")
     val playerResources = remember(media, decoderPreference, attempt) { mutableListOf<AutoCloseable>() }
     val player: Player = remember(media, decoderPreference, attempt) {
         when (decoder) {
-            VideoDecoder.Vlc -> VlcVideoPlayer(context, media, subtitle != null || readVlcSubtitles, externalAudio)
+            VideoDecoder.Mpv -> MpvVideoPlayer(context, media, subtitle != null || readMpvSubtitles, externalAudio)
             else -> createMediaCodecVideoPlayer(context, media, decoder, assSubtitles, externalAudio, trackBitrates, playerResources)
         }
     }
@@ -1215,7 +1214,7 @@ private fun VideoPlayer(
     var resumePromptDismissed by remember(media) { mutableStateOf(false) }
     val subtitleResources = remember(player) { mutableListOf<AutoCloseable>() }
     val subtitleReader = remember(player) {
-        if (readVlcSubtitles) createVideoSubtitleReader(context, media, assSubtitles, subtitleResources) else null
+        if (readMpvSubtitles) createVideoSubtitleReader(context, media, assSubtitles, subtitleResources) else null
     }
     val textPlayer = subtitleReader ?: player as? ExoPlayer
     var textTracks by remember(textPlayer) { mutableStateOf(Tracks.EMPTY) }
@@ -1223,11 +1222,11 @@ private fun VideoPlayer(
     var readerFailed by remember(subtitleReader) { mutableStateOf(false) }
     var readerReady by remember(subtitleReader) { mutableStateOf(false) }
     var mediaTracks by remember(player) { mutableStateOf(Tracks.EMPTY) }
-    var vlcTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoTrack>()) }
-    var vlcSelectedId by remember(player) { mutableStateOf<String?>(null) }
-    var vlcAudioTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoTrack>()) }
-    var vlcSelectedAudioId by remember(player) { mutableStateOf<String?>(null) }
-    var vlcExternalAudioSelected by remember(player) { mutableStateOf(false) }
+    var mpvTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoTrack>()) }
+    var mpvSelectedId by remember(player) { mutableStateOf<String?>(null) }
+    var mpvAudioTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoTrack>()) }
+    var mpvSelectedAudioId by remember(player) { mutableStateOf<String?>(null) }
+    var mpvExternalAudioSelected by remember(player) { mutableStateOf(false) }
     var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
     var controlsVisible by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
@@ -1288,7 +1287,7 @@ private fun VideoPlayer(
         if (currentAttempt != attempt) return
         val next = attempt.index + 1
         val resumePlaying = player.playWhenReady
-        val resumePosition = if (!resumePlaying && externalAudio != null && player is VlcVideoPlayer && !player.externalAudioSelected) {
+        val resumePosition = if (!resumePlaying && externalAudio != null && player is MpvVideoPlayer && !player.externalAudioSelected) {
             attempt.positionMs
         } else player.currentPosition
         if (next in decoders.indices) {
@@ -1349,7 +1348,7 @@ private fun VideoPlayer(
                 if (currentAttempt != attempt) return
                 when {
                     externalAudio != null -> retryOrShowError("外挂音轨无法播放")
-                    player is VlcVideoPlayer -> retryOrShowError("无法播放此视频，请检查文件或网络连接")
+                    player is MpvVideoPlayer -> retryOrShowError("无法播放此视频，请检查文件或网络连接")
                     player is ExoPlayer && player.canRetryVideoWithAnotherDecoder(playbackError) ->
                         retryOrShowError(playbackErrorMessage(playbackError))
                     else -> error = playbackErrorMessage(playbackError)
@@ -1374,13 +1373,13 @@ private fun VideoPlayer(
         }
         videoSize = VideoSize.UNKNOWN
         player.addListener(listener)
-        if (player is VlcVideoPlayer) {
+        if (player is MpvVideoPlayer) {
             player.onMediaTracksChanged = {
-                vlcTracks = player.subtitleTracks
-                vlcSelectedId = player.selectedSubtitleId
-                vlcAudioTracks = player.embeddedAudioTracks
-                vlcSelectedAudioId = player.selectedAudioId
-                vlcExternalAudioSelected = player.externalAudioSelected
+                mpvTracks = player.subtitleTracks
+                mpvSelectedId = player.selectedSubtitleId
+                mpvAudioTracks = player.embeddedAudioTracks
+                mpvSelectedAudioId = player.selectedAudioId
+                mpvExternalAudioSelected = player.externalAudioSelected
             }
             player.selectAudioTrack(requestedAudioId)
         }
@@ -1402,15 +1401,15 @@ private fun VideoPlayer(
     val playbackAudioTrack = systemAudioTracks.firstOrNull { it.selected }
     val requestedSystemAudio = if (mergedAudio) systemAudioTracks.firstOrNull { it.isSidecar }
         else systemAudioTracks.firstOrNull { it.id == requestedAudioId }
-    val externalAudioSelected = if (player is VlcVideoPlayer) vlcExternalAudioSelected else playbackAudioTrack?.isSidecar == true
-    val audioChoices = remember(systemAudioTracks, vlcAudioTracks) {
-        if (player is VlcVideoPlayer) vlcAudioTracks else systemAudioTracks.filterNot { it.isSidecar }
+    val externalAudioSelected = if (player is MpvVideoPlayer) mpvExternalAudioSelected else playbackAudioTrack?.isSidecar == true
+    val audioChoices = remember(systemAudioTracks, mpvAudioTracks) {
+        if (player is MpvVideoPlayer) mpvAudioTracks else systemAudioTracks.filterNot { it.isSidecar }
             .mapIndexed { index, track -> track.choice(index + 1, "音轨") }
     }
-    val actualAudioId = if (externalAudio != null) null else if (player is VlcVideoPlayer) vlcSelectedAudioId else playbackAudioTrack?.id
+    val actualAudioId = if (externalAudio != null) null else if (player is MpvVideoPlayer) mpvSelectedAudioId else playbackAudioTrack?.id
     LaunchedEffect(player, requestedSystemAudio, requestedAudioId) {
         when (player) {
-            is VlcVideoPlayer -> player.selectAudioTrack(requestedAudioId)
+            is MpvVideoPlayer -> player.selectAudioTrack(requestedAudioId)
             is ExoPlayer -> player.selectVideoTrack(C.TRACK_TYPE_AUDIO, requestedSystemAudio)
         }
     }
@@ -1460,13 +1459,13 @@ private fun VideoPlayer(
         if (readerFailed) emptyList() else textTracks.videoTracks(C.TRACK_TYPE_TEXT, mergedText)
     }
     val readerPending = subtitleReader != null && textTracks == Tracks.EMPTY && !readerReady && !readerFailed
-    val useVlcSubtitles = player is VlcVideoPlayer && !readerPending && availableTextTracks.isEmpty()
-    val embeddedChoices = remember(availableTextTracks, vlcTracks, useVlcSubtitles) {
-        if (useVlcSubtitles) vlcTracks else availableTextTracks.mapIndexed { index, track -> track.choice(index + 1, "字幕轨") }
+    val useMpvSubtitles = player is MpvVideoPlayer && !readerPending && availableTextTracks.isEmpty()
+    val embeddedChoices = remember(availableTextTracks, mpvTracks, useMpvSubtitles) {
+        if (useMpvSubtitles) mpvTracks else availableTextTracks.mapIndexed { index, track -> track.choice(index + 1, "字幕轨") }
     }
     val requestedTextTrack = availableTextTracks.firstOrNull { it.id == requestedEmbeddedId }
     val currentTextTrack = availableTextTracks.firstOrNull { it.selected }
-    val actualEmbeddedId = if (hasExternalSubtitle) null else if (useVlcSubtitles) vlcSelectedId else currentTextTrack?.id
+    val actualEmbeddedId = if (hasExternalSubtitle) null else if (useMpvSubtitles) mpvSelectedId else currentTextTrack?.id
     LaunchedEffect(textPlayer, requestedTextTrack) {
         if (textPlayer == null) return@LaunchedEffect
         val switchingTrack = requestedTextTrack != null && !requestedTextTrack.selected
@@ -1479,9 +1478,9 @@ private fun VideoPlayer(
             textPlayer.seekTo(player.currentPosition)
         }
     }
-    if (player is VlcVideoPlayer) {
-        LaunchedEffect(player, useVlcSubtitles, hasExternalSubtitle, requestedEmbeddedId) {
-            player.selectSubtitleTrack(requestedEmbeddedId, enabled = useVlcSubtitles && !hasExternalSubtitle)
+    if (player is MpvVideoPlayer) {
+        LaunchedEffect(player, useMpvSubtitles, hasExternalSubtitle, requestedEmbeddedId) {
+            player.selectSubtitleTrack(requestedEmbeddedId, enabled = useMpvSubtitles && !hasExternalSubtitle)
         }
     }
     LaunchedEffect(player, subtitleReader, readerFailed) {
@@ -1562,11 +1561,7 @@ private fun VideoPlayer(
 
     fun takeScreenshot() {
         if (capturing) return
-        val host = screenshotSurface
-        val surface = if (host is VLCVideoLayout) {
-            val id = if (Build.VERSION.SDK_INT < 24) org.videolan.R.id.texture_video else org.videolan.R.id.surface_video
-            host.findViewById<View>(id)
-        } else host
+        val surface = screenshotSurface
         if (!renderedFrame || error != null || surface == null) {
             hint.show("视频画面尚未就绪")
             return
@@ -1955,12 +1950,12 @@ private fun VideoPlayer(
     if (showInfoDialog) {
         val videoFormat = when (player) {
             is ExoPlayer -> player.videoFormat
-            is VlcVideoPlayer -> player.videoFormat
+            is MpvVideoPlayer -> player.videoFormat
             else -> null
         }
         val audioFormat = when (player) {
             is ExoPlayer -> player.audioFormat
-            is VlcVideoPlayer -> player.audioFormat
+            is MpvVideoPlayer -> player.audioFormat
             else -> null
         }
         val selectedVideo = mediaTracks.videoTracks(C.TRACK_TYPE_VIDEO, mergedAudio).firstOrNull { it.selected }
@@ -2074,12 +2069,16 @@ private fun VideoSurface(
     onView: (View?) -> Unit,
 ) {
     Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
-        if (player is VlcVideoPlayer) {
+        if (player is MpvVideoPlayer) {
             AndroidView(
-                factory = { VLCVideoLayout(it) },
+                factory = { SurfaceView(it) },
                 update = { view ->
                     player.attach(view, mode)
                     onView(view)
+                },
+                onRelease = { view ->
+                    player.detach(view)
+                    onView(null)
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -2092,10 +2091,7 @@ private fun VideoSurface(
         }
         AndroidView(
             factory = { context ->
-                val view = if (Build.VERSION.SDK_INT < 24) {
-                    LayoutInflater.from(context).inflate(R.layout.video_player_texture, null) as PlayerView
-                } else PlayerView(context)
-                view.apply {
+                PlayerView(context).apply {
                     useController = false
                     subtitleView?.isVisible = false
                 }

@@ -5,6 +5,6 @@
 # dcerpc 的 RMI 序列化分支在 Android 上不可用，也不会被 SMB 登录路径触发。
 -dontwarn java.rmi.UnmarshalException
 
-# LibVLC 通过 JNI 按类名与方法名访问 Java 绑定。
--keep class org.videolan.libvlc.** { *; }
+# libmpv-android 通过 JNI 回调 MPVLib 方法。
+-keep class dev.jdtech.mpv.MPVLib { *; }
 -keep class net.sf.sevenzipjbinding.** { *; }

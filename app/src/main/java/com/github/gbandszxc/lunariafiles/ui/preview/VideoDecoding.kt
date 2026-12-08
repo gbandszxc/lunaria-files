@@ -25,12 +25,12 @@ import com.github.gbandszxc.lunariafiles.domain.supportsFileDescriptor
 internal enum class VideoDecoder(val label: String) {
     Hardware("硬解"),
     SystemSoftware("软解"),
-    Vlc("软解"),
+    Mpv("软解"),
 }
 
 internal fun VideoDecoderPreference.decoderOrder(media: StreamingMedia): List<VideoDecoder> {
     val software = if (media.supportsFileDescriptor()) {
-        listOf(VideoDecoder.SystemSoftware, VideoDecoder.Vlc)
+        listOf(VideoDecoder.SystemSoftware, VideoDecoder.Mpv)
     } else {
         listOf(VideoDecoder.SystemSoftware)
     }
@@ -89,7 +89,7 @@ internal fun createMediaCodecVideoPlayer(
         .apply { setMediaSource(source) }
 }
 
-/** VLC plays video and audio while the Matroska extractor supplies subtitle tracks. */
+/** libmpv plays video and audio while the Matroska extractor supplies subtitle tracks. */
 @OptIn(UnstableApi::class)
 internal fun createVideoSubtitleReader(
     context: Context,

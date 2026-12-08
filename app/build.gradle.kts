@@ -55,6 +55,44 @@ abstract class PrepareMiSansResources : DefaultTask() {
     }
 }
 
+@CacheableTask
+abstract class ExtractLibmpvCppRuntime : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val aarFiles: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun extract() {
+        val output = outputDirectory.get().asFile
+        output.deleteRecursively()
+        val aar = aarFiles.files.singleOrNull() ?: error("未找到 libmpv AAR 文件")
+        ZipFile(aar).use { zip ->
+            for (entry in zip.entries()) {
+                if (entry.isDirectory || !entry.name.startsWith("jni/") || !entry.name.endsWith("/libc++_shared.so")) continue
+                val target = output.resolve(entry.name.removePrefix("jni/"))
+                target.parentFile?.mkdirs()
+                zip.getInputStream(entry).use { input ->
+                    target.outputStream().use { out -> input.copyTo(out) }
+                }
+            }
+        }
+    }
+}
+
+val libmpvAar: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
+val extractLibmpvCppRuntime by tasks.registering(ExtractLibmpvCppRuntime::class) {
+    aarFiles.from(libmpvAar)
+    outputDirectory.set(layout.buildDirectory.dir("generated/mpv-cxx/jniLibs"))
+}
+
 val miSansDigests = mapOf(
     "Regular" to "8e9caa6f34f27c6baad1ecf0058cc13e1801efff698bc23e6e0b095d9a9ed9cb",
     "Semibold" to "8a194c3e7f6813f73a2c68988bf77483296268416fb0c1d0870338a0b23b8c9a",
@@ -78,11 +116,11 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "com.github.gbandszxc.lunariafiles"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.github.gbandszxc.lunariafiles"
-        minSdk = 23
+        minSdk = 26
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
@@ -130,7 +168,7 @@ android {
     }
 
     packaging {
-        // VLC 和 libass 使用同一份 NDK C++ 运行库。
+        // libmpv 与 ass-kt 均携带 libc++_shared.so，优先保留 libmpv 附带的较新 NDK C++ 运行库。
         jniLibs.pickFirsts += "**/libc++_shared.so"
     }
 
@@ -147,6 +185,7 @@ android {
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.sources.res?.addGeneratedSourceDirectory(prepareMiSansResources, PrepareMiSansResources::outputDirectory)
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(extractLibmpvCppRuntime, ExtractLibmpvCppRuntime::outputDirectory)
         variant.outputs.forEach { output ->
             val architecture = output.filters
                 .firstOrNull { it.filterType.name == "ABI" }
@@ -182,11 +221,10 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.9.0")
     implementation("androidx.media3:media3-ui:1.9.0")
     implementation("androidx.media3:media3-effect:1.9.0")
+    implementation("dev.jdtech.mpv:libmpv:1.1.0")
+    libmpvAar("dev.jdtech.mpv:libmpv:1.1.0@aar")
     implementation("io.github.peerless2012:ass-media:0.5.1")
     implementation("io.github.peerless2012:ass-kt:0.5.1")
-    implementation("org.videolan.android:libvlc-all:3.7.8") {
-        exclude(group = "androidx.legacy", module = "legacy-support-v4")
-    }
     implementation("androidx.lifecycle:lifecycle-livedata-core:2.10.0")
     implementation("io.coil-kt.coil3:coil-compose:3.4.0")
     implementation("com.hierynomus:smbj:0.14.0")

@@ -5,14 +5,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
-import androidx.annotation.RequiresApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -33,7 +31,7 @@ internal suspend fun captureVideoScreenshot(
     val height = (video.height() * scale).roundToInt().coerceAtLeast(1)
     val frame = when {
         surface is TextureView && surface.isAvailable -> checkNotNull(surface.getBitmap(width, height))
-        surface is SurfaceView && Build.VERSION.SDK_INT >= 24 -> copyVideoSurface(surface, width, height)
+        surface is SurfaceView -> copyVideoSurface(surface, width, height)
         else -> error("无法读取视频画面")
     }
     video.offset(-viewport.left, -viewport.top)
@@ -66,7 +64,7 @@ internal suspend fun captureVideoScreenshot(
             }
             if (subtitle != null) {
                 val image = subtitle.toImageBitmap().asAndroidBitmap()
-                val bitmap = if (Build.VERSION.SDK_INT >= 26 && image.config == Bitmap.Config.HARDWARE) {
+                val bitmap = if (image.config == Bitmap.Config.HARDWARE) {
                     try {
                         checkNotNull(image.copy(Bitmap.Config.ARGB_8888, false))
                     } finally {
@@ -95,7 +93,6 @@ private fun View.boundsInWindow(): Rect {
     return Rect(location[0], location[1], location[0] + width, location[1] + height)
 }
 
-@RequiresApi(24)
 private suspend fun copyVideoSurface(view: SurfaceView, width: Int, height: Int): Bitmap {
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     // PixelCopy may still write into the bitmap after the player leaves the composition.

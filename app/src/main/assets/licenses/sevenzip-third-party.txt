@@ -53,4 +53,4 @@
 
 Android JNI wrapper and complete corresponding source:
 https://github.com/omicronapps/7-Zip-JBinding-4Android/tree/Release-16.02-2.03
-The full LGPL 2.1 text is bundled in licenses/libvlc-lgpl-2.1.txt.
+The full LGPL 2.1 text is bundled in licenses/lgpl-2.1.txt.

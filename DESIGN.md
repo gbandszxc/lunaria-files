@@ -6,7 +6,7 @@
 | --- | --- |
 | 产品 | Lunaria Files |
 | 类型 | product（Android TV 媒体文件浏览器） |
-| 平台 | Android TV / 电视盒子 / 投影；`minSdk 23`，横屏 |
+| 平台 | Android TV / 电视盒子 / 投影；`minSdk 26`，横屏 |
 | UI 技术栈 | Kotlin + Jetpack Compose；Material 3 仅提供 `Text` / `Icon` 图元与配色容器；Media3 播放；Coil 图片 |
 | 设计基线 | 1080p 横屏；显示缩放 `100%` 为应用标准尺寸，全部 `dp/sp` 均以本规范数值为基准 |
 | 适用范围 | `MainActivity`、`SettingsActivity`、`ConnectionManagementActivity`，以及其内嵌浏览、预览、弹窗、菜单 |
@@ -49,7 +49,7 @@ Lunaria 取自银扇草属，半透银白的圆形果荚呼应月夜紫曜底色
 | `SurfaceSunken` | `#0F0C1A` | 深槽结构底 |
 | `GlassPill` | `#661B172C` | 顶栏分段胶囊与轻浮动作按钮底 |
 | `GlassPanel` | `#8C171326` | 设置侧板、快速预览、阅读容器、连接行 |
-| `GlassStrong` / `GlassFallbackOpaque` | `#CC151224` / `#EB141122` | API 31+ 真模糊弹窗底 / API 23~30 高不透明降级底 |
+| `GlassStrong` / `GlassFallbackOpaque` | `#CC151224` / `#EB141122` | API 31+ 真模糊弹窗底 / API 26~30 高不透明降级底 |
 | `GlassOverlay` | `#C4100D1C` | 媒体控制浮层、提示药丸 |
 | `GlassItem` | `#29231E38` | 轻玻璃提示面 |
 | `GlassSunken` | `#7A0D0A18` | 输入框沉入式低噪深槽 |
@@ -62,7 +62,7 @@ Lunaria 取自银扇草属，半透银白的圆形果荚呼应月夜紫曜底色
 | `Accent` / `AccentSoft` | `#A689FA` / `#26A689FA` | 深润鸢尾紫强调图标、主 CTA 底色、进度、光标、加载弧线 |
 | `Error` / `OnError` / `DangerFocus` / `DangerFocusBottom` | `#FF8CA6` / `#FFFFFF` / `#C83254` / `#A32242` | 错误语义、绯红玫瑰危险聚焦渐变与白字 |
 | `Outline` / `OutlineVariant` / `Divider` | `#3DF0E8FF` / `#1CF0E8FF` / `#14F0E8FF` | 棱线、静止微框与极淡分隔线 |
-| `Scrim` / `ScrimFallback` | `#9905030C` / `#D906040D` | API 31+ 模糊暗幕 / API 23~30 深暗幕 |
+| `Scrim` / `ScrimFallback` | `#9905030C` / `#D906040D` | API 31+ 模糊暗幕 / API 26~30 深暗幕 |
 
 文件类型默认封面色统一收拢于 `TvFileKindColors`：
 - 文件夹：`#231B3A → #141024`，图标 `#B096FF`
