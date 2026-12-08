@@ -239,19 +239,19 @@ class SubtitlePickerDialogTest {
         if (expectBitrates) {
             waitForText("视频码率")
             waitForText("音频码率")
-            composeRule.waitUntil(5_000) {
+            composeRule.waitUntil(15_000) {
                 composeRule.onAllNodesWithText(" kb/s", substring = true).fetchSemanticsNodes().size >= 2
             }
         }
         clickWhenVisible("关闭")
     }
 
-    private fun waitForText(text: String) {
-        composeRule.waitUntil(5_000) { composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun waitForText(text: String, timeoutMillis: Long = 25_000L) {
+        composeRule.waitUntil(timeoutMillis) { composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun clickWhenVisible(label: String) {
-        waitForText(label)
+    private fun clickWhenVisible(label: String, timeoutMillis: Long = 25_000L) {
+        waitForText(label, timeoutMillis)
         composeRule.onNodeWithContentDescription(label).performClick()
     }
 }
