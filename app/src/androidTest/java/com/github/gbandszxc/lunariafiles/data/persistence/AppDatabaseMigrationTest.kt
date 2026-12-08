@@ -91,13 +91,20 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun upgradingV7KeepsPreferencesAndEnablesVideoResume() = runBlocking {
+    fun upgradingV7KeepsGitHubSessionAndPreferencesAndEnablesVideoResume() = runBlocking {
+        val sessionToken = "upgrade-fixture-session"
         helper.createDatabase(databaseName, 7).use { old ->
             old.execSQL("INSERT INTO app_preferences (`key`, value) VALUES ('font_scale', '1.15')")
+            old.execSQL("INSERT INTO plugins (id,name,installed,enabled) VALUES ('builtin.danmaku','动画弹幕',1,1)")
+            old.execSQL(
+                "INSERT INTO danmaku_github_sessions (pluginId,userId,userName,expiresAt,encryptedToken) VALUES (?,?,?,?,?)",
+                arrayOf<Any?>(PluginRepository.DANMAKU_ID, 17, "fixture", 12345L, cipher.encrypt("17", sessionToken)),
+            )
         }
         helper.runMigrationsAndValidate(databaseName, 8, true).close()
         val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
         try {
+            assertEquals(sessionToken, GitHubSessionRepository(db, cipher).access()?.token)
             val snapshot = AppPreferencesSnapshotRepository(db).startupPreferences.first()
             assertEquals(1.15f, snapshot.fontScale)
             assertTrue(snapshot.rememberVideoPosition)

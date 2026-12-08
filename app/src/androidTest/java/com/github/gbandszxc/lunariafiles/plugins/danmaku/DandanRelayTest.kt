@@ -46,6 +46,30 @@ class DandanRelayTest {
         assertTrue(relayHttpError(429, 19, null).message.orEmpty().contains("19 秒"))
     }
 
+    @Test fun aStoredSessionSurvivesItsOriginalDeadlineUntilTheRelayRejectsIt() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val accounts = GitHubSessionRepository(db)
+            accounts.save(GitHubAccount(91, "viewer", System.currentTimeMillis() - 60_000), "active-fixture-token")
+            val relay = DandanRelay(GitHubSessionRepository(db)) { path, _, token ->
+                assertEquals("active-fixture-token", token)
+                when (path) {
+                    "/comments/23" -> "renewed reply".byteInputStream()
+                    "/comments/24" -> throw relayHttpError(401, null, "<html>Unauthorized</html>".byteInputStream())
+                    "/comments/25" -> throw relayHttpError(401, null, """{"code":401,"message":"请登录 GitHub 后使用在线弹幕"}""".byteInputStream())
+                    else -> error("意外请求 $path")
+                }
+            }
+            assertEquals("viewer", relay.account.first()?.userName)
+            assertEquals("renewed reply", relay.request("/comments/23", null).bufferedReader().use { it.readText() })
+            assertTrue(runCatching { relay.request("/comments/24", null) }.exceptionOrNull() is RelayHttpError)
+            assertEquals("active-fixture-token", accounts.access()?.token)
+            assertTrue(runCatching { relay.request("/comments/25", null) }.exceptionOrNull() is GitHubLoginRequired)
+            assertNull(relay.account.first())
+        } finally { db.close() }
+    }
+
     @Test fun staleResponsesAndLogoutCannotEraseAReplacementGitHubSession() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
@@ -59,7 +83,7 @@ class DandanRelayTest {
                     "/search" -> {
                         assertEquals("first-fixture-token", token)
                         runBlocking { accounts.save(account, "replacement-fixture-token") }
-                        throw RelayHttpError(401, null)
+                        throw RelayHttpError(401, null, "请登录 GitHub 后使用在线弹幕")
                     }
                     "/auth/github/logout" -> {
                         assertEquals("replacement-fixture-token", token)

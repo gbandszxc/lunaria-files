@@ -260,7 +260,7 @@ func (r *relay) checkReadAccess(req *http.Request) error {
 	if token == "" {
 		return loginRequired
 	}
-	id, err := r.store.userID(req.Context(), token)
+	id, err := r.store.useSession(req.Context(), token)
 	if errors.Is(err, sql.ErrNoRows) {
 		return loginRequired
 	}

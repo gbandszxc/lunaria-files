@@ -24,4 +24,6 @@ go build -trimpath -o ../tmp/lunaria-web .
 
 公网的 `/healthz` 返回 HTTP 204 时表示服务可访问并能打开 SQLite。`/api/lunaria/danmaku` 下的弹幕接口使用 GitHub 会话。应用日志区分弹弹官方 API、CDN 与 GitHub 的状态、失败类型和耗时。
 
+会话签发后有效 90 天，联网弹幕请求验证会话时，剩余有效期不超过 89 天便续期至请求后 90 天。升级服务或迁移主机时沿用现有 SQLite 数据库，仍有效的旧会话可以直接续期。已过期或已退出的会话需要重新授权。
+
 弹弹 API 与 CDN 共享 17 秒总预算，涵盖建连、跳转、读取正文和重试。GET 的瞬时失败只有在预算充足时重试一次，`429` 按 `Retry-After` 返回给客户端。GitHub 授权请求使用独立 12 秒预算。

@@ -17,6 +17,8 @@ import (
 
 type store struct{ db *sql.DB }
 
+const sessionLifetime = 90 * 86400
+
 func openStore(path string) (*store, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -172,7 +174,7 @@ func (s *store) grantDevice(ctx context.Context, handle string, claim deviceClai
 		return "", 0, err
 	}
 	token := randomHandle()
-	expires := now + 21*86400
+	expires := now + sessionLifetime
 	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, expires) VALUES (?, ?, ?)`, handleHash(token), userID, expires); err != nil {
 		return "", 0, err
 	}
@@ -190,10 +192,19 @@ func checkClaim(result sql.Result, err error) error {
 	return err
 }
 
-func (s *store) userID(ctx context.Context, token string) (int64, error) {
-	var id int64
-	err := s.db.QueryRowContext(ctx, `SELECT user_id FROM sessions WHERE token_hash = ? AND expires > unixepoch()`, handleHash(token)).Scan(&id)
-	return id, err
+func (s *store) useSession(ctx context.Context, token string) (int64, error) {
+	hash := handleHash(token)
+	var id, expires int64
+	if err := s.db.QueryRowContext(ctx, `SELECT user_id, expires FROM sessions WHERE token_hash = ? AND expires > unixepoch()`, hash).Scan(&id, &expires); err != nil {
+		return 0, err
+	}
+	// Renew at most once a day, including existing sessions issued with the old lifetime.
+	if renewed := time.Now().Unix() + sessionLifetime; renewed-expires >= 86400 {
+		if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET expires = ? WHERE token_hash = ? AND expires = ? AND expires > unixepoch()`, renewed, hash, expires); err != nil {
+			return 0, err
+		}
+	}
+	return id, nil
 }
 
 func (s *store) logout(ctx context.Context, token string) error {

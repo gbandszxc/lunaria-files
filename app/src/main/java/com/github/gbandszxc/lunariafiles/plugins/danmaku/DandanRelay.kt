@@ -24,14 +24,16 @@ internal class GitHubLoginRequired : IllegalStateException("请登录 GitHub 后
 internal class RelayHttpError(val status: Int, val retryAfter: Long?, detail: String? = null) : IllegalStateException(
     when (status) {
         429 -> retryAfter?.takeIf { it > 0 }?.let { "请求次数已达上限，请在 $it 秒后重试" } ?: "请求次数已达上限，请稍后重试"
-        401 -> "GitHub 登录已失效"
+        401 -> if (detail != null) "GitHub 登录已失效" else "无法通过弹幕服务验证，请稍后重试"
         403 -> detail ?: "弹幕服务尚未获准执行此操作"
         410 -> EXPIRED_CODE
         400 -> detail ?: "提交的信息有误，请检查后重试"
         502, 503, 504 -> detail ?: "弹幕服务暂时不可用，请稍后重试"
         else -> detail ?: "弹幕服务请求失败（HTTP $status）"
     }
-)
+) {
+    val loginRequired = status == 401 && detail != null
+}
 
 internal class DeviceAuthorization(val loginId: String, val userCode: String, val interval: Long, val expiresAt: Long)
 
@@ -97,13 +99,13 @@ internal class DandanRelay(
     }
 
     suspend fun logout(expected: GitHubAccount) = withContext(Dispatchers.IO) {
-        val access = accounts.access()?.takeIf { it.account == expected } ?: return@withContext
         try {
+            val access = accounts.access()?.takeIf { it.account == expected } ?: return@withContext
             exchange("/auth/github/logout", JSONObject(), access.token).close()
         } catch (error: RelayHttpError) {
-            if (error.status != 401) throw error
+            if (!error.loginRequired) throw error
         } finally {
-            withContext(NonCancellable) { accounts.clear(access) }
+            withContext(NonCancellable) { accounts.clear(expected) }
         }
     }
 
@@ -112,8 +114,8 @@ internal class DandanRelay(
         try {
             exchange(path, body, access?.token)
         } catch (error: RelayHttpError) {
-            if (error.status != 401) throw error
-            if (access != null) accounts.clear(access)
+            if (!error.loginRequired) throw error
+            if (access != null) accounts.clear(access.account)
             throw GitHubLoginRequired()
         }
     }

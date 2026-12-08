@@ -61,7 +61,7 @@ class DanmakuDialogTest {
                     }
                     "/match" -> {
                         val attempt = matchCalls.incrementAndGet()
-                        if (token == null) throw RelayHttpError(401, null)
+                        if (token == null) throw RelayHttpError(401, null, "请登录 GitHub 后使用在线弹幕")
                         assertEquals("fixture-token", token)
                         if (attempt == 2) throw RelayHttpError(429, 19)
                         """{"success":true,"isMatched":false,"matches":[{"episodeId":1,"animeTitle":"相似作品","episodeTitle":"第一集"}]}"""

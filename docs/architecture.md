@@ -57,12 +57,12 @@ Application
 | `video_playback_positions` | 本机和 SMB 视频的上次播放位置，以来源与路径标识，读取时核对文件大小和修改时间 |
 | `recycled_files` | 本机回收站的文件标识、原路径、目录标记和删除时间 |
 | `plugins` / `plugin_options` | 插件安装、启停与独立的键值设置。版本 4 → 5 自动建表，首次打开时内置动画弹幕默认停用。移除会在同一事务中级联清除设置，重新添加从默认值开始。 |
-| `danmaku_github_sessions` | 动画弹幕使用的 GitHub 数字用户 ID、登录名、会话到期时间和经 Android Keystore 加密的 Lunaria 会话令牌。移除插件会级联清除会话。 |
+| `danmaku_github_sessions` | 动画弹幕使用的 GitHub 数字用户 ID、登录名、首次签发的到期时间和经 Android Keystore 加密的 Lunaria 会话令牌。移除插件会级联清除会话。 |
 
 
 - 版本 2 自动迁移至版本 3，新增打开历史表。进入图片、音频、视频预览或成功读取文本时记录一次，预览内切换文件同样记录。写入与淘汰最旧记录在同一事务；重复打开保留独立事件。设置可清空全部历史。
 - 版本 3 自动迁移至版本 4，新增回收站表。`RecycleBinRepository` 使用 Room 保存回收站开关和保留天数。文件在共享存储内移动到该应用专用的隐藏目录，元数据先入库，随后提交移动，读取时移除缺少文件的记录。还原和永久删除都在成功处理文件后移除记录。Android `JobScheduler` 周期检查过期项，打开回收站和修改天数时也检查。关闭开关后停止接收新文件，原有项目按原保留期到期。
-- 版本 6 升级至版本 7 时，Room 移除旧弹弹play 账号表 `danmaku_sessions`，并为 GitHub 设备授权创建独立会话表。`GitHubSessionRepository` 使用专用 Keystore 密钥保护新会话，以 GitHub 数字 ID 作为认证附加数据。退出或收到 HTTP 401 时只清除发起该请求的会话。
+- 版本 6 升级至版本 7 时，Room 移除旧弹弹play 账号表 `danmaku_sessions`，并为 GitHub 设备授权创建独立会话表。`GitHubSessionRepository` 使用专用 Keystore 密钥保护会话，以 GitHub 数字 ID 作为认证附加数据。客户端以服务端为准判断到期。主动退出或收到弹幕接口明确返回的 HTTP 401 时，只清除发起请求的那条会话。网关异常和暂时无法访问 Keystore 时保留本地凭据。
 - 版本 7 自动迁移至版本 8，新增视频播放位置表。播放时每 5 秒保存进度，退出、切换视频或进入后台时保存最后位置。播放结束或选择「从头播放」时清除旧位置。
 - 删除 SMB 连接时，连接、最近目录、焦点锚点、打开历史、视频播放位置和指向该连接的截图保存位置在同一 SQLite 事务中删除。
 - 首次切换到 SQLite 不迁移旧 DataStore；旧文件保留但不再读取，新数据库使用默认设置和空连接列表。
@@ -86,9 +86,9 @@ Application
 
 内置插件通过 HTTPS 向独立弹幕服务请求匹配、剧集搜索和弹幕下载。`app/build.gradle.kts` 将公开服务地址 `https://dandan.gbandszxc.cn/api/lunaria/danmaku` 写入 `BuildConfig.DANMAKU_API_BASE_URL`。服务端源码位于 `web/`，通过环境变量读取项目凭据并签名访问弹弹play。[弹弹play 官方接口定义](https://api.dandanplay.net/swagger/index.html)
 
-用户在设置或播放器中发起 GitHub 设备授权。弹幕服务申请设备码时省略 `scope`，使用 GitHub 默认的公开信息只读范围。电视显示跳转二维码、官方网址和短码。用户在手机或电脑上确认后，后台用 GitHub 访问令牌调用 `GET /user`，从响应中取数字 ID 用于限流、登录名用于显示，再向电视签发有效期 21 天的 Lunaria 会话。GitHub 访问令牌仅在本次身份核验中使用。 [GitHub 设备授权协议](https://docs.github.com/zh/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) · [OAuth 权限范围](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)
+用户在设置或播放器中发起 GitHub 设备授权。弹幕服务申请设备码时省略 `scope`，使用 GitHub 默认的公开信息只读范围。电视显示跳转二维码、官方网址和短码。用户在手机或电脑上确认后，后台用 GitHub 访问令牌调用 `GET /user`，从响应中取数字 ID 用于限流、登录名用于显示，再向电视签发有效期 90 天的 Lunaria 会话。GitHub 访问令牌仅在本次身份核验中使用。 [GitHub 设备授权协议](https://docs.github.com/zh/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) · [OAuth 权限范围](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps)
 
-联网匹配、搜索和下载需要 GitHub 会话。同一 GitHub 数字用户 ID 的各台设备共享额度，默认每分钟 10 次、每 24 小时 100 次。服务达到限额时返回 HTTP 429 和 `Retry-After`。打开视频只检查插件状态，缓存命中和本地导入可离线使用。
+联网匹配、搜索和下载需要 GitHub 会话。请求中仍有效的会话剩余有效期不超过 89 天时，服务端将其续期至请求后 90 天，兼容数据库中尚未过期的旧会话。打开视频只检查插件状态，缓存命中和本地导入可离线使用。同一 GitHub 数字用户 ID 的各台设备共享额度，默认每分钟 10 次、每 24 小时 100 次。服务达到限额时返回 HTTP 429 和 `Retry-After`。
 
 用户发起匹配后才从当前文件源流式计算前 16 MiB 的 MD5，精确结果直接加载，模糊结果显示番名和集名供选择。在线搜索、候选和弹幕缓存 6 小时，导入副本缓存 7 天。数据在解析成功后写入 `cacheDir/danmaku`，总容量上限 64 MiB。播放页在后台过滤与排轨，Canvas 复用画笔并只绘制当前可见文字。定位、暂停与倍速跟随 Media3 / LibVLC 的播放时钟。[弹弹play 的 mpv 插件实现](https://github.com/Kosette/danmaku)
 
