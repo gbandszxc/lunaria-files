@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -135,11 +136,13 @@ import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.VideoScreenshotSettings
 import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
 import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
+import com.github.gbandszxc.lunariafiles.domain.SavedVideoScreenshot
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.VideoSidecarMatch
 import com.github.gbandszxc.lunariafiles.domain.mediaTrackLanguage
@@ -895,6 +898,38 @@ fun VideoPreview(
     decoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
     onSavePosition: ((FileItem, Long) -> Unit)? = null,
 ) {
+    VideoPreviewHost(
+        name = name,
+        selectedPath = selectedPath,
+        state = state,
+        videos = videos,
+        onPrevious = onPrevious,
+        onNext = onNext,
+        onSelect = onSelect,
+        onBack = onBack,
+        onRetry = onRetry,
+        seekStepSeconds = seekStepSeconds,
+        decoderPreference = decoderPreference,
+        onSavePosition = onSavePosition,
+    )
+}
+
+@Composable
+internal fun VideoPreviewHost(
+    name: String,
+    selectedPath: String,
+    state: PreviewState,
+    videos: List<FileItem>,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSelect: (FileItem) -> Unit,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    seekStepSeconds: Int = 10,
+    decoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
+    onSavePosition: ((FileItem, Long) -> Unit)? = null,
+    saveScreenshot: (suspend (android.content.Context, android.graphics.Bitmap, VideoScreenshotSettings) -> SavedVideoScreenshot)? = null,
+) {
     var lastBackAt by remember(selectedPath) { mutableLongStateOf(0L) }
     var showEpisodes by remember(selectedPath) { mutableStateOf(false) }
     val hint = key(selectedPath) { rememberTvHintState() }
@@ -952,6 +987,7 @@ fun VideoPreview(
                 startPositionMs = state.videoPositionMs,
                 onSavePosition = onSavePosition,
                 hint = hint,
+                saveScreenshot = saveScreenshot,
             )
             else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 PreviewErrorPanel("没有可用的视频")
@@ -1150,6 +1186,7 @@ private fun VideoPlayer(
     startPositionMs: Long,
     onSavePosition: ((FileItem, Long) -> Unit)?,
     hint: TvHintState,
+    saveScreenshot: (suspend (android.content.Context, android.graphics.Bitmap, VideoScreenshotSettings) -> SavedVideoScreenshot)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -1246,6 +1283,7 @@ private fun VideoPlayer(
     val episodesFocus = remember { FocusRequester() }
     val audioFocus = remember { FocusRequester() }
     val subtitleFocus = remember { FocusRequester() }
+    val screenshotFocus = remember { FocusRequester() }
     val infoFocus = remember { FocusRequester() }
     val lastControlsButton = remember { mutableStateOf(playFocus) }
     val videoPlugins = enabledPlugins(PluginSurface.Video)
@@ -1549,8 +1587,9 @@ private fun VideoPlayer(
     val screenshotSettings by remember(context) { PlaybackSettingsRepository(context).videoScreenshot }
         .collectAsStateWithLifecycle(initialValue = null)
     val screenshotScope = rememberCoroutineScope()
+    val screenshotToast = remember(media) { VideoScreenshotToastState() }
     val legacyScreenshotAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        hint.show(if (granted) "已授权，再按下键截图" else "未授权保存截图")
+        if (granted) hint.show("已授权，请再次截图") else screenshotToast.showFailure("未授权保存截图")
     }
     val subtitleLayer = rememberGraphicsLayer()
     var subtitlePosition by remember { mutableStateOf(Offset.Zero) }
@@ -1563,39 +1602,51 @@ private fun VideoPlayer(
         if (capturing) return
         val surface = screenshotSurface
         if (!renderedFrame || error != null || surface == null) {
-            hint.show("视频画面尚未就绪")
+            screenshotToast.showFailure("视频画面尚未就绪")
             return
         }
         val settings = screenshotSettings
         if (settings == null) {
-            hint.show("截图设置尚未就绪，请重试")
+            screenshotToast.showFailure("截图设置尚未就绪，请重试")
             return
         }
         val needsLegacyPermission = Build.VERSION.SDK_INT < 29 && settings.directory == null ||
             Build.VERSION.SDK_INT < 30 && settings.directory?.sourceKey == "local"
-        if (needsLegacyPermission && !canManageLocalFiles(context)) {
+        if (saveScreenshot == null && needsLegacyPermission && !canManageLocalFiles(context)) {
             legacyScreenshotAccess.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             return
         }
         val overlays = sessions.mapNotNull(VideoPluginSession::screenshotOverlay) +
             listOfNotNull(assView.takeIf { settings.includeExternalSubtitles && hasExternalSubtitle && assTrack != null })
         val textLayer = subtitleLayer.takeIf { settings.includeExternalSubtitles && subtitleText != null }
+        val captureSubtitlePosition = if (controlsVisible && textLayer != null) {
+            val offsetPx = with(density) { (148.dp - TvSpacing.xxl).toPx() }
+            subtitlePosition.copy(y = subtitlePosition.y + offsetPx)
+        } else {
+            subtitlePosition
+        }
         capturing = true
         screenshotScope.launch {
             var captured = false
             try {
-                val bitmap = captureVideoScreenshot(surface, viewport, overlays, textLayer, subtitlePosition)
-                try {
+                val bitmap = captureVideoScreenshot(surface, viewport, overlays, textLayer, captureSubtitlePosition)
+                val (saved, preview) = try {
                     captured = true
-                    saveVideoScreenshot(context, bitmap, settings.directory, settings.format)
+                    val result = saveScreenshot?.invoke(context, bitmap, settings)
+                        ?: saveVideoScreenshot(context, bitmap, settings.directory, settings.format)
+                    val thumb = withContext(Dispatchers.Default) { createScreenshotPreview(bitmap) }
+                    result to thumb
                 } finally {
                     bitmap.recycle()
                 }
-                hint.show("截图已保存")
+                screenshotToast.showSuccess(
+                    preview = preview,
+                    detail = "${settings.format.extension.uppercase(Locale.ROOT)} · ${saved.locationLabel}",
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                hint.show(if (captured) "无法保存截图，请检查保存位置" else "无法截取视频画面，请重试")
+                screenshotToast.showFailure(if (captured) "无法保存截图，请检查保存位置" else "无法截取视频画面，请重试")
             } finally {
                 capturing = false
             }
@@ -1836,6 +1887,20 @@ private fun VideoPlayer(
                         onClick = { trackPicker = VideoTrackKind.Subtitle },
                         modifier = Modifier.focusRequester(subtitleFocus).focusProperties {
                             left = audioFocus
+                            right = screenshotFocus
+                            up = FocusRequester.Cancel
+                            down = playFocus
+                        },
+                    )
+                    Spacer(Modifier.width(TvSpacing.sm))
+                    TvActionButton(
+                        icon = TvIcons.Camera,
+                        label = "截图",
+                        onClick = ::takeScreenshot,
+                        enabled = renderedFrame && error == null && !capturing,
+                        contentDescription = "截图",
+                        modifier = Modifier.focusRequester(screenshotFocus).focusProperties {
+                            left = subtitleFocus
                             right = infoFocus
                             up = FocusRequester.Cancel
                             down = playFocus
@@ -1847,7 +1912,7 @@ private fun VideoPlayer(
                         label = "信息",
                         onClick = { showInfoDialog = true },
                         modifier = Modifier.focusRequester(infoFocus).focusProperties {
-                            left = subtitleFocus
+                            left = screenshotFocus
                             right = pluginFocus.firstOrNull() ?: if (externalPlugins.isNotEmpty()) extensionFocus else FocusRequester.Cancel
                             up = FocusRequester.Cancel
                             down = playFocus
@@ -1898,6 +1963,18 @@ private fun VideoPlayer(
                 )
             }
         }
+        val motionEnabled = LocalTvMotionEnabled.current
+        val toastBottomPadding by animateDpAsState(
+            targetValue = if (controlsVisible) 124.dp else TvSpacing.xl,
+            animationSpec = TvMotion.panelSpring(motionEnabled),
+            label = "video-screenshot-toast-bottom",
+        )
+        VideoScreenshotToastHost(
+            state = screenshotToast,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = TvSpacing.xl, bottom = toastBottomPadding),
+        )
     }
     if (trackPicker == VideoTrackKind.Audio) {
         VideoTrackPickerDialog(

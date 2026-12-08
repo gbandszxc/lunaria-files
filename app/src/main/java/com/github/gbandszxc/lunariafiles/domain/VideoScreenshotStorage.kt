@@ -26,6 +26,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+internal data class SavedVideoScreenshot(val fileName: String, val locationLabel: String)
+
 internal fun defaultScreenshotPath(context: Context): String =
     childPath(Environment.DIRECTORY_DOWNLOADS, context.getString(R.string.app_name))
 
@@ -34,7 +36,7 @@ internal suspend fun saveVideoScreenshot(
     bitmap: Bitmap,
     directory: ScreenshotDirectory?,
     format: ScreenshotFormat,
-) = withContext(Dispatchers.IO) {
+): SavedVideoScreenshot = withContext(Dispatchers.IO) {
     val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
     val name = "Screenshot-$stamp-${UUID.randomUUID().toString().take(8)}.${format.extension}"
     val write: (OutputStream) -> Unit = { output ->
@@ -44,9 +46,11 @@ internal suspend fun saveVideoScreenshot(
         }
         check(compressed)
     }
-    when {
-        directory == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+    val locationLabel = when {
+        directory == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
             saveToDownloads(context, name, format.mimeType, write)
+            defaultScreenshotPath(context)
+        }
         directory == null || directory.sourceKey == "local" -> {
             val source = LocalFileSource()
             val path = directory?.path ?: defaultScreenshotPath(context)
@@ -56,14 +60,20 @@ internal suspend fun saveVideoScreenshot(
             }
             val file = saveToSource(source, path, name, write)
             MediaScannerConnection.scanFile(context, arrayOf(source.resolveExistingFile(file).path), null, null)
+            when {
+                directory == null -> defaultScreenshotPath(context)
+                path.isEmpty() -> "本机"
+                else -> "本机 / $path"
+            }
         }
         else -> {
             val id = directory.sourceKey.removePrefix("smb:")
             val connection = checkNotNull(SmbConnectionRepository(context).all.first().firstOrNull { it.id == id })
             SmbFileSource(connection).use { saveToSource(it, directory.path, name, write) }
+            if (directory.path.isEmpty()) connection.name else "${connection.name} / ${directory.path}"
         }
     }
-    Unit
+    SavedVideoScreenshot(fileName = name, locationLabel = locationLabel)
 }
 
 private suspend fun saveToSource(

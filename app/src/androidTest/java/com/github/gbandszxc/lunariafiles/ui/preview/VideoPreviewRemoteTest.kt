@@ -1,21 +1,39 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
+import android.graphics.Bitmap
 import android.view.KeyEvent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
+import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
+import com.github.gbandszxc.lunariafiles.domain.SavedVideoScreenshot
+import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
+import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
+import java.util.UUID
 
 class VideoPreviewRemoteTest {
     @get:Rule
@@ -92,6 +110,156 @@ class VideoPreviewRemoteTest {
         composeRule.onNodeWithContentDescription("选集").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_ENTER)
         composeRule.onNodeWithContentDescription(video.name).assertIsFocused()
+    }
+
+    @Test
+    fun screenshotToastShowsPreviewOnSuccessAndFailureAndDismissesWithinThreeSeconds() {
+        val toastState = VideoScreenshotToastState()
+        val sampleBitmap = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color(0xFFA689FA).toArgb())
+        }
+        val preview = try {
+            createScreenshotPreview(sampleBitmap)
+        } finally {
+            sampleBitmap.recycle()
+        }
+
+        composeRule.setContent {
+            TvTheme {
+                VideoScreenshotToastHost(state = toastState)
+            }
+        }
+
+        assertTrue(SCREENSHOT_TOAST_DURATION_MS <= 3_000L)
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.runOnIdle {
+                toastState.showSuccess(preview, "JPG · Download/Lunaria Files")
+            }
+            composeRule.mainClock.advanceTimeBy(400)
+            composeRule.onNodeWithTag("video-screenshot-toast").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("截图预览").assertIsDisplayed()
+            composeRule.onNodeWithText("截图已保存").assertIsDisplayed()
+            composeRule.onNodeWithText("JPG · Download/Lunaria Files").assertIsDisplayed()
+
+            composeRule.mainClock.advanceTimeBy(1_800)
+            composeRule.onNodeWithTag("video-screenshot-toast").assertExists()
+
+            composeRule.mainClock.advanceTimeBy(800)
+            composeRule.onNodeWithTag("video-screenshot-toast").assertDoesNotExist()
+
+            composeRule.runOnIdle {
+                toastState.showFailure("无法保存截图，请检查保存位置")
+            }
+            composeRule.mainClock.advanceTimeBy(400)
+            composeRule.onNodeWithTag("video-screenshot-toast").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("截图预览").assertDoesNotExist()
+            composeRule.onNodeWithText("无法保存截图，请检查保存位置").assertIsDisplayed()
+
+            composeRule.mainClock.advanceTimeBy(2_600)
+            composeRule.onNodeWithTag("video-screenshot-toast").assertDoesNotExist()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun videoTopBarIncludesScreenshotButtonForTouchAndDpadNavigation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "video-screenshot-ui-${UUID.randomUUID()}")
+        try {
+            root.mkdirs()
+            val name = "embedded-ass-srt.mkv"
+            InstrumentationRegistry.getInstrumentation().context.assets.open("video/$name").use { input ->
+                File(root, name).outputStream().use { output -> input.copyTo(output) }
+            }
+            val source = LocalFileSource(root)
+            val file = File(root, name)
+            val video = FileItem(name, FileHandle(source.key, source.kind, name), FileKind.Video, file.length(), null)
+            val subtitleFile = FileItem("embedded-ass-srt.srt", FileHandle(source.key, source.kind, "embedded-ass-srt.srt"), FileKind.Other, null, null)
+            val state = PreviewState(
+                media = StreamingMedia(source, video),
+                videoSubtitle = LoadedVideoSubtitle(
+                    subtitleFile,
+                    ExternalVideoSubtitle.Plain(listOf(TimedTextCue(0, 20_000, "截图字幕测试"))),
+                ),
+            )
+            var captureCount = 0
+
+            composeRule.setContent {
+                TvTheme {
+                    VideoPreviewHost(
+                        name = name,
+                        selectedPath = video.handle.path,
+                        state = state,
+                        videos = listOf(video),
+                        onPrevious = {},
+                        onNext = {},
+                        onSelect = {},
+                        onBack = {},
+                        onRetry = {},
+                        saveScreenshot = { _, bitmap, settings ->
+                            assertTrue(bitmap.width > 0 && bitmap.height > 0)
+                            captureCount += 1
+                            SavedVideoScreenshot("shot-$captureCount.${settings.format.extension}", "NAS / Shots")
+                        },
+                    )
+                }
+            }
+
+            // 展开控制栏后先暂停播放避免 250ms 进度刷新阻塞空闲检测，再等待「截图」可用。
+            composeRule.onNodeWithContentDescription("视频预览，点击显示控制栏，左右滑动切换视频").performClick()
+            composeRule.waitUntil(25_000) {
+                composeRule.onAllNodesWithText("暂停").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithContentDescription("暂停").performClick()
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithText("播放").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.waitUntil(25_000) {
+                composeRule.onAllNodes(hasContentDescription("截图") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // 遥控器在顶栏「字幕 ↔ 截图 ↔ 信息」之间导航。
+            pressKey(KeyEvent.KEYCODE_DPAD_UP)
+            composeRule.onNodeWithContentDescription("返回").assertIsFocused()
+            pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.onNodeWithContentDescription("选集").assertIsFocused()
+            pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.onNodeWithContentDescription("音轨").assertIsFocused()
+            pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.onNodeWithContentDescription("字幕").assertIsFocused()
+            pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.onNodeWithContentDescription("截图").assertIsFocused()
+            pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.onNodeWithContentDescription("信息").assertIsFocused()
+            pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+            composeRule.onNodeWithContentDescription("截图").assertIsFocused()
+
+            // 触屏点击顶栏「截图」按钮触发截图并弹出小窗预览提示。
+            composeRule.onNodeWithContentDescription("截图").performClick()
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText("截图已保存").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithContentDescription("截图预览").assertIsDisplayed()
+            composeRule.onNodeWithText("NAS / Shots", substring = true).assertIsDisplayed()
+            assertEquals(1, captureCount)
+
+            // 隐藏控制栏后按遥控器下键触发截图，同样弹出成功提示。
+            composeRule.mainClock.advanceTimeBy(2_700)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("截图已保存").assertDoesNotExist()
+            composeRule.onNodeWithContentDescription("视频预览，点击显示控制栏，左右滑动切换视频").performClick()
+            composeRule.waitForIdle()
+            pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodesWithText("截图已保存").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithContentDescription("截图预览").assertIsDisplayed()
+            assertEquals(2, captureCount)
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     private fun pressKey(keyCode: Int) {
