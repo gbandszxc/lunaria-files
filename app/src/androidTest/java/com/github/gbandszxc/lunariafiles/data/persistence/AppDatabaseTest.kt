@@ -118,6 +118,29 @@ class AppDatabaseTest {
     }
 
     @Test
+    fun screenshot_directory_reverts_to_downloads_only_when_its_connection_is_removed() = runBlocking {
+        val playback = PlaybackSettingsRepository(database)
+        assertEquals(VideoScreenshotSettings(includeExternalSubtitles = true, directory = null), playback.videoScreenshot.first())
+        val connections = SmbConnectionRepository(database)
+        val connection = SmbConnectionInfo("nas", "NAS", "192.168.1.2", share = "media", username = "guest", password = "")
+        connections.save(connection)
+        connections.save(connection.copy(id = "nas-2"))
+        val folder = ScreenshotDirectory("smb:nas-2", "视频/截图")
+        playback.setScreenshotSubtitles(false)
+        playback.setScreenshotDirectory(folder)
+
+        connections.delete("nas")
+        assertEquals(VideoScreenshotSettings(false, folder), PlaybackSettingsRepository(database).videoScreenshot.first())
+        connections.delete("nas-2")
+        assertEquals(VideoScreenshotSettings(false), playback.videoScreenshot.first())
+        val localRoot = ScreenshotDirectory("local", "")
+        playback.setScreenshotDirectory(localRoot)
+        assertEquals(localRoot, playback.videoScreenshot.first().directory)
+        playback.setScreenshotDirectory(null)
+        assertNull(playback.videoScreenshot.first().directory)
+    }
+
+    @Test
     fun open_history_keeps_latest_200_events_and_can_be_cleared() = runBlocking {
         val repository = FileOpenHistoryRepository(database)
         val item = FileItem("clip.mp4", FileHandle("local", SourceKind.Local, "clip.mp4"), FileKind.Video, null, null)

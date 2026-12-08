@@ -13,12 +13,14 @@ internal val DanmakuOpacityRange = 20..100
 internal val DanmakuSizeRange = 50..200
 internal val DanmakuSpeedRange = 50..200
 internal val DanmakuAreaRange = 25..100
+internal const val DanmakuScreenshotKey = "includeInScreenshot"
 
 internal class DanmakuOptions(values: Map<String, String> = emptyMap()) {
     val opacity = values["opacity"]?.toIntOrNull()?.coerceIn(DanmakuOpacityRange) ?: 100
     val size = values["size"]?.toIntOrNull()?.coerceIn(DanmakuSizeRange) ?: 100
     val speed = values["speed"]?.toIntOrNull()?.coerceIn(DanmakuSpeedRange) ?: 100
     val area = values["area"]?.toIntOrNull()?.coerceIn(DanmakuAreaRange) ?: 25
+    val includeInScreenshot = values[DanmakuScreenshotKey].toBoolean()
     val blockScroll = values["blockScroll"].toBoolean()
     val blockTop = values["blockTop"].toBoolean()
     val blockBottom = values["blockBottom"].toBoolean()

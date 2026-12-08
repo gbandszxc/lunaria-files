@@ -68,6 +68,11 @@ internal fun DanmakuSettings(
             SettingsRow(TvIcons.Settings, option.title, option.description, modifier.focusRequester(focus), detail = current(option).toString() + "%",
                 onClick = { returnTo = focus; choosing = option })
         }
+        SettingsGroupDivider()
+        SettingsRow(TvIcons.Image, "截图包含弹幕", "将当前屏幕上可见的弹幕保存到视频截图。", modifier,
+            checked = options.includeInScreenshot, onClick = {
+                save(DanmakuScreenshotKey, (!options.includeInScreenshot).toString())
+            })
     }
     DanmakuSettingsGroup("屏蔽") {
         toggle("deduplicate", "合并重复弹幕", "十秒内相同文字只显示一次。", options.deduplicate)

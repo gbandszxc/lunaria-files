@@ -2,6 +2,7 @@ package com.github.gbandszxc.lunariafiles.ui.preview
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -326,7 +327,8 @@ internal class VlcVideoPlayer(
         val view = layout ?: return
         val nativePlayer = player ?: return
         nativePlayer.setUseOrientationFromBounds(true)
-        nativePlayer.attachViews(view, null, false, false)
+        // shortcut: Android 6 TextureView can include VLC's native subtitles, use separate surfaces on PixelCopy-capable devices.
+        nativePlayer.attachViews(view, null, true, Build.VERSION.SDK_INT < 24)
         updateScale()
         // LibVLC needs to run the decoder to display a frame in a paused preview.
         updateAudioVolume(nativePlayer)

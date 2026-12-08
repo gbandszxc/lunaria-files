@@ -84,6 +84,9 @@ interface AppPreferenceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(preference: AppPreferenceEntity)
+
+    @Query("DELETE FROM app_preferences WHERE key = :key AND (:prefix IS NULL OR instr(value, :prefix) = 1)")
+    suspend fun delete(key: String, prefix: String? = null)
 }
 
 @Dao
@@ -183,6 +186,7 @@ class SmbConnectionRepository internal constructor(
             navigation.deleteFocusAnchorsForSource("smb:$id")
             database.fileOpenHistoryDao().deleteForSource("smb:$id")
             database.videoPlaybackPositionDao().deleteForSource("smb:$id")
+            database.appPreferenceDao().delete(PlaybackSettingsRepository.SCREENSHOT_DIRECTORY_KEY, "smb:$id/")
         }
     }
 }
@@ -204,7 +208,14 @@ class DisplaySettingsRepository internal constructor(database: AppDatabase) {
     }
 }
 
-class PlaybackSettingsRepository internal constructor(database: AppDatabase) {
+internal data class ScreenshotDirectory(val sourceKey: String, val path: String)
+
+internal data class VideoScreenshotSettings(
+    val includeExternalSubtitles: Boolean = true,
+    val directory: ScreenshotDirectory? = null,
+)
+
+class PlaybackSettingsRepository internal constructor(private val database: AppDatabase) {
     constructor(context: Context) : this(AppDatabaseProvider.get(context))
 
     private val preferences = database.appPreferenceDao()
@@ -229,10 +240,36 @@ class PlaybackSettingsRepository internal constructor(database: AppDatabase) {
         preferences.put(AppPreferenceEntity(REMEMBER_VIDEO_POSITION_KEY, enabled.toString()))
     }
 
+    internal val videoScreenshot: Flow<VideoScreenshotSettings> = preferences.observeAll().map { entries ->
+        val values = entries.associate { it.key to it.value }
+        val directory = values[SCREENSHOT_DIRECTORY_KEY]?.takeIf { '/' in it }?.let {
+            ScreenshotDirectory(it.substringBefore('/'), it.substringAfter('/'))
+        }
+        VideoScreenshotSettings(values[SCREENSHOT_SUBTITLES_KEY] != "false", directory)
+    }.distinctUntilChanged()
+
+    internal suspend fun setScreenshotSubtitles(enabled: Boolean) {
+        preferences.put(AppPreferenceEntity(SCREENSHOT_SUBTITLES_KEY, enabled.toString()))
+    }
+
+    internal suspend fun setScreenshotDirectory(directory: ScreenshotDirectory?) {
+        database.withTransaction {
+            if (directory == null) {
+                preferences.delete(SCREENSHOT_DIRECTORY_KEY)
+            } else {
+                require(directory.sourceKey == "local" || directory.sourceKey.startsWith("smb:") &&
+                    database.smbConnectionDao().exists(directory.sourceKey.removePrefix("smb:")))
+                preferences.put(AppPreferenceEntity(SCREENSHOT_DIRECTORY_KEY, "${directory.sourceKey}/${directory.path}"))
+            }
+        }
+    }
+
     companion object {
         const val SEEK_STEP_KEY = "playback_seek_step_seconds"
         internal const val VIDEO_DECODER_KEY = "playback_video_decoder"
         internal const val REMEMBER_VIDEO_POSITION_KEY = "playback_remember_video_position"
+        internal const val SCREENSHOT_DIRECTORY_KEY = "playback_screenshot_directory"
+        private const val SCREENSHOT_SUBTITLES_KEY = "playback_screenshot_subtitles"
         const val DEFAULT_SEEK_STEP_SECONDS = 10
         val SUPPORTED_SEEK_STEPS = listOf(5, 10, 15, 30)
 

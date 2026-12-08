@@ -50,7 +50,7 @@ Application
 | 表 | 用途 |
 | --- | --- |
 | `smb_connections` | SMB 连接配置 |
-| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级、记忆播放位置开关等） |
+| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级、记忆播放位置开关、截图字幕与保存位置等） |
 | `browser_locations` | 每个本机 / SMB 来源的最近目录与访问时间 |
 | `browser_focus_anchors` | 每级目录最后进入的子目录，用于恢复 D-pad 焦点 |
 | `file_open_history` | 最近 200 条文件打开事件，包含来源、路径、类别与时间 |
@@ -64,10 +64,11 @@ Application
 - 版本 3 自动迁移至版本 4，新增回收站表。`RecycleBinRepository` 使用 Room 保存回收站开关和保留天数。文件在共享存储内移动到该应用专用的隐藏目录，元数据先入库，随后提交移动，读取时移除缺少文件的记录。还原和永久删除都在成功处理文件后移除记录。Android `JobScheduler` 周期检查过期项，打开回收站和修改天数时也检查。关闭开关后停止接收新文件，原有项目按原保留期到期。
 - 版本 6 升级至版本 7 时，Room 移除旧弹弹play 账号表 `danmaku_sessions`，并为 GitHub 设备授权创建独立会话表。`GitHubSessionRepository` 使用专用 Keystore 密钥保护新会话，以 GitHub 数字 ID 作为认证附加数据。退出或收到 HTTP 401 时只清除发起该请求的会话。
 - 版本 7 自动迁移至版本 8，新增视频播放位置表。播放时每 5 秒保存进度，退出、切换视频或进入后台时保存最后位置。播放结束或选择「从头播放」时清除旧位置。
-- 删除 SMB 连接时，连接、最近目录、焦点锚点、打开历史与视频播放位置在同一 SQLite 事务中删除。
+- 删除 SMB 连接时，连接、最近目录、焦点锚点、打开历史、视频播放位置和指向该连接的截图保存位置在同一 SQLite 事务中删除。
 - 首次切换到 SQLite 不迁移旧 DataStore；旧文件保留但不再读取，新数据库使用默认设置和空连接列表。
 - 视频解码优先级由 `PlaybackSettingsRepository` 读写。缺失或无法识别的值默认优先硬解，复用 `AppPreferenceEntity` 与 `AppPreferenceDao`，无需迁移。
 - 记忆播放位置开关同样由 `PlaybackSettingsRepository` 管理，默认开启。关闭期间从头播放并停止保存进度，重新开启可继续使用关闭之前的记忆位置。
+- 截图设置复用 `AppPreferenceEntity` 和 `PlaybackSettingsRepository`，默认合成可见外挂字幕，输出到下载目录下的 Lunaria Files。自选目录按来源标识与相对路径保存，复用 SMB 连接凭据。是否合成可见弹幕由 `PluginRepository` 管理，默认关闭。
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
 - `smb_connections.password` 保存版本化的 AES-256-GCM 密文信封；密钥由 Android Keystore 按设备生成，随机 IV 与认证标签随密文存储，连接 ID 作为 AAD。
 - `smb_connections.share` 允许为空字符串，表示连接未绑定共享目录：浏览来源根目录时改为枚举服务器暴露的磁盘共享，目标共享由路径首段推导，无需额外持久化状态。
@@ -191,6 +192,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 - Matroska 解复用保留 ASS/SSA 轨的样式和时间戳，并交给 libass 生成独立字幕层。通过 Media3 的轨道选择接口切换内封字幕，菜单与同名外挂共用。视频回退到 LibVLC 时，独立读取器提供 Matroska 字幕轨并跟随视频时钟。读取器没有可用轨道时使用 LibVLC 的原生字幕轨。外挂 ASS/SSA 直接交给同一渲染层。样式字体与行内 `\fn` 统一为 APK 内嵌 MiSans，渲染分辨率上限为 1080p。渲染器来源为 [libass-android 0.5.1](https://github.com/peerless2012/libass-android/tree/v0.5.1)，原生依赖及授权见 `assets/licenses/ass-third-party.txt`。
 - 音轨复用字幕选择器和同名匹配规则。内嵌音轨直接通过当前引擎切换。选择外挂音轨时，Media3 合并独立音频源并选择其中的音轨，LibVLC 通过流式文件描述符挂载外部音频，音视频在引擎内同步。切换外挂音轨时沿用播放位置、播放状态和字幕选择。挂载失败时回退到可用音轨。
 - 编码支持弹窗查询与 Media3 播放器相同的系统解码器列表，分别回显硬解、软解的设备报告。
+- 视频截图复制视频渲染表面，再叠加选中的外挂字幕与插件图层。Android 10 及以上的默认位置通过 MediaStore 发布 PNG，自选本机或 SMB 目录复用文件来源的临时文件与重命名写入。
 
 ### 音频播放
 

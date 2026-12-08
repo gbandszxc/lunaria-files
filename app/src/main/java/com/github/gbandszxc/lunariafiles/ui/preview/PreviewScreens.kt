@@ -5,8 +5,15 @@ import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
 import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
 import com.github.gbandszxc.lunariafiles.plugins.VideoPluginSession
 
+import android.Manifest
+import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
+import android.view.LayoutInflater
+import android.view.View
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -51,6 +58,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -61,12 +69,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -77,6 +89,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -92,6 +106,7 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -119,6 +134,8 @@ import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
+import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
 import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
@@ -126,11 +143,13 @@ import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.VideoSidecarMatch
 import com.github.gbandszxc.lunariafiles.domain.mediaTrackLanguage
+import com.github.gbandszxc.lunariafiles.domain.saveVideoScreenshot
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvChip
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
+import com.github.gbandszxc.lunariafiles.ui.components.TvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenu
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
@@ -157,15 +176,18 @@ import com.github.gbandszxc.lunariafiles.ui.theme.tvLuminousFocus
 import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
 import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
 import io.github.peerless2012.ass.AssTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import org.videolan.libvlc.util.VLCVideoLayout
+import kotlin.math.roundToInt
 
 private const val PreviewControlsFadeMs = 200
 private val FilmstripHeight = 96.dp
@@ -930,6 +952,7 @@ fun VideoPreview(
                 decoderPreference = decoderPreference,
                 startPositionMs = state.videoPositionMs,
                 onSavePosition = onSavePosition,
+                hint = hint,
             )
             else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 PreviewErrorPanel("没有可用的视频")
@@ -1127,6 +1150,7 @@ private fun VideoPlayer(
     decoderPreference: VideoDecoderPreference,
     startPositionMs: Long,
     onSavePosition: ((FileItem, Long) -> Unit)?,
+    hint: TvHintState,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -1523,6 +1547,66 @@ private fun VideoPlayer(
     } else null
     val subtitleText = plainCues.lastOrNull { position >= it.startMs && position < it.endMs }?.text
     val effectiveScaleMode = effectiveVideoScaleMode(scaleMode, videoSize)
+    val screenshotSettings by remember(context) { PlaybackSettingsRepository(context).videoScreenshot }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val screenshotScope = rememberCoroutineScope()
+    val legacyScreenshotAccess = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hint.show(if (granted) "已授权，再按下键截图" else "未授权保存截图")
+    }
+    val subtitleLayer = rememberGraphicsLayer()
+    var subtitlePosition by remember { mutableStateOf(Offset.Zero) }
+    var viewport by remember { mutableStateOf(Rect()) }
+    var screenshotSurface by remember(player) { mutableStateOf<View?>(null) }
+    var assView by remember { mutableStateOf<View?>(null) }
+    var capturing by remember { mutableStateOf(false) }
+
+    fun takeScreenshot() {
+        if (capturing) return
+        val host = screenshotSurface
+        val surface = if (host is VLCVideoLayout) {
+            val id = if (Build.VERSION.SDK_INT < 24) org.videolan.R.id.texture_video else org.videolan.R.id.surface_video
+            host.findViewById<View>(id)
+        } else host
+        if (!renderedFrame || error != null || surface == null) {
+            hint.show("视频画面尚未就绪")
+            return
+        }
+        val settings = screenshotSettings
+        if (settings == null) {
+            hint.show("截图设置尚未就绪，请重试")
+            return
+        }
+        val needsLegacyPermission = Build.VERSION.SDK_INT < 29 && settings.directory == null ||
+            Build.VERSION.SDK_INT < 30 && settings.directory?.sourceKey == "local"
+        if (needsLegacyPermission && !canManageLocalFiles(context)) {
+            legacyScreenshotAccess.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            return
+        }
+        val overlays = sessions.mapNotNull(VideoPluginSession::screenshotOverlay) +
+            listOfNotNull(assView.takeIf { settings.includeExternalSubtitles && hasExternalSubtitle && assTrack != null })
+        val textLayer = subtitleLayer.takeIf { settings.includeExternalSubtitles && subtitleText != null }
+        capturing = true
+        screenshotScope.launch {
+            var captured = false
+            try {
+                val bitmap = captureVideoScreenshot(surface, viewport, overlays, textLayer, subtitlePosition)
+                try {
+                    captured = true
+                    saveVideoScreenshot(context, bitmap, settings.directory)
+                } finally {
+                    bitmap.recycle()
+                }
+                hint.show("截图已保存")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                hint.show(if (captured) "无法保存截图，请检查保存位置" else "无法截取视频画面，请重试")
+            } finally {
+                capturing = false
+            }
+        }
+    }
+
     fun leavePlayback() {
         resumePromptDismissed = true
         controlsVisible = false
@@ -1532,6 +1616,12 @@ private fun VideoPlayer(
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .then(if (keepScreenOn && error == null) Modifier.keepScreenOn() else Modifier)
+            .onGloballyPositioned {
+                val position = it.positionInWindow()
+                val x = position.x.roundToInt()
+                val y = position.y.roundToInt()
+                viewport = Rect(x, y, x + it.size.width, y + it.size.height)
+            }
             .focusRequester(playerFocus)
             .onPreviewKeyEvent { event ->
                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
@@ -1541,10 +1631,11 @@ private fun VideoPlayer(
                         if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) leavePlayback()
                         true
                     }
-                    !controlsVisible && event.key == Key.DirectionUp -> {
+                    !controlsVisible && (event.key == Key.DirectionUp || event.key == Key.DirectionDown) -> {
                         if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
                             resumePromptDismissed = true
-                            if (player.playWhenReady) player.pause() else player.play()
+                            if (event.key == Key.DirectionDown) takeScreenshot()
+                            else if (player.playWhenReady) player.pause() else player.play()
                         }
                         true
                     }
@@ -1568,11 +1659,11 @@ private fun VideoPlayer(
             .focusable(),
     ) {
         key(player) {
-            VideoSurface(player, effectiveScaleMode, videoSize, density.density)
+            VideoSurface(player, effectiveScaleMode, videoSize, density.density) { screenshotSurface = it }
         }
         sessions.forEach { it.Overlay(player) }
         if (assTrack != null && renderedFrame) {
-            AssSubtitleLayer(assSubtitles, assTrack, player, videoSize, effectiveScaleMode)
+            AssSubtitleLayer(assSubtitles, assTrack, player, videoSize, effectiveScaleMode) { assView = it }
         }
         if (!hasExternalSubtitle && embeddedTrackIsCurrent && assTrack == null && embeddedCues.cues.isNotEmpty()) {
             AndroidView(
@@ -1639,6 +1730,12 @@ private fun VideoPlayer(
                 it,
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = TvSpacing.xxxl, vertical = if (controlsVisible) 148.dp else TvSpacing.xxl)
+                    .then(if (screenshotSettings?.includeExternalSubtitles == true) Modifier
+                        .onGloballyPositioned { subtitlePosition = it.positionInWindow() }
+                        .drawWithContent {
+                            subtitleLayer.record { this@drawWithContent.drawContent() }
+                            drawLayer(subtitleLayer)
+                        } else Modifier)
                     .background(Color.Black.copy(alpha = 0.72f), TvPanelShape)
                     .padding(horizontal = TvSpacing.md, vertical = TvSpacing.xs),
                 color = TvColors.TextPrimary,
@@ -1974,12 +2071,16 @@ private fun VideoSurface(
     mode: VideoScaleMode,
     videoSize: VideoSize,
     density: Float,
+    onView: (View?) -> Unit,
 ) {
     Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
         if (player is VlcVideoPlayer) {
             AndroidView(
                 factory = { VLCVideoLayout(it) },
-                update = { view -> player.attach(view, mode) },
+                update = { view ->
+                    player.attach(view, mode)
+                    onView(view)
+                },
                 modifier = Modifier.fillMaxSize(),
             )
             return@Box
@@ -1990,8 +2091,11 @@ private fun VideoSurface(
             else -> Modifier.fillMaxSize()
         }
         AndroidView(
-            factory = {
-                PlayerView(it).apply {
+            factory = { context ->
+                val view = if (Build.VERSION.SDK_INT < 24) {
+                    LayoutInflater.from(context).inflate(R.layout.video_player_texture, null) as PlayerView
+                } else PlayerView(context)
+                view.apply {
                     useController = false
                     subtitleView?.isVisible = false
                 }
@@ -1999,6 +2103,7 @@ private fun VideoSurface(
             update = { view ->
                 view.player = player
                 view.resizeMode = mode.resizeMode
+                onView(view.videoSurfaceView)
             },
             modifier = modifier,
         )

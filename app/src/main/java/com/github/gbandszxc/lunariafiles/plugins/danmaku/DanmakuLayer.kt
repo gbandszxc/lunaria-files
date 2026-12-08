@@ -55,7 +55,10 @@ internal fun layoutComments(cues: List<Comment>, options: DanmakuOptions, size: 
 }
 
 @Composable
-internal fun DanmakuLayer(player: Player, comments: List<Comment>, shiftMs: Long, options: DanmakuOptions) {
+internal fun DanmakuLayer(
+    player: Player, comments: List<Comment>, shiftMs: Long, options: DanmakuOptions,
+    onView: (View?) -> Unit,
+) {
     val context = LocalContext.current
     var size by remember { mutableStateOf(IntSize.Zero) }
     val font = remember(context) { ResourcesCompat.getFont(context, R.font.misans_semibold) }
@@ -65,8 +68,15 @@ internal fun DanmakuLayer(player: Player, comments: List<Comment>, shiftMs: Long
             layoutComments(comments, options, size, font)
         }
     }
-    AndroidView(factory = { DanmakuView(it, font) }, modifier = Modifier.fillMaxSize().onSizeChanged { size = it },
-        onRelease = { it.detachPlayer() }, update = { it.bind(player, layout, shiftMs, options.opacity) })
+    AndroidView(
+        factory = { DanmakuView(it, font) },
+        modifier = Modifier.fillMaxSize().onSizeChanged { size = it },
+        onRelease = { it.detachPlayer(); onView(null) },
+        update = {
+            it.bind(player, layout, shiftMs, options.opacity)
+            onView(it)
+        },
+    )
 }
 
 private class DanmakuView(context: Context, font: Typeface?) : View(context), Player.Listener {

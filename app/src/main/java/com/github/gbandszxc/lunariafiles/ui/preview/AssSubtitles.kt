@@ -270,7 +270,10 @@ private fun assDurationMs(timecode: String): Long? {
 
 @Composable
 @UnstableApi
-internal fun AssSubtitleLayer(subtitles: AssSubtitles, track: AssTrack, player: Player, size: VideoSize, mode: VideoScaleMode) {
+internal fun AssSubtitleLayer(
+    subtitles: AssSubtitles, track: AssTrack, player: Player, size: VideoSize, mode: VideoScaleMode,
+    onView: (android.view.View?) -> Unit,
+) {
     val handler = subtitles.handler
     LaunchedEffect(handler, track, player, size) {
         val render = handler.render ?: return@LaunchedEffect
@@ -304,6 +307,11 @@ internal fun AssSubtitleLayer(subtitles: AssSubtitles, track: AssTrack, player: 
             else -> min(maxWidth.value, maxHeight.value * ratio).dp
         }
         val height = if (mode == VideoScaleMode.Stretch) maxHeight else width / ratio
-        AndroidView(factory = { AssSubtitleView(it, handler) }, modifier = Modifier.requiredSize(width, height))
+        AndroidView(
+            factory = { AssSubtitleView(it, handler) },
+            modifier = Modifier.requiredSize(width, height),
+            update = { onView(it.getChildAt(0)) },
+            onRelease = { onView(null) },
+        )
     }
 }

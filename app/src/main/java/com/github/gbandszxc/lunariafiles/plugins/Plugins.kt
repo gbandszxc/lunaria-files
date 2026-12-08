@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.view.View
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
@@ -36,6 +37,7 @@ internal enum class PluginSurface { Home, Text, Audio, Video, Image, Network }
 internal interface VideoPluginSession {
     val actionLabel: String
     val actionIcon: ImageVector
+    val screenshotOverlay: View? get() = null
     @Composable fun Overlay(player: Player)
     @Composable fun Dialog(player: Player, close: () -> Unit)
 }

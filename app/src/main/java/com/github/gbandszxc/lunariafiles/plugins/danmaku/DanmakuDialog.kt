@@ -1,5 +1,6 @@
 package com.github.gbandszxc.lunariafiles.plugins.danmaku
 
+import android.view.View
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -31,6 +32,8 @@ internal data class LoadedDanmaku(val name: String, val comments: List<Comment>,
 internal class DanmakuSession(private val media: StreamingMedia) : VideoPluginSession {
     override val actionLabel = "弹幕匹配"
     override val actionIcon get() = TvIcons.Danmaku
+    override var screenshotOverlay: View? = null
+        private set
     private var track by mutableStateOf<LoadedDanmaku?>(null)
 
     @Composable override fun Overlay(player: Player) {
@@ -38,7 +41,12 @@ internal class DanmakuSession(private val media: StreamingMedia) : VideoPluginSe
         val context = LocalContext.current
         val settings = remember(context) { PluginRepository(context).options(PluginRepository.DANMAKU_ID) }
         val values by settings.collectAsStateWithLifecycle(initialValue = null)
-        values?.let { DanmakuLayer(player, active.comments, active.shift, remember(it) { DanmakuOptions(it) }) }
+        values?.let {
+            val options = remember(it) { DanmakuOptions(it) }
+            DanmakuLayer(player, active.comments, active.shift, options) { view ->
+                screenshotOverlay = view.takeIf { options.includeInScreenshot }
+            }
+        }
     }
 
     @Composable override fun Dialog(player: Player, close: () -> Unit) {

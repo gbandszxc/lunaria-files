@@ -69,6 +69,9 @@ import com.github.gbandszxc.lunariafiles.data.fontScalePercent
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.VideoScreenshotSettings
+import com.github.gbandszxc.lunariafiles.domain.defaultScreenshotPath
 import com.github.gbandszxc.lunariafiles.data.persistence.RecycleBinRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.RecycleSettings
 import com.github.gbandszxc.lunariafiles.domain.CacheRepository
@@ -348,6 +351,7 @@ private fun SettingsScreen(
                                     onRememberVideoPositionChange = onRememberVideoPositionChange,
                                     menuFocus = playbackMenuFocus,
                                     firstActionFocus = playbackActionFocus,
+                                    onScreenshotSettingError = { hint.show("无法更新截图设置，请重试") },
                                 )
                                 SettingsSection.Files -> FileSettingsContent(
                                     settings = recycleSettings,
@@ -635,11 +639,21 @@ private fun PlaybackSettingsContent(
     onRememberVideoPositionChange: (Boolean) -> Unit,
     menuFocus: FocusRequester,
     firstActionFocus: FocusRequester,
+    onScreenshotSettingError: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val playbackSettings = remember(context) { PlaybackSettingsRepository(context) }
+    val screenshot by playbackSettings.videoScreenshot.collectAsState(initial = VideoScreenshotSettings())
+    val connectionsStore = remember(context) { SmbConnectionRepository(context) }
+    val connections by connectionsStore.all.collectAsState(initial = emptyList())
     val seekFocus = remember { FocusRequester() }
     val codecFocus = remember { FocusRequester() }
     val rememberPositionFocus = remember { FocusRequester() }
+    val screenshotModeFocus = remember { FocusRequester() }
+    val screenshotPathFocus = remember { FocusRequester() }
     var showCodecSupport by remember { mutableStateOf(false) }
+    var chooseScreenshotPath by remember { mutableStateOf(false) }
     SettingsGroup {
         PlaybackSettingOptions(
             title = "解码优先级",
@@ -713,15 +727,78 @@ private fun PlaybackSettingsContent(
                 up = codecFocus
                 left = menuFocus
                 right = FocusRequester.Cancel
-                down = FocusRequester.Cancel
+                down = screenshotModeFocus
             },
             onClick = { onRememberVideoPositionChange(!rememberVideoPosition) },
+        )
+        SettingsGroupDivider()
+        PlaybackSettingOptions(
+            title = "截图内容",
+            description = "播放控件隐藏时，按遥控器下键截图。",
+        ) {
+            for (includeSubtitles in listOf(true, false)) {
+                val isSelected = screenshot.includeExternalSubtitles == includeSubtitles
+                TvActionButton(
+                    icon = if (isSelected) TvIcons.Check else TvIcons.Image,
+                    label = if (includeSubtitles) "画面 + 外挂字幕" else "仅画面",
+                    selected = isSelected,
+                    labelMode = TvLabelMode.Always,
+                    modifier = Modifier
+                        .then(if (isSelected) Modifier.focusRequester(screenshotModeFocus) else Modifier)
+                        .focusProperties {
+                            up = rememberPositionFocus
+                            down = screenshotPathFocus
+                            if (includeSubtitles) left = menuFocus else right = FocusRequester.Cancel
+                        }
+                        .semantics { selected = isSelected },
+                    onClick = {
+                        scope.launch {
+                            try {
+                                playbackSettings.setScreenshotSubtitles(includeSubtitles)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                onScreenshotSettingError()
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        SettingsGroupDivider()
+        val directory = screenshot.directory
+        val path = if (directory == null) defaultScreenshotPath(context) else {
+            val source = if (directory.sourceKey == "local") "本机" else
+                connections.firstOrNull { "smb:${it.id}" == directory.sourceKey }?.name ?: "网络"
+            "$source / ${directory.path}"
+        }
+        SettingsRow(
+            icon = TvIcons.Folder,
+            title = "截图保存位置",
+            description = path,
+            detail = "选择目录",
+            modifier = Modifier.focusRequester(screenshotPathFocus).focusProperties {
+                up = screenshotModeFocus
+                left = menuFocus
+                right = FocusRequester.Cancel
+                down = FocusRequester.Cancel
+            },
+            onClick = { chooseScreenshotPath = true },
         )
     }
     if (showCodecSupport) VideoCodecSupportDialog {
         showCodecSupport = false
         codecFocus.requestFocus()
     }
+    if (chooseScreenshotPath) ScreenshotDirectoryDialog(
+        current = screenshot.directory,
+        connections = connections,
+        onSave = playbackSettings::setScreenshotDirectory,
+        onClose = {
+            chooseScreenshotPath = false
+            screenshotPathFocus.requestFocus()
+        },
+    )
 }
 
 @Composable
