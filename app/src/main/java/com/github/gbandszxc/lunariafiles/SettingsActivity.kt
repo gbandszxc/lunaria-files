@@ -647,7 +647,7 @@ private fun PlaybackSettingsContent(
     val playbackSettings = remember(context) { PlaybackSettingsRepository(context) }
     val screenshot by playbackSettings.videoScreenshot.collectAsState(initial = VideoScreenshotSettings())
     val connectionsStore = remember(context) { SmbConnectionRepository(context) }
-    val connections by connectionsStore.all.collectAsState(initial = emptyList())
+    val connections by connectionsStore.all.collectAsState(initial = null)
     val seekFocus = remember { FocusRequester() }
     val codecFocus = remember { FocusRequester() }
     val rememberPositionFocus = remember { FocusRequester() }
@@ -749,7 +749,7 @@ private fun PlaybackSettingsContent(
         SettingsGroupDivider()
         PlaybackSettingOptions(
             title = "截图内容",
-            description = "播放控件隐藏时，按遥控器下键截图。",
+            description = "控制栏隐藏时按遥控器下键，或点击顶栏截图按钮保存画面。",
         ) {
             for (includeSubtitles in listOf(true, false)) {
                 val isSelected = screenshot.includeExternalSubtitles == includeSubtitles
@@ -798,8 +798,8 @@ private fun PlaybackSettingsContent(
         val directory = screenshot.directory
         val path = if (directory == null) defaultScreenshotPath(context) else {
             val source = if (directory.sourceKey == "local") "本机" else
-                connections.firstOrNull { "smb:${it.id}" == directory.sourceKey }?.name ?: "网络"
-            "$source / ${directory.path}"
+                connections.orEmpty().firstOrNull { "smb:${it.id}" == directory.sourceKey }?.name ?: "网络"
+            if (directory.path.isEmpty()) "$source（根目录）" else "$source / ${directory.path}"
         }
         SettingsRow(
             icon = TvIcons.Folder,
@@ -821,7 +821,8 @@ private fun PlaybackSettingsContent(
     }
     if (chooseScreenshotPath) ScreenshotDirectoryDialog(
         current = screenshot.directory,
-        connections = connections,
+        connections = connections.orEmpty(),
+        connectionsLoaded = connections != null,
         onSave = playbackSettings::setScreenshotDirectory,
         onClose = {
             chooseScreenshotPath = false
