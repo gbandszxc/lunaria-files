@@ -91,6 +91,27 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun upgradingV7KeepsPreferencesAndEnablesVideoResume() = runBlocking {
+        helper.createDatabase(databaseName, 7).use { old ->
+            old.execSQL("INSERT INTO app_preferences (`key`, value) VALUES ('font_scale', '1.15')")
+        }
+        helper.runMigrationsAndValidate(databaseName, 8, true).close()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
+        try {
+            val snapshot = AppPreferencesSnapshotRepository(db).startupPreferences.first()
+            assertEquals(1.15f, snapshot.fontScale)
+            assertTrue(snapshot.rememberVideoPosition)
+            val item = FileItem("clip.mp4", FileHandle("local", SourceKind.Local, "clip.mp4"), FileKind.Video, null, null)
+            val positions = VideoPlaybackPositionRepository(db)
+            assertEquals(0L, positions.positionFor(item))
+            positions.save(item, 10_000L)
+            assertEquals(10_000L, positions.positionFor(item))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun plaintext_credentials_are_migrated_and_old_bytes_are_removed() {
         val legacyPassword = "legacy-secret-旧密码-8472"
         helper.createDatabase(databaseName, 1).apply {

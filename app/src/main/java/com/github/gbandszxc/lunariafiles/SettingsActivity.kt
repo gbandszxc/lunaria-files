@@ -137,6 +137,7 @@ class SettingsActivity : ComponentActivity() {
                 val fontScale: Float? by displaySettings.fontScale.collectAsState(initial = null)
                 val seekStepSeconds by playbackSettings.seekStepSeconds.collectAsState(initial = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS)
                 val videoDecoderPreference by playbackSettings.videoDecoderPreference.collectAsState(initial = VideoDecoderPreference.HardwareFirst)
+                val rememberVideoPosition by playbackSettings.rememberVideoPosition.collectAsState(initial = true)
                 val recycleSettings by recycleBin.settings.collectAsState(initial = RecycleSettings())
                 TvDisplayScale(fontScale = fontScale) {
                     val displayScale = checkNotNull(fontScale).coerceIn(0.8f, 1.2f)
@@ -148,6 +149,8 @@ class SettingsActivity : ComponentActivity() {
                         onSeekStepChange = { seconds -> lifecycleScope.launch { playbackSettings.setSeekStepSeconds(seconds) } },
                         videoDecoderPreference = videoDecoderPreference,
                         onVideoDecoderChange = { preference -> lifecycleScope.launch { playbackSettings.setVideoDecoderPreference(preference) } },
+                        rememberVideoPosition = rememberVideoPosition,
+                        onRememberVideoPositionChange = { enabled -> lifecycleScope.launch { playbackSettings.setRememberVideoPosition(enabled) } },
                         recycleSettings = recycleSettings,
                         onRecycleSettingsChange = recycleBin::save,
                         cacheSize = { cache.sizeBytes() },
@@ -171,6 +174,8 @@ private fun SettingsScreen(
     onSeekStepChange: (Int) -> Unit,
     videoDecoderPreference: VideoDecoderPreference,
     onVideoDecoderChange: (VideoDecoderPreference) -> Unit,
+    rememberVideoPosition: Boolean,
+    onRememberVideoPositionChange: (Boolean) -> Unit,
     recycleSettings: RecycleSettings,
     onRecycleSettingsChange: suspend (RecycleSettings) -> Unit,
     cacheSize: suspend () -> Long,
@@ -339,6 +344,8 @@ private fun SettingsScreen(
                                     onSeekStepChange = onSeekStepChange,
                                     videoDecoderPreference = videoDecoderPreference,
                                     onVideoDecoderChange = onVideoDecoderChange,
+                                    rememberVideoPosition = rememberVideoPosition,
+                                    onRememberVideoPositionChange = onRememberVideoPositionChange,
                                     menuFocus = playbackMenuFocus,
                                     firstActionFocus = playbackActionFocus,
                                 )
@@ -624,11 +631,14 @@ private fun PlaybackSettingsContent(
     onSeekStepChange: (Int) -> Unit,
     videoDecoderPreference: VideoDecoderPreference,
     onVideoDecoderChange: (VideoDecoderPreference) -> Unit,
+    rememberVideoPosition: Boolean,
+    onRememberVideoPositionChange: (Boolean) -> Unit,
     menuFocus: FocusRequester,
     firstActionFocus: FocusRequester,
 ) {
     val seekFocus = remember { FocusRequester() }
     val codecFocus = remember { FocusRequester() }
+    val rememberPositionFocus = remember { FocusRequester() }
     var showCodecSupport by remember { mutableStateOf(false) }
     SettingsGroup {
         PlaybackSettingOptions(
@@ -689,9 +699,23 @@ private fun PlaybackSettingsContent(
                 up = seekFocus
                 left = menuFocus
                 right = FocusRequester.Cancel
-                down = FocusRequester.Cancel
+                down = rememberPositionFocus
             },
             onClick = { showCodecSupport = true },
+        )
+        SettingsGroupDivider()
+        SettingsRow(
+            icon = TvIcons.History,
+            title = "记忆播放位置",
+            description = "再次打开视频时从上次的位置继续播放。",
+            checked = rememberVideoPosition,
+            modifier = Modifier.focusRequester(rememberPositionFocus).focusProperties {
+                up = codecFocus
+                left = menuFocus
+                right = FocusRequester.Cancel
+                down = FocusRequester.Cancel
+            },
+            onClick = { onRememberVideoPositionChange(!rememberVideoPosition) },
         )
     }
     if (showCodecSupport) VideoCodecSupportDialog {

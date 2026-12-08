@@ -120,13 +120,14 @@ interface BrowserNavigationDao {
     entities = [
         SmbConnectionEntity::class, AppPreferenceEntity::class, BrowserLocationEntity::class,
         BrowserFocusAnchorEntity::class, FileOpenHistoryEntry::class, RecycledFile::class,
-        PluginEntry::class, PluginOption::class, GitHubSessionEntity::class,
+        PluginEntry::class, PluginOption::class, GitHubSessionEntity::class, VideoPlaybackPositionEntity::class,
     ],
-    version = 7,
+    version = 8,
     autoMigrations = [
         AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7, spec = AppDatabase.RemoveDanmakuSessions::class),
+        AutoMigration(from = 7, to = 8),
     ],
     exportSchema = true,
 )
@@ -141,6 +142,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun recycledFileDao(): RecycledFileDao
     abstract fun pluginDao(): PluginDao
     abstract fun gitHubSessionDao(): GitHubSessionDao
+    abstract fun videoPlaybackPositionDao(): VideoPlaybackPositionDao
 }
 
 object AppDatabaseProvider {
@@ -180,6 +182,7 @@ class SmbConnectionRepository internal constructor(
             navigation.deleteLocationsForSource("smb:$id")
             navigation.deleteFocusAnchorsForSource("smb:$id")
             database.fileOpenHistoryDao().deleteForSource("smb:$id")
+            database.videoPlaybackPositionDao().deleteForSource("smb:$id")
         }
     }
 }
@@ -219,9 +222,17 @@ class PlaybackSettingsRepository internal constructor(database: AppDatabase) {
         preferences.put(AppPreferenceEntity(VIDEO_DECODER_KEY, preference.storageValue))
     }
 
+    val rememberVideoPosition: Flow<Boolean> =
+        preferences.observeValue(REMEMBER_VIDEO_POSITION_KEY).map { it != "false" }
+
+    suspend fun setRememberVideoPosition(enabled: Boolean) {
+        preferences.put(AppPreferenceEntity(REMEMBER_VIDEO_POSITION_KEY, enabled.toString()))
+    }
+
     companion object {
         const val SEEK_STEP_KEY = "playback_seek_step_seconds"
         internal const val VIDEO_DECODER_KEY = "playback_video_decoder"
+        internal const val REMEMBER_VIDEO_POSITION_KEY = "playback_remember_video_position"
         const val DEFAULT_SEEK_STEP_SECONDS = 10
         val SUPPORTED_SEEK_STEPS = listOf(5, 10, 15, 30)
 
@@ -237,6 +248,7 @@ internal data class StartupPreferencesSnapshot(
     val fontScale: Float,
     val seekStepSeconds: Int,
     val videoDecoderPreference: VideoDecoderPreference,
+    val rememberVideoPosition: Boolean,
 )
 
 internal class AppPreferencesSnapshotRepository internal constructor(database: AppDatabase) {
@@ -250,6 +262,7 @@ internal class AppPreferencesSnapshotRepository internal constructor(database: A
             fontScale = DisplaySettingsRepository.parseFontScale(values[DisplaySettingsRepository.FONT_SCALE_KEY]),
             seekStepSeconds = PlaybackSettingsRepository.parseSeekStepSeconds(values[PlaybackSettingsRepository.SEEK_STEP_KEY]),
             videoDecoderPreference = PlaybackSettingsRepository.parseVideoDecoderPreference(values[PlaybackSettingsRepository.VIDEO_DECODER_KEY]),
+            rememberVideoPosition = values[PlaybackSettingsRepository.REMEMBER_VIDEO_POSITION_KEY] != "false",
         )
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 }

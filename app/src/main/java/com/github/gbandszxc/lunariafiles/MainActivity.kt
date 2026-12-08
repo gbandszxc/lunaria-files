@@ -285,6 +285,7 @@ class MainActivity : ComponentActivity() {
                                 onRetry = viewModel::retryPreview,
                                 seekStepSeconds = state.seekStepSeconds,
                                 decoderPreference = state.videoDecoderPreference,
+                                onSavePosition = if (state.rememberVideoPosition) viewModel::saveVideoPosition else null,
                             )
                         }
                         if (clipboardOpen) {

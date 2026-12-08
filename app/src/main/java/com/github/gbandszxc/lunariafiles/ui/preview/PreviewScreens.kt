@@ -89,6 +89,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -869,6 +872,7 @@ fun VideoPreview(
     onRetry: () -> Unit,
     seekStepSeconds: Int = 10,
     decoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
+    onSavePosition: ((FileItem, Long) -> Unit)? = null,
 ) {
     var lastBackAt by remember(selectedPath) { mutableLongStateOf(0L) }
     var showEpisodes by remember(selectedPath) { mutableStateOf(false) }
@@ -924,6 +928,8 @@ fun VideoPreview(
                 onOpenEpisodes = ::openEpisodes,
                 seekStepSeconds = seekStepSeconds,
                 decoderPreference = decoderPreference,
+                startPositionMs = state.videoPositionMs,
+                onSavePosition = onSavePosition,
             )
             else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 PreviewErrorPanel("没有可用的视频")
@@ -1119,9 +1125,12 @@ private fun VideoPlayer(
     onOpenEpisodes: () -> Unit,
     seekStepSeconds: Int,
     decoderPreference: VideoDecoderPreference,
+    startPositionMs: Long,
+    onSavePosition: ((FileItem, Long) -> Unit)?,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val blurController = LocalTvModalBlurController.current
     // 防止视频播放页弹出文件信息窗时 SurfaceView 与根 RenderEffect.blur 合成闪黑
     DisposableEffect(blurController) {
@@ -1152,7 +1161,10 @@ private fun VideoPlayer(
         loaded
     }
     val decoders = remember(media, decoderPreference) { decoderPreference.decoderOrder(media) }
-    var currentAttempt by remember(media, decoderPreference) { mutableStateOf(VideoAttempt()) }
+    val initialPositionMs = remember(media) { startPositionMs }
+    var currentAttempt by remember(media, decoderPreference) {
+        mutableStateOf(VideoAttempt(positionMs = initialPositionMs))
+    }
     val attempt = currentAttempt
     val decoder = decoders[attempt.index]
     val externalAudio = remember(media, attempt.audioFile) { attempt.audioFile?.let { StreamingMedia(media.source, it) } }
@@ -1174,6 +1186,9 @@ private fun VideoPlayer(
     var error by remember(media, decoderPreference) { mutableStateOf<String?>(null) }
     var ready by remember(player) { mutableStateOf(false) }
     var renderedFrame by remember(player) { mutableStateOf(false) }
+    val savePositionCallback by rememberUpdatedState(onSavePosition)
+    var lastSavedPositionMs by remember(media) { mutableLongStateOf(initialPositionMs) }
+    var resumePromptDismissed by remember(media) { mutableStateOf(false) }
     val subtitleResources = remember(player) { mutableListOf<AutoCloseable>() }
     val subtitleReader = remember(player) {
         if (readVlcSubtitles) createVideoSubtitleReader(context, media, assSubtitles, subtitleResources) else null
@@ -1195,6 +1210,7 @@ private fun VideoPlayer(
     var isEnded by remember { mutableStateOf(false) }
     var scaleMode by remember { mutableStateOf(VideoScaleMode.Fit) }
     val playerFocus = remember { FocusRequester() }
+    val restartFocus = remember { FocusRequester() }
     val prevFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     val rewind10Focus = remember { FocusRequester() }
@@ -1217,6 +1233,32 @@ private fun VideoPlayer(
     val pluginFocus = remember(sessions) { sessions.map { FocusRequester() } }
     var openPlugin by remember(sessions) { mutableStateOf<VideoPluginSession?>(null) }
     val extensionFocus = remember { FocusRequester() }
+
+    fun reportPosition(positionMs: Long) {
+        val save = savePositionCallback ?: return
+        if (lastSavedPositionMs != positionMs) {
+            save(media.item, positionMs)
+            lastSavedPositionMs = positionMs
+        }
+    }
+
+    fun savePosition() {
+        if (currentAttempt != attempt || error != null) return
+        if (player.playbackState == Player.STATE_ENDED) {
+            reportPosition(0L)
+        } else if (renderedFrame && player.isCurrentMediaItemSeekable) {
+            reportPosition(player.currentPosition.takeIf { it >= 1_000 } ?: 0L)
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { savePosition() }
+    LaunchedEffect(player, onSavePosition != null) {
+        if (onSavePosition == null) return@LaunchedEffect
+        while (true) {
+            delay(5_000)
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) savePosition()
+        }
+    }
 
     fun retryOrShowError(message: String) {
         if (currentAttempt != attempt) return
@@ -1294,7 +1336,11 @@ private fun VideoPlayer(
                 ready = playbackState == Player.STATE_READY
                 val ended = playbackState == Player.STATE_ENDED
                 isEnded = ended
-                if (ended) controlsVisible = true
+                if (ended) {
+                    controlsVisible = true
+                    resumePromptDismissed = true
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) savePosition()
+                }
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
@@ -1320,6 +1366,7 @@ private fun VideoPlayer(
         if (attempt.positionMs > 0) player.seekTo(attempt.positionMs)
         player.prepare()
         onDispose {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) savePosition()
             player.removeListener(listener)
             player.release()
             playerResources.forEach { runCatching { it.close() } }
@@ -1433,12 +1480,22 @@ private fun VideoPlayer(
             }
         }
     }
-    LaunchedEffect(player, controlsVisible, isEnded) {
+    val showResumePrompt = initialPositionMs > 0 && renderedFrame && player.isCurrentMediaItemSeekable &&
+        !resumePromptDismissed && !controlsVisible && !isEnded && error == null
+    LaunchedEffect(showResumePrompt) {
+        if (showResumePrompt) {
+            delay(5_000)
+            resumePromptDismissed = true
+        }
+    }
+    LaunchedEffect(player, controlsVisible, isEnded, showResumePrompt) {
         if (isEnded) {
             controlsVisible = true
             playFocus.requestFocus()
         } else if (controlsVisible) {
             playFocus.requestFocus()
+        } else if (showResumePrompt) {
+            restartFocus.requestFocus()
         } else {
             playerFocus.requestFocus()
         }
@@ -1467,6 +1524,7 @@ private fun VideoPlayer(
     val subtitleText = plainCues.lastOrNull { position >= it.startMs && position < it.endMs }?.text
     val effectiveScaleMode = effectiveVideoScaleMode(scaleMode, videoSize)
     fun leavePlayback() {
+        resumePromptDismissed = true
         controlsVisible = false
         onBack()
     }
@@ -1483,6 +1541,7 @@ private fun VideoPlayer(
                         if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) leavePlayback()
                         true
                     }
+                    isOk && showResumePrompt -> false
                     event.type == KeyEventType.KeyUp && isOk && !controlsVisible -> {
                         if (isEnded) {
                             player.seekTo(0)
@@ -1493,7 +1552,9 @@ private fun VideoPlayer(
                         true
                     }
                     event.type == KeyEventType.KeyDown && isOk && !controlsVisible -> true
-                    !controlsVisible -> player.handleVideoSeekKey(event, seekStepSeconds)
+                    !controlsVisible -> player.handleVideoSeekKey(event, seekStepSeconds).also {
+                        if (it) resumePromptDismissed = true
+                    }
                     else -> false
                 }
             }
@@ -1524,15 +1585,48 @@ private fun VideoPlayer(
         Box(
             Modifier.matchParentSize()
                 .horizontalSwipe(onPrevious, onNext)
-                .pointerInput(Unit) { detectTapGestures { controlsVisible = !controlsVisible } }
+                .pointerInput(media) {
+                    detectTapGestures {
+                        resumePromptDismissed = true
+                        controlsVisible = !controlsVisible
+                    }
+                }
                 .semantics {
                     contentDescription = "视频预览，点击显示控制栏，左右滑动切换视频"
                     onClick {
+                        resumePromptDismissed = true
                         controlsVisible = !controlsVisible
                         true
                     }
                 },
         )
+        if (showResumePrompt) {
+            Row(
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .padding(end = TvSpacing.xxl, bottom = TvSpacing.xxl)
+                    .tvLiquidGlass(TvPillShape, TvColors.GlassOverlay, elevationShadow = true)
+                    .padding(start = TvSpacing.lg, end = TvSpacing.xs, top = TvSpacing.xs, bottom = TvSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            ) {
+                Text("已从 ${format(initialPositionMs)} 继续", color = TvColors.TextPrimary, style = TvType.body)
+                TvActionButton(
+                    icon = TvIcons.RotateCcw,
+                    label = "从头播放",
+                    labelMode = TvLabelMode.Always,
+                    modifier = Modifier.focusRequester(restartFocus).focusProperties {
+                        up = FocusRequester.Cancel
+                        down = FocusRequester.Cancel
+                    },
+                    onClick = {
+                        resumePromptDismissed = true
+                        player.seekTo(0)
+                        player.play()
+                        reportPosition(0L)
+                    },
+                )
+            }
+        }
         subtitleText?.let {
             Text(
                 it,

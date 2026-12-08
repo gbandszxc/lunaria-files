@@ -1,6 +1,7 @@
 package com.github.gbandszxc.lunariafiles.viewmodel
 
 import android.app.Application
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,6 +20,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsReposit
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.VideoPlaybackPositionRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
@@ -53,7 +55,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -108,6 +112,7 @@ data class PreviewState(
     val videoSubtitle: LoadedVideoSubtitle? = null,
     val videoSubtitleMatches: List<VideoSidecarMatch> = emptyList(),
     val videoAudioMatches: List<VideoSidecarMatch> = emptyList(),
+    val videoPositionMs: Long = 0L,
     val cover: File? = null,
     val lyricsLoading: Boolean = false,
     val lyricsSource: String? = null,
@@ -139,6 +144,7 @@ data class MainUiState(
     val fontScale: Float? = null,
     val seekStepSeconds: Int = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS,
     val videoDecoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
+    val rememberVideoPosition: Boolean = true,
 )
 
 internal fun filterAndSortBrowserItems(
@@ -317,6 +323,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val preferencesSnapshot = AppPreferencesSnapshotRepository(app)
     private val navigation = BrowserNavigationRepository(app)
     private val history = FileOpenHistoryRepository(app)
+    private val videoPositions = VideoPlaybackPositionRepository(app)
+    private val videoPositionMutex = Mutex()
     private val thumbnails = ThumbnailRepository(app)
     private val previewMetadata = PreviewMetadataRepository()
     private val audioLyrics = AudioLyricsRepository()
@@ -405,6 +413,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         fontScale = settings.fontScale,
                         seekStepSeconds = settings.seekStepSeconds,
                         videoDecoderPreference = settings.videoDecoderPreference,
+                        rememberVideoPosition = settings.rememberVideoPosition,
                     )
                 }
             }
@@ -735,6 +744,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         state.previewItems.firstOrNull { it.handle.path == path }?.let(::selectPreviewItem)
     }
 
+    fun saveVideoPosition(item: FileItem, positionMs: Long) {
+        if (!_state.value.rememberVideoPosition) return
+        _state.update { state ->
+            if (state.preview.media?.item == item) state.copy(preview = state.preview.copy(videoPositionMs = positionMs))
+            else state
+        }
+        viewModelScope.launch {
+            try {
+                videoPositionMutex.withLock {
+                    if (_state.value.rememberVideoPosition) videoPositions.save(item, positionMs)
+                }
+            } catch (error: SQLiteException) {
+                Log.w("MainViewModel", "无法保存视频播放位置", error)
+            }
+        }
+    }
+
     fun toggleAudioPlayPause() {
         audioController?.togglePlayPause()
     }
@@ -941,14 +967,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 screen = screen,
                 previewItems = items,
-                preview = PreviewState(
-                    media = media,
-                    videoSubtitleMatches = immediateSubMatches,
-                    videoAudioMatches = immediateAudioMatches,
-                ),
+                preview = PreviewState(loading = true),
             )
         }
         previewJob = viewModelScope.launch {
+            val positionMs = try {
+                videoPositionMutex.withLock {
+                    if (_state.value.rememberVideoPosition) videoPositions.positionFor(item) else 0L
+                }
+            } catch (error: SQLiteException) {
+                Log.w("MainViewModel", "无法读取视频播放位置", error)
+                0L
+            }
+            _state.update {
+                if (it.screen != screen) it else it.copy(
+                    preview = PreviewState(
+                        media = media,
+                        videoSubtitleMatches = immediateSubMatches,
+                        videoAudioMatches = immediateAudioMatches,
+                        videoPositionMs = if (it.rememberVideoPosition) positionMs else 0L,
+                    ),
+                )
+            }
             val siblings = mediaDirectoryItems(auxSource, item, browserItems, items)
             val subMatches = if (inBrowserDir) immediateSubMatches else matchVideoSubtitles(item, siblings)
             val audioMatches = if (inBrowserDir) immediateAudioMatches else matchVideoAudio(item, siblings)

@@ -50,10 +50,11 @@ Application
 | 表 | 用途 |
 | --- | --- |
 | `smb_connections` | SMB 连接配置 |
-| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级等） |
+| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级、记忆播放位置开关等） |
 | `browser_locations` | 每个本机 / SMB 来源的最近目录与访问时间 |
 | `browser_focus_anchors` | 每级目录最后进入的子目录，用于恢复 D-pad 焦点 |
 | `file_open_history` | 最近 200 条文件打开事件，包含来源、路径、类别与时间 |
+| `video_playback_positions` | 本机和 SMB 视频的上次播放位置，以来源与路径标识，读取时核对文件大小和修改时间 |
 | `recycled_files` | 本机回收站的文件标识、原路径、目录标记和删除时间 |
 | `plugins` / `plugin_options` | 插件安装、启停与独立的键值设置。版本 4 → 5 自动建表，首次打开时内置动画弹幕默认停用。移除会在同一事务中级联清除设置，重新添加从默认值开始。 |
 | `danmaku_github_sessions` | 动画弹幕使用的 GitHub 数字用户 ID、登录名、会话到期时间和经 Android Keystore 加密的 Lunaria 会话令牌。移除插件会级联清除会话。 |
@@ -62,9 +63,11 @@ Application
 - 版本 2 自动迁移至版本 3，新增打开历史表。进入图片、音频、视频预览或成功读取文本时记录一次，预览内切换文件同样记录。写入与淘汰最旧记录在同一事务；重复打开保留独立事件。设置可清空全部历史。
 - 版本 3 自动迁移至版本 4，新增回收站表。`RecycleBinRepository` 使用 Room 保存回收站开关和保留天数。文件在共享存储内移动到该应用专用的隐藏目录，元数据先入库，随后提交移动，读取时移除缺少文件的记录。还原和永久删除都在成功处理文件后移除记录。Android `JobScheduler` 周期检查过期项，打开回收站和修改天数时也检查。关闭开关后停止接收新文件，原有项目按原保留期到期。
 - 版本 6 升级至版本 7 时，Room 移除旧弹弹play 账号表 `danmaku_sessions`，并为 GitHub 设备授权创建独立会话表。`GitHubSessionRepository` 使用专用 Keystore 密钥保护新会话，以 GitHub 数字 ID 作为认证附加数据。退出或收到 HTTP 401 时只清除发起该请求的会话。
-- 删除 SMB 连接时，连接与其最近目录、焦点锚点及打开历史在同一 SQLite 事务中删除。
+- 版本 7 自动迁移至版本 8，新增视频播放位置表。播放时每 5 秒保存进度，退出、切换视频或进入后台时保存最后位置。播放结束或选择「从头播放」时清除旧位置。
+- 删除 SMB 连接时，连接、最近目录、焦点锚点、打开历史与视频播放位置在同一 SQLite 事务中删除。
 - 首次切换到 SQLite 不迁移旧 DataStore；旧文件保留但不再读取，新数据库使用默认设置和空连接列表。
 - 视频解码优先级由 `PlaybackSettingsRepository` 读写。缺失或无法识别的值默认优先硬解，复用 `AppPreferenceEntity` 与 `AppPreferenceDao`，无需迁移。
+- 记忆播放位置开关同样由 `PlaybackSettingsRepository` 管理，默认开启。关闭期间从头播放并停止保存进度，重新开启可继续使用关闭之前的记忆位置。
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
 - `smb_connections.password` 保存版本化的 AES-256-GCM 密文信封；密钥由 Android Keystore 按设备生成，随机 IV 与认证标签随密文存储，连接 ID 作为 AAD。
 - `smb_connections.share` 允许为空字符串，表示连接未绑定共享目录：浏览来源根目录时改为枚举服务器暴露的磁盘共享，目标共享由路径首段推导，无需额外持久化状态。

@@ -61,7 +61,7 @@ class AppDatabaseTest {
     }
 
     @Test
-    fun deleting_connection_removes_its_navigation_and_history_records() = runBlocking {
+    fun deleting_connection_removes_its_navigation_history_and_playback_positions() = runBlocking {
         val repository = SmbConnectionRepository(database)
         repository.save(SmbConnectionInfo("nas", "NAS", "192.168.1.2", share = "media", username = "guest", password = ""))
         database.browserNavigationDao().upsertLocation(BrowserLocationEntity("smb:nas", "Movies", 10L))
@@ -73,15 +73,48 @@ class AppDatabaseTest {
         history.record(smbFile, "NAS", 10L)
         history.record(localFile, "Local", 11L)
         assertEquals(2, history.entries.first().size)
+        val positions = VideoPlaybackPositionRepository(database)
+        positions.save(smbFile, 23_000L)
+        positions.save(localFile, 35_000L)
+        assertEquals(23_000L, positions.positionFor(smbFile))
 
         repository.delete("nas")
         history.record(smbFile, "NAS", 12L)
+        positions.save(smbFile, 25_000L)
 
         assertEquals(listOf("local"), history.entries.first().map { it.sourceKey })
+        assertEquals(0L, positions.positionFor(smbFile))
+        assertEquals(35_000L, positions.positionFor(localFile))
 
         assertEquals(emptyList<SmbConnectionEntity>(), database.smbConnectionDao().observeAll().first())
         assertNull(database.browserNavigationDao().locationFor("smb:nas"))
         assertNull(database.browserNavigationDao().focusAnchorFor("smb:nas", ""))
+    }
+
+    @Test
+    fun playback_position_is_specific_to_the_file_version_and_removed_at_completion() = runBlocking {
+        val positions = VideoPlaybackPositionRepository(database)
+        val video = FileItem("clip.mp4", FileHandle("local", SourceKind.Local, "Movies/clip.mp4"), FileKind.Video, 10L, 20L)
+        val other = video.copy(handle = video.handle.copy(path = "Downloads/clip.mp4"))
+        positions.save(video, 8_000L)
+        positions.save(other, 12_000L)
+
+        assertEquals(8_000L, positions.positionFor(video))
+        assertEquals(0L, positions.positionFor(video.copy(modifiedAtMillis = 21L)))
+        assertEquals(0L, positions.positionFor(video.copy(size = 11L)))
+        assertEquals(12_000L, positions.positionFor(other))
+
+        positions.save(video, 0L)
+        assertEquals(0L, positions.positionFor(video))
+        assertEquals(12_000L, positions.positionFor(other))
+    }
+
+    @Test
+    fun video_resume_defaults_to_enabled_and_startup_snapshot_reads_disabled_setting() = runBlocking {
+        val repository = PlaybackSettingsRepository(database)
+        assertTrue(repository.rememberVideoPosition.first())
+        repository.setRememberVideoPosition(false)
+        assertEquals(false, AppPreferencesSnapshotRepository(database).startupPreferences.first().rememberVideoPosition)
     }
 
     @Test
