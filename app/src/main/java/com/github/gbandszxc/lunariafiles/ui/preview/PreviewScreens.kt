@@ -1541,6 +1541,13 @@ private fun VideoPlayer(
                         if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) leavePlayback()
                         true
                     }
+                    !controlsVisible && event.key == Key.DirectionUp -> {
+                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                            resumePromptDismissed = true
+                            if (player.playWhenReady) player.pause() else player.play()
+                        }
+                        true
+                    }
                     isOk && showResumePrompt -> false
                     event.type == KeyEventType.KeyUp && isOk && !controlsVisible -> {
                         if (isEnded) {
