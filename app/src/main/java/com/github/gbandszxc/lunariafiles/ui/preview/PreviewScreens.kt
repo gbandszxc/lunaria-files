@@ -1592,7 +1592,7 @@ private fun VideoPlayer(
                 val bitmap = captureVideoScreenshot(surface, viewport, overlays, textLayer, subtitlePosition)
                 try {
                     captured = true
-                    saveVideoScreenshot(context, bitmap, settings.directory)
+                    saveVideoScreenshot(context, bitmap, settings.directory, settings.format)
                 } finally {
                     bitmap.recycle()
                 }

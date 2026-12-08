@@ -210,9 +210,15 @@ class DisplaySettingsRepository internal constructor(database: AppDatabase) {
 
 internal data class ScreenshotDirectory(val sourceKey: String, val path: String)
 
+internal enum class ScreenshotFormat(val extension: String, val mimeType: String) {
+    Jpg("jpg", "image/jpeg"),
+    Png("png", "image/png"),
+}
+
 internal data class VideoScreenshotSettings(
     val includeExternalSubtitles: Boolean = true,
     val directory: ScreenshotDirectory? = null,
+    val format: ScreenshotFormat = ScreenshotFormat.Jpg,
 )
 
 class PlaybackSettingsRepository internal constructor(private val database: AppDatabase) {
@@ -245,11 +251,17 @@ class PlaybackSettingsRepository internal constructor(private val database: AppD
         val directory = values[SCREENSHOT_DIRECTORY_KEY]?.takeIf { '/' in it }?.let {
             ScreenshotDirectory(it.substringBefore('/'), it.substringAfter('/'))
         }
-        VideoScreenshotSettings(values[SCREENSHOT_SUBTITLES_KEY] != "false", directory)
+        val format = ScreenshotFormat.entries.firstOrNull { it.extension == values[SCREENSHOT_FORMAT_KEY] }
+            ?: ScreenshotFormat.Jpg
+        VideoScreenshotSettings(values[SCREENSHOT_SUBTITLES_KEY] != "false", directory, format)
     }.distinctUntilChanged()
 
     internal suspend fun setScreenshotSubtitles(enabled: Boolean) {
         preferences.put(AppPreferenceEntity(SCREENSHOT_SUBTITLES_KEY, enabled.toString()))
+    }
+
+    internal suspend fun setScreenshotFormat(format: ScreenshotFormat) {
+        preferences.put(AppPreferenceEntity(SCREENSHOT_FORMAT_KEY, format.extension))
     }
 
     internal suspend fun setScreenshotDirectory(directory: ScreenshotDirectory?) {
@@ -270,6 +282,7 @@ class PlaybackSettingsRepository internal constructor(private val database: AppD
         internal const val REMEMBER_VIDEO_POSITION_KEY = "playback_remember_video_position"
         internal const val SCREENSHOT_DIRECTORY_KEY = "playback_screenshot_directory"
         private const val SCREENSHOT_SUBTITLES_KEY = "playback_screenshot_subtitles"
+        private const val SCREENSHOT_FORMAT_KEY = "playback_screenshot_format"
         const val DEFAULT_SEEK_STEP_SECONDS = 10
         val SUPPORTED_SEEK_STEPS = listOf(5, 10, 15, 30)
 

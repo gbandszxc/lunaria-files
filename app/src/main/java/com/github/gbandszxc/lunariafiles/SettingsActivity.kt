@@ -69,6 +69,7 @@ import com.github.gbandszxc.lunariafiles.data.fontScalePercent
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.ScreenshotFormat
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.VideoScreenshotSettings
 import com.github.gbandszxc.lunariafiles.domain.defaultScreenshotPath
@@ -651,9 +652,23 @@ private fun PlaybackSettingsContent(
     val codecFocus = remember { FocusRequester() }
     val rememberPositionFocus = remember { FocusRequester() }
     val screenshotModeFocus = remember { FocusRequester() }
+    val screenshotFormatFocus = remember { FocusRequester() }
     val screenshotPathFocus = remember { FocusRequester() }
     var showCodecSupport by remember { mutableStateOf(false) }
     var chooseScreenshotPath by remember { mutableStateOf(false) }
+
+    fun updateScreenshotSetting(update: suspend () -> Unit) {
+        scope.launch {
+            try {
+                update()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                onScreenshotSettingError()
+            }
+        }
+    }
+
     SettingsGroup {
         PlaybackSettingOptions(
             title = "解码优先级",
@@ -747,21 +762,35 @@ private fun PlaybackSettingsContent(
                         .then(if (isSelected) Modifier.focusRequester(screenshotModeFocus) else Modifier)
                         .focusProperties {
                             up = rememberPositionFocus
-                            down = screenshotPathFocus
+                            down = screenshotFormatFocus
                             if (includeSubtitles) left = menuFocus else right = FocusRequester.Cancel
                         }
                         .semantics { selected = isSelected },
-                    onClick = {
-                        scope.launch {
-                            try {
-                                playbackSettings.setScreenshotSubtitles(includeSubtitles)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                onScreenshotSettingError()
-                            }
+                    onClick = { updateScreenshotSetting { playbackSettings.setScreenshotSubtitles(includeSubtitles) } },
+                )
+            }
+        }
+        SettingsGroupDivider()
+        PlaybackSettingOptions(
+            title = "截图格式",
+            description = "JPG 质量为 90，PNG 无损保存。",
+        ) {
+            for (format in ScreenshotFormat.entries) {
+                val isSelected = screenshot.format == format
+                TvActionButton(
+                    icon = if (isSelected) TvIcons.Check else TvIcons.Image,
+                    label = format.extension.uppercase(),
+                    selected = isSelected,
+                    labelMode = TvLabelMode.Always,
+                    modifier = Modifier
+                        .then(if (isSelected) Modifier.focusRequester(screenshotFormatFocus) else Modifier)
+                        .focusProperties {
+                            up = screenshotModeFocus
+                            down = screenshotPathFocus
+                            if (format == ScreenshotFormat.Jpg) left = menuFocus else right = FocusRequester.Cancel
                         }
-                    },
+                        .semantics { selected = isSelected },
+                    onClick = { updateScreenshotSetting { playbackSettings.setScreenshotFormat(format) } },
                 )
             }
         }
@@ -778,7 +807,7 @@ private fun PlaybackSettingsContent(
             description = path,
             detail = "选择目录",
             modifier = Modifier.focusRequester(screenshotPathFocus).focusProperties {
-                up = screenshotModeFocus
+                up = screenshotFormatFocus
                 left = menuFocus
                 right = FocusRequester.Cancel
                 down = FocusRequester.Cancel
