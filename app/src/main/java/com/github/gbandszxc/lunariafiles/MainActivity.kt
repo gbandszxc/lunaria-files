@@ -45,6 +45,7 @@ import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.UnsupportedPackageContents
 import com.github.gbandszxc.lunariafiles.data.cleanInterruptedPackageDownload
+import com.github.gbandszxc.lunariafiles.data.isValidDirectoryName
 import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
 import com.github.gbandszxc.lunariafiles.domain.FileSourceImageFetcher
 import com.github.gbandszxc.lunariafiles.domain.ImageModelKeyer
@@ -143,6 +144,7 @@ class MainActivity : ComponentActivity() {
                 val management = viewModel.fileManagement
                 val fileState by management.state.collectAsState()
                 var clipboardOpen by remember { mutableStateOf(false) }
+                var createFolderTarget by remember { mutableStateOf<Screen.Browser?>(null) }
                 LaunchedEffect(state.screen, fileState.recycleSettings.enabled) {
                     if (state.screen == Screen.RecycleBin && !fileState.recycleSettings.enabled) viewModel.openLocal()
                 }
@@ -180,74 +182,83 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) { viewModel.uiMessages.collect { hint.show(it) } }
                     Box(Modifier.fillMaxSize()) {
                         when (val screen = state.screen) {
-                            is Screen.Browser, Screen.Network, Screen.RecycleBin -> MainDockLayout(
-                                currentPath = (screen as? Screen.Browser)?.path.orEmpty(),
-                                networkSelected = screen is Screen.Network || (screen is Screen.Browser && screen.sourceKey.startsWith("smb:")),
-                                showNetworkHub = screen is Screen.Network,
-                                connections = state.smbConnections,
-                                onLocal = viewModel::openLocal,
-                                onNetwork = viewModel::openNetwork,
-                                onOpenSmb = viewModel::openSmb,
-                                onNetworkHub = viewModel::openNetworkHub,
-                                onConnections = { startActivity(Intent(this@MainActivity, ConnectionManagementActivity::class.java)) },
-                                onHistory = { startActivity(Intent(this@MainActivity, FileOpenHistoryActivity::class.java)) },
-                                onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
-                                browserViewMode = if (screen is Screen.Browser) state.browserViewMode else null,
-                                onToggleView = viewModel::toggleBrowserViewMode,
-                                onRefresh = viewModel::refresh,
-                                onBack = viewModel::goBack,
-                                browserSort = state.browserSort,
-                                onSortChange = viewModel::setBrowserSort,
-                                browserSearchQuery = state.browserSearchQuery,
-                                onSearchQueryChange = viewModel::setBrowserSearchQuery,
-                                onSystemBack = { if (screen == Screen.RecycleBin) viewModel.goBack() else confirmExit() },
-                                recycleSelected = screen == Screen.RecycleBin,
-                                onRecycle = viewModel::openRecycleBin.takeIf { fileState.recycleSettings.enabled },
-                                clipboardCount = fileState.clipboard.size,
-                                onClipboard = { clipboardOpen = true },
-                            ) { focusNavigation ->
-                                if (screen is Screen.Browser) {
-                                    // 目录/来源切换时重建浏览器面板：列表滚动状态以锚点初始值重建，
-                                    // 避免沿用上一个目录的滚动位置导致首帧闪烁或错误定位。
-                                    key(screen.sourceKey + screen.path) {
-                                        BrowserScreen(
-                                            path = screen.path,
-                                            canNavigateUp = screen.sourceKey != "local" || screen.path.isNotBlank(),
+                            is Screen.Browser, Screen.Network, Screen.RecycleBin -> {
+                                val createFolderAction = (screen as? Screen.Browser)
+                                    ?.takeIf(management::canCreateDirectory)
+                                    ?.let { target ->
+                                        { withLocalAccess(target.sourceKey == "local") { createFolderTarget = target } }
+                                    }
+                                MainDockLayout(
+                                    currentPath = (screen as? Screen.Browser)?.path.orEmpty(),
+                                    networkSelected = screen is Screen.Network || (screen is Screen.Browser && screen.sourceKey.startsWith("smb:")),
+                                    showNetworkHub = screen is Screen.Network,
+                                    connections = state.smbConnections,
+                                    onLocal = viewModel::openLocal,
+                                    onNetwork = viewModel::openNetwork,
+                                    onOpenSmb = viewModel::openSmb,
+                                    onNetworkHub = viewModel::openNetworkHub,
+                                    onConnections = { startActivity(Intent(this@MainActivity, ConnectionManagementActivity::class.java)) },
+                                    onHistory = { startActivity(Intent(this@MainActivity, FileOpenHistoryActivity::class.java)) },
+                                    onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
+                                    browserViewMode = if (screen is Screen.Browser) state.browserViewMode else null,
+                                    onToggleView = viewModel::toggleBrowserViewMode,
+                                    onRefresh = viewModel::refresh,
+                                    onBack = viewModel::goBack,
+                                    browserSort = state.browserSort,
+                                    onSortChange = viewModel::setBrowserSort,
+                                    browserSearchQuery = state.browserSearchQuery,
+                                    onSearchQueryChange = viewModel::setBrowserSearchQuery,
+                                    onSystemBack = { if (screen == Screen.RecycleBin) viewModel.goBack() else confirmExit() },
+                                    recycleSelected = screen == Screen.RecycleBin,
+                                    onRecycle = viewModel::openRecycleBin.takeIf { fileState.recycleSettings.enabled },
+                                    clipboardCount = fileState.clipboard.size,
+                                    onClipboard = { clipboardOpen = true },
+                                    onCreateFolder = createFolderAction,
+                                ) { focusNavigation ->
+                                    if (screen is Screen.Browser) {
+                                        // 目录/来源切换时重建浏览器面板：列表滚动状态以锚点初始值重建，
+                                        // 避免沿用上一个目录的滚动位置导致首帧闪烁或错误定位。
+                                        key(screen.sourceKey + screen.path) {
+                                            BrowserScreen(
+                                                path = screen.path,
+                                                canNavigateUp = screen.sourceKey != "local" || screen.path.isNotBlank(),
+                                                navigation = focusNavigation,
+                                                state = state.browser,
+                                                thumbnails = state.thumbnails,
+                                                viewMode = state.browserViewMode,
+                                                sort = state.browserSort,
+                                                searchQuery = state.browserSearchQuery,
+                                                searchItems = state.browserSearchItems,
+                                                searchLoading = state.browserSearchLoading,
+                                                previewMetadata = state.browserPreviewMetadata,
+                                                focusAnchorPath = state.focusAnchorPath,
+                                                onOpen = viewModel::openItem,
+                                                onNavigateUp = viewModel::goBack,
+                                                onOpenPath = viewModel::openEnteredPath,
+                                                onSortChange = viewModel::setBrowserSort,
+                                                onSearchQueryChange = viewModel::setBrowserSearchQuery,
+                                                onPreviewMetadataRequest = viewModel::requestBrowserPreviewMetadata,
+                                                onThumbnailVisible = viewModel::requestThumbnail,
+                                                onThumbnailHidden = viewModel::releaseThumbnail,
+                                                management = management,
+                                                managementTarget = screen,
+                                                recycleLocal = fileState.recycleSettings.retainDeletedFiles,
+                                                onLocalAccess = ::withLocalAccess,
+                                                onInstallPackage = ::requestPackageInstall,
+                                                onCreateFolder = createFolderAction,
+                                            )
+                                        }
+                                    } else if (screen == Screen.RecycleBin) {
+                                        RecycleBinScreen(
                                             navigation = focusNavigation,
-                                            state = state.browser,
-                                            thumbnails = state.thumbnails,
-                                            viewMode = state.browserViewMode,
-                                            sort = state.browserSort,
-                                            searchQuery = state.browserSearchQuery,
-                                            searchItems = state.browserSearchItems,
-                                            searchLoading = state.browserSearchLoading,
-                                            previewMetadata = state.browserPreviewMetadata,
-                                            focusAnchorPath = state.focusAnchorPath,
-                                            onOpen = viewModel::openItem,
-                                            onNavigateUp = viewModel::goBack,
-                                            onOpenPath = viewModel::openEnteredPath,
-                                            onSortChange = viewModel::setBrowserSort,
-                                            onSearchQueryChange = viewModel::setBrowserSearchQuery,
-                                            onPreviewMetadataRequest = viewModel::requestBrowserPreviewMetadata,
-                                            onThumbnailVisible = viewModel::requestThumbnail,
-                                            onThumbnailHidden = viewModel::releaseThumbnail,
-                                            management = management,
-                                            managementTarget = screen,
-                                            recycleLocal = fileState.recycleSettings.retainDeletedFiles,
-                                            onLocalAccess = ::withLocalAccess,
-                                            onInstallPackage = ::requestPackageInstall,
+                                            loading = fileState.recycleLoading,
+                                            entries = fileState.recycleEntries,
+                                            days = fileState.recycleSettings.days,
+                                            onBack = viewModel::goBack,
+                                            onRestore = { entry -> withLocalAccess(true) { management.restore(entry) } },
+                                            onDelete = { entry -> withLocalAccess(true) { management.deleteRecycled(entry) } },
                                         )
                                     }
-                                } else if (screen == Screen.RecycleBin) {
-                                    RecycleBinScreen(
-                                        navigation = focusNavigation,
-                                        loading = fileState.recycleLoading,
-                                        entries = fileState.recycleEntries,
-                                        days = fileState.recycleSettings.days,
-                                        onBack = viewModel::goBack,
-                                        onRestore = { entry -> withLocalAccess(true) { management.restore(entry) } },
-                                        onDelete = { entry -> withLocalAccess(true) { management.deleteRecycled(entry) } },
-                                    )
                                 }
                             }
                             is Screen.ImageViewer -> ImageViewer(
@@ -301,6 +312,22 @@ class MainActivity : ComponentActivity() {
                                         withLocalAccess(local) { management.paste(target, handles) }
                                     }
                                 },
+                            )
+                        }
+                        createFolderTarget?.let { target ->
+                            FileInputDialog(
+                                title = "新建文件夹",
+                                label = "文件夹名称",
+                                placeholder = "输入文件夹名称",
+                                action = "创建",
+                                icon = TvIcons.FolderPlus,
+                                focusInput = true,
+                                onDismiss = { createFolderTarget = null },
+                                onSubmit = { name ->
+                                    createFolderTarget = null
+                                    management.createDirectory(target, name)
+                                },
+                                valid = ::isValidDirectoryName,
                             )
                         }
                         fileState.busy?.let { FileBusyDialog(it) }

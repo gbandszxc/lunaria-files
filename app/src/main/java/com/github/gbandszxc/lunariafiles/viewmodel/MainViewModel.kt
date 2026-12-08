@@ -354,14 +354,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 一次性 UI 提示（由 Activity 的 TvHintHost 展示），不承担业务状态。 */
     private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
-    internal val fileManagement = FileManagement(
+    internal val fileManagement: FileManagement = FileManagement(
         scope = viewModelScope,
         app = app,
         source = { sources[it] as? WritableFileSource },
-        filesChanged = {
+        filesChanged = { focusPath ->
             browserCache.clear()
             synchronized(previewMetadataCache) { previewMetadataCache.clear() }
-            if (_state.value.screen is Screen.Browser) refresh()
+            val screen = _state.value.screen as? Screen.Browser
+            if (screen != null) {
+                viewModelScope.launch {
+                    openBrowser(screen.sourceKey, screen.path, forceRefresh = true, explicitFocusAnchor = focusPath)
+                }
+            } else if (_state.value.screen == Screen.RecycleBin) {
+                fileManagement.refreshRecycleBin()
+            }
         },
         showMessage = { _uiMessages.tryEmit(it) },
     )

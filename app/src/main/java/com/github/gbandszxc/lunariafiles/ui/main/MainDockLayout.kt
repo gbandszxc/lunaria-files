@@ -213,6 +213,7 @@ internal fun MainDockLayout(
     onRecycle: (() -> Unit)? = null,
     clipboardCount: Int = 0,
     onClipboard: (() -> Unit)? = null,
+    onCreateFolder: (() -> Unit)? = null,
     currentPath: String = "",
     content: @Composable (MainFocusNavigation) -> Unit,
 ) {
@@ -300,6 +301,16 @@ internal fun MainDockLayout(
                     firstAction()
                 },
             )
+            if (!showNetworkHub && !recycleSelected && onCreateFolder != null) {
+                TvMenuItem(
+                    icon = TvIcons.FolderPlus,
+                    label = "新建文件夹",
+                    onClick = {
+                        showQuickActions = false
+                        onCreateFolder()
+                    },
+                )
+            }
             if (!showNetworkHub && !recycleSelected) {
                 TvMenuItem(
                     icon = TvIcons.List,

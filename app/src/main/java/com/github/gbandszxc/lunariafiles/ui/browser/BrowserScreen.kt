@@ -185,6 +185,7 @@ internal fun BrowserScreen(
     recycleLocal: Boolean = true,
     onLocalAccess: (Boolean, () -> Unit) -> Unit = { _, action -> action() },
     onInstallPackage: ((FileItem) -> Unit)? = null,
+    onCreateFolder: (() -> Unit)? = null,
 ) {
     var contextMenuItem by remember { mutableStateOf<FileItem?>(null) }
     var fileInfoItem by remember { mutableStateOf<FileItem?>(null) }
@@ -224,7 +225,12 @@ internal fun BrowserScreen(
     // 顶栏切换来源或路径栏返回上级时，等用户按向下键再进入内容区。
     val autoFocusOnEntry = remember { !navigation.topBarFocused && !navigation.restoringPathBackFocus }
     val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && autoFocusOnEntry && !navigation.topBarFocused
-    val emptyDirectoryHint = if (canNavigateUp) "返回上一级，或点击右上角刷新目录。" else "点击右上角刷新以重新检查文件。"
+    val emptyDirectoryHint = when {
+        canNavigateUp && onCreateFolder != null -> "按菜单键新建文件夹，或返回上一级 / 刷新目录。"
+        canNavigateUp -> "返回上一级，或点击右上角刷新目录。"
+        onCreateFolder != null -> "按菜单键新建文件夹，或点击右上角刷新目录。"
+        else -> "点击右上角刷新以重新检查文件。"
+    }
     val errorMessage = state.error
     val showingError = !state.loading && errorMessage != null
 
@@ -535,6 +541,7 @@ internal fun BrowserScreen(
                     add(FileMenuAction("清除选择", TvIcons.X) { selection = emptySet(); rangeStart = null })
                 }
             }
+            if (onCreateFolder != null) add(FileMenuAction("新建文件夹", TvIcons.FolderPlus, onCreateFolder))
             if (isScrolledDown) add(FileMenuAction("回到顶部", TvIcons.ArrowUpToLine, ::triggerScrollToTop))
         }
         FileActionsDialog(target.name, options, icon = fileKindIcon(target.kind), selectionCount = selection.size) {

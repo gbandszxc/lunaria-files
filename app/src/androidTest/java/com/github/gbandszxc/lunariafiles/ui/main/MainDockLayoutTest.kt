@@ -27,6 +27,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -96,6 +97,55 @@ class MainDockLayoutTest {
 
         composeRule.onNodeWithContentDescription("快捷操作").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("文件操作").assertDoesNotExist()
+    }
+
+    @Test
+    fun menuOffersCreateFolderInBrowserAndItemActionsWhenEnabled() {
+        var createFolderCount = 0
+        var allowCreate by mutableStateOf(true)
+        var showHub by mutableStateOf(false)
+        setBrowserContent(
+            BrowserViewMode.List,
+            canNavigateUp = false,
+            networkHubVisible = { showHub },
+            onCreateFolder = { createFolderCount++ },
+            allowCreateFolder = { allowCreate },
+        )
+        val item = composeRule.onNode(hasText("folder-0") and hasClickAction())
+        item.assertIsFocused()
+
+        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("文件信息").assertIsFocused()
+        composeRule.onNodeWithContentDescription("新建文件夹").performClick()
+        composeRule.runOnIdle { assertEquals(1, createFolderCount) }
+
+        val refresh = composeRule.onNodeWithContentDescription("刷新")
+        refresh.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("刷新目录").assertIsFocused()
+        composeRule.onNodeWithContentDescription("新建文件夹").performClick()
+        composeRule.runOnIdle { assertEquals(2, createFolderCount) }
+
+        allowCreate = false
+        composeRule.waitForIdle()
+        item.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("文件信息").assertIsFocused()
+        composeRule.onNodeWithContentDescription("新建文件夹").assertDoesNotExist()
+        pressKey(KeyEvent.KEYCODE_BACK)
+        refresh.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("刷新目录").assertIsFocused()
+        composeRule.onNodeWithContentDescription("新建文件夹").assertDoesNotExist()
+        pressKey(KeyEvent.KEYCODE_BACK)
+
+        showHub = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("网络")
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("管理连接").assertIsFocused()
+        composeRule.onNodeWithContentDescription("新建文件夹").assertDoesNotExist()
     }
 
     @Test
@@ -727,6 +777,8 @@ class MainDockLayoutTest {
         displayScaleProvider: () -> Float = { displayScale },
         onOpen: (FileItem) -> Unit = {},
         onInstallPackage: ((FileItem) -> Unit)? = null,
+        onCreateFolder: (() -> Unit)? = null,
+        allowCreateFolder: () -> Boolean = { onCreateFolder != null },
         onSystemBack: (Boolean) -> Unit = {},
         directoryPath: () -> String = { path },
         directoryLoading: () -> Boolean = { false },
@@ -750,6 +802,7 @@ class MainDockLayoutTest {
             }
 
             TvTheme {
+                val activeCreateFolder = if (allowCreateFolder()) onCreateFolder else null
                 val scale = displayScaleProvider().coerceIn(0.8f, 1.2f)
                 val density = LocalDensity.current
                 CompositionLocalProvider(
@@ -775,6 +828,9 @@ class MainDockLayoutTest {
                         },
                         onRefresh = { contentGeneration++ },
                         onBack = { contentGeneration++ },
+                        clipboardCount = 0,
+                        onClipboard = null,
+                        onCreateFolder = activeCreateFolder,
                         browserSearchQuery = searchQuery,
                         onSystemBack = onSystemBack,
                     ) { focusNavigation ->
@@ -802,6 +858,7 @@ class MainDockLayoutTest {
                                 onThumbnailVisible = {},
                                 onThumbnailHidden = {},
                                 onInstallPackage = onInstallPackage,
+                                onCreateFolder = activeCreateFolder,
                             )
                         }
                     }

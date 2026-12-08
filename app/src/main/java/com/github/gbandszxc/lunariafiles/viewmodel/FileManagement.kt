@@ -39,7 +39,7 @@ internal class FileManagement(
     private val scope: CoroutineScope,
     private val app: Application,
     private val source: (String) -> WritableFileSource?,
-    private val filesChanged: () -> Unit,
+    private val filesChanged: (String?) -> Unit,
     private val showMessage: (String) -> Unit,
 ) {
     private val recycling = RecycleBinRepository(app)
@@ -58,6 +58,17 @@ internal class FileManagement(
     fun canSelect(item: FileItem): Boolean =
         !item.isReparsePoint && source(item.handle.sourceKey)?.canModify(item.handle.path) == true
     fun canPaste(target: Screen.Browser): Boolean = source(target.sourceKey)?.location(target.path) != null
+    fun canCreateDirectory(target: Screen.Browser): Boolean = canPaste(target)
+
+    fun createDirectory(target: Screen.Browser, rawName: String) {
+        val destination = source(target.sourceKey)?.takeIf { canCreateDirectory(target) } ?: return
+        val trimmed = rawName.trim()
+        runOperation("正在创建文件夹…") {
+            val createdPath = operations.createDirectory(destination, target.path, trimmed)
+            showMessage("已创建文件夹「$trimmed」")
+            createdPath
+        }
+    }
 
     suspend fun installPackage(item: FileItem, onDownloadProgress: (Int) -> Unit, confirm: (Intent) -> Unit): Int =
         installAndroidPackage(app, requireSource(item), item, onDownloadProgress, confirm)
@@ -89,6 +100,7 @@ internal class FileManagement(
                 warning
             }
             showMessage(result.message("已粘贴"))
+            null
         }
     }
 
@@ -105,6 +117,7 @@ internal class FileManagement(
             null
         }
         showMessage(result.message("已删除"))
+        null
     }
 
     fun compress(target: Screen.Browser, items: List<FileItem>, name: String) {
@@ -113,6 +126,7 @@ internal class FileManagement(
             val entries = topLevelItems(items).map { requireSource(it) to it }
             val output = archives.compress(entries, destination, target.path, name)
             showMessage("已压缩为 $output")
+            null
         }
     }
 
@@ -125,6 +139,7 @@ internal class FileManagement(
             } catch (error: ArchivePasswordRequired) {
                 _state.update { it.copy(password = ArchivePasswordPrompt(item, target, error.incorrect)) }
             }
+            null
         }
     }
 
@@ -147,12 +162,14 @@ internal class FileManagement(
         val target = recycling.restore(entry.id)
         showMessage("已还原到本机 / $target")
         loadRecycleBin()
+        null
     }
 
     fun deleteRecycled(entry: RecycledFile) = runOperation("正在永久删除…") {
         recycling.delete(entry.id)
         showMessage("已永久删除「${entry.name}」")
         loadRecycleBin()
+        null
     }
 
     private suspend fun loadRecycleBin() {
@@ -167,18 +184,19 @@ internal class FileManagement(
         }
     }
 
-    private fun runOperation(label: String, action: suspend () -> Unit) {
+    private fun runOperation(label: String, action: suspend () -> String?) {
         if (_state.value.busy != null) return
         _state.update { it.copy(busy = label) }
         scope.launch {
+            var focusAnchor: String? = null
             try {
-                action()
+                focusAnchor = action()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 showMessage(error.message?.takeIf(String::isNotBlank) ?: "操作失败，请重试")
             } finally {
-                filesChanged()
+                filesChanged(focusAnchor)
                 _state.update { it.copy(busy = null) }
             }
         }
