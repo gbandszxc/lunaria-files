@@ -370,7 +370,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun canInstallPackages(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+        packageManager.canRequestPackageInstalls()
 
     private fun requestPackageInstall(item: FileItem) {
         if (packageInstallJob?.isActive == true || pendingPackageInstall != null) return

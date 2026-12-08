@@ -1,9 +1,7 @@
 package com.github.gbandszxc.lunariafiles.data
 
-import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
-import androidx.annotation.RequiresApi
 import com.github.gbandszxc.lunariafiles.BuildConfig
 import com.github.gbandszxc.lunariafiles.domain.FileTypeDetector
 import kotlinx.coroutines.Dispatchers
@@ -160,17 +158,14 @@ class LocalFileSource internal constructor(private val rootDirectory: File) : Wr
         .replace('/', File.separatorChar)
 
     private fun readEntryMetadata(file: File): EntryMetadata {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            readAttributesApi26(file)?.let { return it }
-        }
+        readAttributes(file)?.let { return it }
         val isDir = file.isDirectory
         val size = if (isDir) null else file.takeIf { it.isFile }?.length()
         val modified = file.lastModified().takeIf { it > 0L }
         return EntryMetadata(isDir, size, modified)
     }
 
-    @RequiresApi(Build.VERSION_CODES.O)
-    private fun readAttributesApi26(file: File): EntryMetadata? = runCatching {
+    private fun readAttributes(file: File): EntryMetadata? = runCatching {
         val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
         val isDir = attrs.isDirectory
         val size = if (!isDir && attrs.isRegularFile) attrs.size() else null

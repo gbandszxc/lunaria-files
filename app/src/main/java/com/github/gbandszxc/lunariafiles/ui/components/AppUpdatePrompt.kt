@@ -2,7 +2,6 @@ package com.github.gbandszxc.lunariafiles.ui.components
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -248,4 +247,4 @@ private fun AppUpdateDialog(
 }
 
 private fun Context.canInstallUpdates(): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+    packageManager.canRequestPackageInstalls()
