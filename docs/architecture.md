@@ -149,8 +149,8 @@ interface FileSource {
 
 ### 读取优化
 
-- **范围读取与持久句柄**：`SmbRandomAccessReader` 在单次预览/抽帧或探测周期内复用已打开的 SMB 句柄并发起流水线分块读取；`readRange` 按协商的 `maxReadSize` 分块读取并支持协程取消。
-- **流水线与分块预读**：`BufferedRandomAccessReader` 为流式播放提供 512 KiB × 8 块缓存与 4 块异步预读（为元数据/封面探测提供 64 KiB × 12 块与 1 块预读），并在 seek 时取消过期预读；顺序流在文件大于等于 256 KiB 时并发发起最多 6 个 512 KiB SMBJ 预读请求并处理服务端短读缺口。
+- **范围读取与持久句柄**：`SmbRandomAccessReader` 在单次预览/抽帧或探测周期内复用已打开的 SMB 句柄并发起流水线分块读取；当预读块大于服务端协商 `maxReadSize` 时在预读发起阶段即并发切片；`readRange` 按协商的 `maxReadSize` 分块读取并支持协程取消。
+- **流水线与分块预读**：`BufferedRandomAccessReader` 为流式播放提供 `512 KiB × 16` 块（`8 MiB`）LRU 缓存、最多 `6` 块自适应慢启动异步预读（冷启动与跳转 0 投机预读，顺序消费后逐级爬坡至满窗口，同时固定缓存文件头/尾索引块防止被淘汰），并在 seek 时取消过期预读；为元数据/封面探测提供 `64 KiB × 12` 块与 `1` 块预读；顺序流在文件大于等于 `256 KiB` 时并发发起最多 `6` 个 `512 KiB` SMBJ 预读请求并处理服务端短读缺口。
 
 ### 身份验证
 
@@ -186,15 +186,15 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 | 音频 | Media3 ExoPlayer 播放，`MainViewModel` 持有会话级播放器；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
 | 文本 | `readPrefix` 读取前 1MB，UTF-8 解码，显示行号、自动换行和遥控器翻页 |
 
-`SharedMediaReader` 为 Media3 与 libmpv 的单个播放会话复用持久 `RandomAccessReader` 和 `BufferedRandomAccessReader.forStreaming`（空闲 3 秒后延迟关闭），`FileSourceDataSource` 将 ExoPlayer 探测与跳转请求映射到该流式预读窗口，SMB 播放与进度跳转不完整缓存媒体文件。Media3 启动与解码采用调优后的 `DefaultLoadControl`（本机 5s/15s/250ms/500ms 32 MiB；SMB 15s/30s/500ms/1000ms 48 MiB），Extractor 工厂按小写扩展名匹配路径并在 `AssFontCache` 与对话样式路径复用 APK 内嵌 MiSans 字体；进入视频预览时立即展示播放界面并在后台异步于缩略图会话上发现并加载外挂字幕与音轨。libmpv 回退路径在代理文件描述符层启用流式分块预读。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，优先读取 UTF-8 和带 BOM 的 UTF-16，并在声明 Big5/GB 编码时支持对应旧编码。自动匹配复用同目录列表与多段后缀优先级规则，仅读取首条可用候选字幕；Android 11 及以上可从字幕选择器打开本机共享存储授权设置。
+`SharedMediaReader` 为 Media3、跨解码器回退、Matroska 字幕提取器与 libmpv 代理文件描述符统一复用单个持久 `RandomAccessReader` 和 `BufferedRandomAccessReader.forStreaming`（支持后台异步关闭，空闲 3 秒后延迟关闭），`FileSourceDataSource` 将 ExoPlayer 探测与跳转请求映射到该流式预读窗口，SMB 播放与进度跳转不完整缓存媒体文件；本机视频及外挂音轨直通 Media3 `FileDataSource`，`LocalRandomAccessReader` 热路径无锁读取。Media3 播放器按设备 `memoryClass` 自适应调整缓冲上限（本机 24–32 MiB 5s/15s/100ms/250ms；SMB 32–64 MiB 15s/30s/250ms/500ms），启用 15 秒回退缓存、动态调度、仅解码标记与 0.5 秒向前关键帧容差；同源切换复用 `ExoPlayer` 与 `PlayerView` 实例，并通过事件驱动状态、绘制期 lambda 进度条与合并防抖/Scrubbing Mode 消除常规播放期间的 Compose 周期性重组。`MainActivity` 在冷启动后台预热常用音视频编解码器信息，进入视频时取消后台缩略图与元数据竞争并复用内存位置缓存实现零阻塞切入；后台异步发现并加载外挂字幕与音轨。`AssSubtitles` 懒初始化原生 `libass`，仅在 MKV/WebM 或 ASS/SSA 字幕场景预热内嵌 MiSans 字体；`createVideoSubtitleReader` 限定 4 MiB 轻量缓冲并共享 `SharedMediaReader`。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，优先读取 UTF-8 和带 BOM 的 UTF-16，并在声明 Big5/GB 编码时支持对应旧编码。自动匹配复用同目录列表与多段后缀优先级规则，仅读取首条可用候选字幕；Android 11 及以上可从字幕选择器打开本机共享存储授权设置。
 
-- 默认按系统硬解、系统软解、libmpv 软解顺序尝试。优先软解时，将两种软解放在硬解之前。当前解码路径缺失、解析失败或解码出错时会尝试后续路径，保留进度、播放状态和倍速。
-- libmpv 通过 `SurfaceView` + `vo=gpu`（OpenGL ES，`hdr-compute-peak=no`、`tone-mapping=bt.2390`）与 `hwdec=no` 进行纯软件解码与 HDR→SDR 色调映射，输入使用本机只读文件描述符或 SMB 代理文件描述符。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。
+- 默认按系统硬解、系统软解、libmpv 软解顺序尝试；`.rmvb` / `.rm` 直接优先 `libmpv`，Media3 容器解析失败时跳过同引擎软件解码直接回退 `libmpv`。优先软解时，将两种软解放在硬解之前。当前解码路径缺失、解析失败或解码出错时会尝试后续路径，保留进度、播放状态和倍速。
+- libmpv 通过 `SurfaceView` + `vo=gpu`（OpenGL ES，`hdr-compute-peak=no`、`tone-mapping=bt.2390`）与 `hwdec=no` 进行纯软件解码与 HDR→SDR 色调映射，输入使用本机只读文件描述符或复用 `SharedMediaReader` 的 SMB 代理文件描述符；高频时间属性直接无消息更新，首次字体解压与原生销毁在后台线程池执行以消除主线程阻塞，拖拽快进使用关键帧快速定位。SMB 继续通过 `FileSource.readRange` 读取，复用已有连接和权限。
 - libmpv 1.1.0（`dev.jdtech.mpv:libmpv:1.1.0`，`minSdk = 26`）随 APK 打包，因内含 GPL-3.0 FFmpeg 原生组件，成品 APK 适用 GPL-3.0-or-later，授权文本位于 `assets/licenses/libmpv-gpl-3.0.txt`；7-Zip 适用的 LGPL 2.1 原文位于 `assets/licenses/lgpl-2.1.txt`。源码与构建来源参见 [libmpv-android](https://github.com/jarnedemeulemeester/libmpv-android/tree/v1.1.0)。
 - Matroska 解复用保留 ASS/SSA 轨的样式和时间戳，并交给 libass 生成独立字幕层。通过 Media3 的轨道选择接口切换内封字幕，菜单与同名外挂共用。视频回退到 libmpv 时，独立读取器提供 Matroska 字幕轨并跟随视频时钟。读取器没有可用轨道时使用 libmpv 的原生字幕轨（以缓存中的 MiSans 字体作为兜底字体）。外挂 ASS/SSA 直接交给同一渲染层。样式字体与行内 `\fn` 统一为 APK 内嵌 MiSans，渲染分辨率上限为 1080p。渲染器来源为 [libass-android 0.5.1](https://github.com/peerless2012/libass-android/tree/v0.5.1)，原生依赖及授权见 `assets/licenses/ass-third-party.txt`。
 - 音轨复用字幕选择器和同名匹配规则。内嵌音轨直接通过当前引擎切换。选择外挂音轨时，Media3 合并独立音频源并选择其中的音轨，libmpv 通过 `audio-add` 挂载流式文件描述符音频并在引擎内同步。切换外挂音轨时沿用播放位置、播放状态和字幕选择。挂载失败时回退到可用音轨。
 - 编码支持弹窗查询与 Media3 播放器相同的系统解码器列表，分别回显硬解、软解的设备报告。
-- 视频截图复制视频渲染表面，再叠加选中的外挂字幕与插件图层。各写入路径共用 JPG／PNG 编码。Android 10 及以上的默认位置通过 MediaStore 发布对应 MIME 类型，自选本机或 SMB 目录复用文件来源的临时文件与重命名写入。
+- 视频截图复制视频渲染表面并异步合成选中外挂字幕与插件图层，并行生成小窗预览与文件编码落盘（同源 SMB 目录直接复用活跃连接）。Android 10 及以上的默认位置通过 MediaStore 发布对应 MIME 类型，自选本机或 SMB 目录复用文件来源的临时文件与重命名写入。
 
 ### 音频播放
 
