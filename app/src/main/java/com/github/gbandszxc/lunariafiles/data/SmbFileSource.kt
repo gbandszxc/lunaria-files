@@ -615,24 +615,48 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
     ): ByteArray {
         val result = ByteArray(maxBytes)
         val pending = ArrayDeque<PendingRead>()
-        var queued = 0
+        val total = drainPipelinedReads(
+            file = file,
+            pending = pending,
+            pendingLock = null,
+            baseOffset = offset,
+            queuedInitially = 0,
+            maxBytes = maxBytes,
+            chunkSize = chunkSize,
+            result = result,
+            ensureActive = ensureActive,
+        )
+        return if (total == maxBytes) result else result.copyOf(total)
+    }
+
+    private fun drainPipelinedReads(
+        file: SmbFile,
+        pending: ArrayDeque<PendingRead>,
+        pendingLock: Any?,
+        baseOffset: Long,
+        queuedInitially: Int,
+        maxBytes: Int,
+        chunkSize: Int,
+        result: ByteArray,
+        ensureActive: () -> Unit,
+    ): Int {
+        var queued = queuedInitially
         var total = 0
         try {
             while (total < maxBytes) {
                 ensureActive()
-                while (queued < maxBytes && pending.size < READ_AHEAD_REQUESTS) {
+                while (queued < maxBytes && pendingSize(pending, pendingLock) < READ_AHEAD_REQUESTS) {
                     ensureActive()
                     val requested = minOf(chunkSize, maxBytes - queued)
-                    pending.addLast(
-                        PendingRead(
-                            offset = offset + queued,
-                            length = requested,
-                            future = AsyncFileReader.read(file, offset + queued, requested),
-                        ),
+                    val readRequest = PendingRead(
+                        offset = baseOffset + queued,
+                        length = requested,
+                        future = AsyncFileReader.read(file, baseOffset + queued, requested),
                     )
+                    addPending(pending, pendingLock, readRequest)
                     queued += requested
                 }
-                val head = pending.removeFirst()
+                val head = removeFirstPending(pending, pendingLock) ?: break
                 val response = try {
                     Futures.get(head.future, REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS, TransportException.Wrapper)
                 } catch (error: Exception) {
@@ -650,17 +674,38 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                     while (remainingGap > 0) {
                         ensureActive()
                         val count = file.read(result, gapOffset, total, remainingGap)
-                        if (count <= 0) return result.copyOf(total)
+                        if (count <= 0) return total
                         gapOffset += count
                         total += count
                         remainingGap -= count
                     }
                 }
             }
-            return if (total == maxBytes) result else result.copyOf(total)
+            return total
         } finally {
-            pending.forEach { if (!it.future.isDone) runCatching { it.future.cancel(false) } }
+            cancelPendingReads(pending, pendingLock)
         }
+    }
+
+    private fun pendingSize(pending: ArrayDeque<PendingRead>, lock: Any?): Int =
+        if (lock == null) pending.size else synchronized(lock) { pending.size }
+
+    private fun addPending(pending: ArrayDeque<PendingRead>, lock: Any?, item: PendingRead) {
+        if (lock == null) pending.addLast(item) else synchronized(lock) { pending.addLast(item) }
+    }
+
+    private fun removeFirstPending(pending: ArrayDeque<PendingRead>, lock: Any?): PendingRead? =
+        if (lock == null) {
+            if (pending.isEmpty()) null else pending.removeFirst()
+        } else {
+            synchronized(lock) { if (pending.isEmpty()) null else pending.removeFirst() }
+        }
+
+    private fun cancelPendingReads(pending: ArrayDeque<PendingRead>, lock: Any?) {
+        val snapshot = if (lock == null) pending.toList() else synchronized(lock) {
+            pending.toList().also { pending.clear() }
+        }
+        snapshot.forEach { if (!it.future.isDone) runCatching { it.future.cancel(false) } }
     }
 
     private fun decodeReadResponse(response: SMB2ReadResponse, requestedLength: Int): ByteArray {
@@ -740,51 +785,95 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         override fun readChunkAsync(offset: Long, maxBytes: Int): ChunkFuture? {
             val current = opened ?: return null
             if (closed || offset < 0L || maxBytes <= 0) return null
-            val firstSize = minOf(maxBytes, current.readBufferSize)
-            val future = try {
-                AsyncFileReader.read(current.file, offset, firstSize)
+            val chunkSize = current.readBufferSize
+            if (maxBytes <= chunkSize) {
+                val future = try {
+                    AsyncFileReader.read(current.file, offset, maxBytes)
+                } catch (error: Exception) {
+                    if (!closed && isRetryableSmbFailure(error)) {
+                        invalidateOpened(current, error)
+                    }
+                    return null
+                }
+                return object : ChunkFuture {
+                    override fun await(): ByteArray = try {
+                        val response = Futures.get(future, REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS, TransportException.Wrapper)
+                        val head = decodeReadResponse(response, maxBytes)
+                        when {
+                            head.isEmpty() -> ByteArray(0)
+                            head.size == maxBytes -> head
+                            else -> {
+                                val out = ByteArray(maxBytes)
+                                head.copyInto(out, destinationOffset = 0, startIndex = 0, endIndex = head.size)
+                                var filled = head.size
+                                while (filled < maxBytes) {
+                                    if (closed) throw IOException("SMB 读取器已关闭")
+                                    val count = current.file.read(out, offset + filled, filled, maxBytes - filled)
+                                    if (count <= 0) break
+                                    filled += count
+                                }
+                                if (filled == maxBytes) out else out.copyOf(filled)
+                            }
+                        }
+                    } catch (error: Exception) {
+                        if (error !is CancellationException && !closed && isRetryableSmbFailure(error)) {
+                            invalidateOpened(current, error)
+                            readSyncFresh(offset, maxBytes)
+                        } else {
+                            throw error
+                        }
+                    }
+
+                    override fun cancel() {
+                        if (!future.isDone) runCatching { future.cancel(false) }
+                    }
+                }
+            }
+
+            // 当单个缓存块大于服务端 maxReadSize（如 64 KiB / 128 KiB）时，在预读发起阶段即并发切片。
+            val pendingLock = Any()
+            val pending = ArrayDeque<PendingRead>()
+            var queued = 0
+            try {
+                while (queued < maxBytes && pending.size < READ_AHEAD_REQUESTS) {
+                    val requested = minOf(chunkSize, maxBytes - queued)
+                    pending.addLast(
+                        PendingRead(
+                            offset = offset + queued,
+                            length = requested,
+                            future = AsyncFileReader.read(current.file, offset + queued, requested),
+                        ),
+                    )
+                    queued += requested
+                }
             } catch (error: Exception) {
+                cancelPendingReads(pending, pendingLock)
                 if (!closed && isRetryableSmbFailure(error)) {
                     invalidateOpened(current, error)
                 }
                 return null
             }
+            val queuedInitially = queued
             return object : ChunkFuture {
+                @Volatile private var cancelled = false
+
                 override fun await(): ByteArray = try {
-                    val response = Futures.get(future, REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS, TransportException.Wrapper)
-                    val head = decodeReadResponse(response, firstSize)
-                    when {
-                        head.isEmpty() -> ByteArray(0)
-                        head.size == maxBytes -> head
-                        else -> {
-                            val out = ByteArray(maxBytes)
-                            head.copyInto(out, destinationOffset = 0, startIndex = 0, endIndex = head.size)
-                            var filled = head.size
-                            while (filled < maxBytes) {
-                                if (closed) throw IOException("SMB 读取器已关闭")
-                                val remaining = maxBytes - filled
-                                if (remaining > current.readBufferSize) {
-                                    val tail = readRangePipelined(
-                                        file = current.file,
-                                        offset = offset + filled,
-                                        maxBytes = remaining,
-                                        chunkSize = current.readBufferSize,
-                                        ensureActive = { if (closed) throw IOException("SMB 读取器已关闭") },
-                                    )
-                                    tail.copyInto(out, destinationOffset = filled)
-                                    filled += tail.size
-                                    break
-                                } else {
-                                    val count = current.file.read(out, offset + filled, filled, remaining)
-                                    if (count <= 0) break
-                                    filled += count
-                                }
-                            }
-                            if (filled == maxBytes) out else out.copyOf(filled)
-                        }
-                    }
+                    val out = ByteArray(maxBytes)
+                    val filled = drainPipelinedReads(
+                        file = current.file,
+                        pending = pending,
+                        pendingLock = pendingLock,
+                        baseOffset = offset,
+                        queuedInitially = queuedInitially,
+                        maxBytes = maxBytes,
+                        chunkSize = chunkSize,
+                        result = out,
+                        ensureActive = { if (closed || cancelled) throw IOException("SMB 读取器已关闭") },
+                    )
+                    if (filled == maxBytes) out else out.copyOf(filled)
                 } catch (error: Exception) {
-                    if (error !is CancellationException && !closed && isRetryableSmbFailure(error)) {
+                    cancelPendingReads(pending, pendingLock)
+                    if (error !is CancellationException && !closed && !cancelled && isRetryableSmbFailure(error)) {
                         invalidateOpened(current, error)
                         readSyncFresh(offset, maxBytes)
                     } else {
@@ -793,7 +882,8 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                 }
 
                 override fun cancel() {
-                    if (!future.isDone) runCatching { future.cancel(false) }
+                    cancelled = true
+                    cancelPendingReads(pending, pendingLock)
                 }
             }
         }

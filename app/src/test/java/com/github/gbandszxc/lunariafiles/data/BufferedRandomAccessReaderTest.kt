@@ -108,6 +108,91 @@ class BufferedRandomAccessReaderTest {
         }
     }
 
+    @Test
+    fun `adaptive prefetch avoids cold-start and jump speculation then ramps sequentially`() {
+        val data = ByteArray(256) { it.toByte() }
+        val fake = RecordingAsyncReader(data)
+        val buffered = BufferedRandomAccessReader(
+            reader = fake,
+            blockSize = 16,
+            maxCachedBlocks = 10,
+            prefetchBlocks = 6,
+            knownSize = data.size.toLong(),
+            adaptivePrefetch = true,
+        )
+        try {
+            val probe = ByteArray(4)
+            assertEquals(4, buffered.readAtBlocking(0, probe, 0, 4))
+            assertEquals(listOf(0L to 16), fake.startedRequests)
+
+            // 跳转到尾块探测索引：同样不做投机预读。
+            assertEquals(4, buffered.readAtBlocking(240, probe, 0, 4))
+            assertEquals(listOf(0L to 16, 240L to 16), fake.startedRequests)
+
+            // 回到块 0（命中固定槽，且因刚跳转所以仍不触发预读）。
+            assertEquals(4, buffered.readAtBlocking(4, probe, 0, 4))
+            assertEquals(2, fake.startedRequests.size)
+
+            // 在块 0 内顺序推进到后半块，启动 1 块衔接预读。
+            val half = ByteArray(8)
+            assertEquals(8, buffered.readAtBlocking(8, half, 0, 8))
+            assertEquals(listOf(0L to 16, 240L to 16, 16L to 16), fake.startedRequests)
+
+            // 顺序跨入块 1 (streak=1 -> 1 块预读 -> 块 2)。
+            val block = ByteArray(16)
+            assertEquals(16, buffered.readAtBlocking(16, block, 0, 16))
+            assertTrue(32L to 16 in fake.startedRequests)
+            assertEquals(4, fake.startedRequests.size)
+
+            // 顺序跨入块 2 (streak=2 -> 2 块预读 -> 块 3, 4)。
+            assertEquals(16, buffered.readAtBlocking(32, block, 0, 16))
+            assertTrue(48L to 16 in fake.startedRequests)
+            assertTrue(64L to 16 in fake.startedRequests)
+            assertEquals(6, fake.startedRequests.size)
+
+            // 顺序跨入块 3 (streak=3 -> 4 块预读 -> 块 5, 6, 7)。
+            assertEquals(16, buffered.readAtBlocking(48, block, 0, 16))
+            assertTrue(80L to 16 in fake.startedRequests)
+            assertTrue(96L to 16 in fake.startedRequests)
+            assertTrue(112L to 16 in fake.startedRequests)
+            assertEquals(9, fake.startedRequests.size)
+        } finally {
+            buffered.close()
+        }
+    }
+
+    @Test
+    fun `header and tail blocks stay pinned across LRU eviction`() {
+        val data = ByteArray(64) { (it + 1).toByte() }
+        val fake = RecordingAsyncReader(data)
+        val buffered = BufferedRandomAccessReader(
+            reader = fake,
+            blockSize = 16,
+            maxCachedBlocks = 2,
+            prefetchBlocks = 0,
+            knownSize = data.size.toLong(),
+            adaptivePrefetch = true,
+        )
+        try {
+            val block = ByteArray(16)
+            assertEquals(16, buffered.readAtBlocking(0, block, 0, 16))
+            assertEquals(16, buffered.readAtBlocking(48, block, 0, 16))
+            // 读入两个中间块挤满 maxCachedBlocks = 2 的 LRU 槽位。
+            assertEquals(16, buffered.readAtBlocking(16, block, 0, 16))
+            assertEquals(16, buffered.readAtBlocking(32, block, 0, 16))
+            assertEquals(4, fake.startedRequests.size)
+
+            // 重新读取头块和尾块仍直接命中内存固定槽。
+            assertEquals(16, buffered.readAtBlocking(0, block, 0, 16))
+            assertContentEquals(data.copyOfRange(0, 16), block)
+            assertEquals(16, buffered.readAtBlocking(48, block, 0, 16))
+            assertContentEquals(data.copyOfRange(48, 64), block)
+            assertEquals(4, fake.startedRequests.size)
+        } finally {
+            buffered.close()
+        }
+    }
+
     private class RecordingAsyncReader(
         private val data: ByteArray,
         private val onAwait: (Long) -> Unit = {},

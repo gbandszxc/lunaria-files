@@ -14,17 +14,28 @@ import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 internal fun StreamingMedia.supportsFileDescriptor(): Boolean =
     source is LocalFileSource || item.size != null
 
-internal fun StreamingMedia.openFileDescriptor(context: Context): ParcelFileDescriptor {
+internal fun StreamingMedia.openFileDescriptor(
+    context: Context,
+    sharedReader: SharedMediaReader? = null,
+): ParcelFileDescriptor {
     val local = source as? LocalFileSource
     if (local != null) return local.openReadOnlyDescriptor(item.handle.path)
-    return openProxyFileDescriptor(context, checkNotNull(item.size))
+    return openProxyFileDescriptor(context, checkNotNull(item.size), sharedReader)
 }
 
-private fun StreamingMedia.openProxyFileDescriptor(context: Context, size: Long): ParcelFileDescriptor {
+private fun StreamingMedia.openProxyFileDescriptor(
+    context: Context,
+    size: Long,
+    sharedReader: SharedMediaReader?,
+): ParcelFileDescriptor {
     val thread = HandlerThread("MediaFileDescriptor").apply { start() }
     var opened = false
-    val raw = source.openRandomAccess(item.handle.path, size)
-    val reader = if (source is LocalFileSource) raw else BufferedRandomAccessReader.forStreaming(raw, size)
+    val reader = if (sharedReader != null) {
+        sharedReader.acquireReader()
+    } else {
+        val raw = source.openRandomAccess(item.handle.path, size)
+        if (source is LocalFileSource) raw else BufferedRandomAccessReader.forStreaming(raw, size)
+    }
     try {
         val storage = context.getSystemService(StorageManager::class.java)
         return storage.openProxyFileDescriptor(
@@ -39,7 +50,11 @@ private fun StreamingMedia.openProxyFileDescriptor(context: Context, size: Long)
                 }
 
                 override fun onRelease() {
-                    runCatching { reader.close() }
+                    if (sharedReader != null) {
+                        sharedReader.releaseSource()
+                    } else {
+                        runCatching { reader.close() }
+                    }
                     thread.quitSafely()
                 }
             },
@@ -47,7 +62,11 @@ private fun StreamingMedia.openProxyFileDescriptor(context: Context, size: Long)
         ).also { opened = true }
     } finally {
         if (!opened) {
-            runCatching { reader.close() }
+            if (sharedReader != null) {
+                sharedReader.releaseSource()
+            } else {
+                runCatching { reader.close() }
+            }
             thread.quitSafely()
         }
     }

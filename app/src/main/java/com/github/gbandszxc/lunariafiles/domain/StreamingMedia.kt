@@ -70,6 +70,20 @@ internal class SharedMediaReader(private val media: StreamingMedia) : AutoClosea
         runCatching { toClose?.close() }
     }
 
+    fun closeAsync() {
+        val toClose = synchronized(lock) {
+            if (closed) return
+            closed = true
+            idleCloseFuture?.cancel(false)
+            idleCloseFuture = null
+            activeSources = 0
+            reader.also { reader = null }
+        }
+        if (toClose != null) {
+            closeExecutor.execute { runCatching { toClose.close() } }
+        }
+    }
+
     override fun close() {
         val toClose = synchronized(lock) {
             closed = true
@@ -85,6 +99,9 @@ internal class SharedMediaReader(private val media: StreamingMedia) : AutoClosea
         const val IDLE_CLOSE_SECONDS = 3L
         val idleScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "MediaReaderIdle").apply { isDaemon = true }
+        }
+        val closeExecutor = Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "MediaReaderClose").apply { isDaemon = true }
         }
     }
 }
@@ -147,12 +164,18 @@ class FileSourceDataSource internal constructor(
         if (ownsReader) sharedReader.close()
     }
 
-    class Factory(private val media: StreamingMedia) : DataSource.Factory, AutoCloseable {
-        private val sharedReader = SharedMediaReader(media)
+    class Factory internal constructor(
+        private val media: StreamingMedia,
+        private val sharedReader: SharedMediaReader,
+        private val ownsReader: Boolean = false,
+    ) : DataSource.Factory, AutoCloseable {
+        constructor(media: StreamingMedia) : this(media, SharedMediaReader(media), ownsReader = true)
 
         override fun createDataSource(): DataSource = FileSourceDataSource(media, sharedReader, ownsReader = false)
 
-        override fun close() = sharedReader.close()
+        override fun close() {
+            if (ownsReader) sharedReader.closeAsync()
+        }
     }
 }
 

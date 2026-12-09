@@ -182,12 +182,16 @@ class LocalFileSource internal constructor(private val rootDirectory: File) : Wr
 
 private class LocalRandomAccessReader(private val file: File) : RandomAccessReader {
     private val lock = Any()
-    private var channel: FileChannel? = null
+    @Volatile private var channel: FileChannel? = null
     @Volatile private var closed = false
 
-    private fun ensureChannel(): FileChannel = synchronized(lock) {
+    private fun ensureChannel(): FileChannel {
         check(!closed) { "本地文件读取器已关闭" }
-        channel ?: RandomAccessFile(file, "r").channel.also { channel = it }
+        channel?.let { return it }
+        return synchronized(lock) {
+            check(!closed) { "本地文件读取器已关闭" }
+            channel ?: RandomAccessFile(file, "r").channel.also { channel = it }
+        }
     }
 
     override fun readAtBlocking(offset: Long, target: ByteArray, targetOffset: Int, maxBytes: Int): Int {

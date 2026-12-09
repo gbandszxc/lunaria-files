@@ -28,6 +28,7 @@ internal class BufferedRandomAccessReader(
     private val maxCachedBlocks: Int,
     private val prefetchBlocks: Int,
     private val knownSize: Long? = null,
+    private val adaptivePrefetch: Boolean = false,
 ) : RandomAccessReader {
     init {
         require(blockSize > 0)
@@ -53,6 +54,8 @@ internal class BufferedRandomAccessReader(
     }
 
     private val lock = Any()
+    private val tailBlockIndex: Long? = knownSize?.takeIf { it > 0L }?.let { (it - 1L) / blockSize }
+    private val pinnedBlocks = HashMap<Long, ByteArray>(2)
     private val cache = object : LinkedHashMap<Long, ByteArray>(maxCachedBlocks + 2, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean =
             size > maxCachedBlocks
@@ -60,6 +63,7 @@ internal class BufferedRandomAccessReader(
     private val inFlight = HashMap<Long, PendingBlock>()
     private val asyncReader = reader as? AsyncChunkReader
     private var lastReadBlock = -1L
+    private var sequentialStreak = 0
     @Volatile private var closed = false
 
     override fun readAtBlocking(offset: Long, target: ByteArray, targetOffset: Int, maxBytes: Int): Int {
@@ -73,8 +77,9 @@ internal class BufferedRandomAccessReader(
             knownSize?.let { if (cursor >= it) return total }
             val blockIndex = cursor / blockSize
             val blockStart = blockIndex * blockSize
-            val blockData = getBlockBlocking(blockIndex, blockStart)
             val inBlockOffset = (cursor - blockStart).toInt()
+            val expectedEnd = minOf(blockSize, inBlockOffset + (maxBytes - total))
+            val blockData = getBlockBlocking(blockIndex, blockStart, expectedEnd)
             if (inBlockOffset >= blockData.size) break
             val copyCount = minOf(maxBytes - total, blockData.size - inBlockOffset)
             blockData.copyInto(
@@ -98,28 +103,47 @@ internal class BufferedRandomAccessReader(
         if (read <= 0) ByteArray(0) else if (read == maxBytes) buffer else buffer.copyOf(read)
     }
 
-    private fun getBlockBlocking(blockIndex: Long, blockStart: Long): ByteArray {
+    private fun getBlockBlocking(blockIndex: Long, blockStart: Long, inBlockEnd: Int): ByteArray {
         asyncReader?.ensurePrepared()
         var pending: PendingBlock?
         var shouldFetch = false
         synchronized(lock) {
             if (closed) throw IOException("读取器已关闭")
-            cache[blockIndex]?.let { cached ->
-                val isSequential = blockIndex == lastReadBlock || blockIndex == lastReadBlock + 1L
+            val sameBlock = blockIndex == lastReadBlock
+            val nextBlock = lastReadBlock >= 0L && blockIndex == lastReadBlock + 1L
+            val isJump = if (adaptivePrefetch) {
+                lastReadBlock >= 0L && !sameBlock && !nextBlock
+            } else {
+                lastReadBlock >= 0L && (blockIndex < lastReadBlock || blockIndex > lastReadBlock + prefetchBlocks + 1L)
+            }
+            if (lastReadBlock < 0L || isJump) {
+                sequentialStreak = 0
+            } else if (nextBlock) {
+                sequentialStreak++
+            }
+            val prefetchCount = effectivePrefetchCountLocked(
+                coldStart = lastReadBlock < 0L,
+                sameBlock = sameBlock,
+                isJump = isJump,
+                inBlockEnd = inBlockEnd,
+            )
+
+            (cache[blockIndex] ?: pinnedBlocks[blockIndex])?.let { cached ->
+                val isSequential = sameBlock || nextBlock
                 lastReadBlock = blockIndex
-                if (isSequential) schedulePrefetchLocked(blockIndex)
+                if (isJump) cancelStalePrefetchLocked(blockIndex, prefetchCount)
+                if (isSequential) schedulePrefetchLocked(blockIndex, prefetchCount)
                 return cached
             }
 
-            val isJump = lastReadBlock >= 0L && (blockIndex < lastReadBlock || blockIndex > lastReadBlock + prefetchBlocks + 1L)
             lastReadBlock = blockIndex
-            if (isJump) cancelStalePrefetchLocked(blockIndex)
+            if (isJump) cancelStalePrefetchLocked(blockIndex, prefetchCount)
 
             val existing = inFlight[blockIndex]
             if (existing != null) {
                 pending = existing
                 shouldFetch = existing.claimed.compareAndSet(false, true)
-                schedulePrefetchLocked(blockIndex)
+                schedulePrefetchLocked(blockIndex, prefetchCount)
             } else {
                 val future = asyncReader?.readChunkAsync(blockStart, requestSizeFor(blockStart))
                 val created = PendingBlock(future)
@@ -127,7 +151,7 @@ internal class BufferedRandomAccessReader(
                 inFlight[blockIndex] = created
                 pending = created
                 shouldFetch = true
-                schedulePrefetchLocked(blockIndex)
+                schedulePrefetchLocked(blockIndex, prefetchCount)
             }
         }
 
@@ -150,7 +174,12 @@ internal class BufferedRandomAccessReader(
             val data = targetPending.future?.await() ?: fetchSyncBlock(blockStart)
             synchronized(lock) {
                 if (inFlight[blockIndex] === targetPending) inFlight.remove(blockIndex)
-                if (!closed) cache[blockIndex] = data
+                if (!closed) {
+                    if (blockIndex == 0L || blockIndex == tailBlockIndex) {
+                        pinnedBlocks[blockIndex] = data
+                    }
+                    cache[blockIndex] = data
+                }
             }
             targetPending.complete(data)
             data
@@ -163,23 +192,41 @@ internal class BufferedRandomAccessReader(
         }
     }
 
-    private fun schedulePrefetchLocked(currentBlock: Long) {
+    private fun effectivePrefetchCountLocked(
+        coldStart: Boolean,
+        sameBlock: Boolean,
+        isJump: Boolean,
+        inBlockEnd: Int,
+    ): Int {
+        if (!adaptivePrefetch) return prefetchBlocks
+        if (coldStart || isJump) return 0
+        val target = when {
+            sequentialStreak == 0 -> if (sameBlock && inBlockEnd >= blockSize / 2) 1 else 0
+            sequentialStreak == 1 -> 1
+            sequentialStreak == 2 -> 2
+            sequentialStreak == 3 -> 4
+            else -> prefetchBlocks
+        }
+        return minOf(target, prefetchBlocks)
+    }
+
+    private fun schedulePrefetchLocked(currentBlock: Long, countLimit: Int) {
         val reader = asyncReader ?: return
-        if (closed || prefetchBlocks <= 0) return
+        if (closed || countLimit <= 0) return
         val maxLookahead = maxCachedBlocks - 1
-        val count = minOf(prefetchBlocks, maxLookahead)
+        val count = minOf(countLimit, maxLookahead)
         for (step in 1..count) {
             val nextIndex = currentBlock + step
             val nextStart = nextIndex * blockSize
             if (knownSize != null && nextStart >= knownSize) break
-            if (cache.containsKey(nextIndex) || inFlight.containsKey(nextIndex)) continue
+            if (cache.containsKey(nextIndex) || pinnedBlocks.containsKey(nextIndex) || inFlight.containsKey(nextIndex)) continue
             val future = reader.readChunkAsync(nextStart, requestSizeFor(nextStart)) ?: break
             inFlight[nextIndex] = PendingBlock(future)
         }
     }
 
-    private fun cancelStalePrefetchLocked(targetBlock: Long) {
-        val keepRange = targetBlock..(targetBlock + prefetchBlocks)
+    private fun cancelStalePrefetchLocked(targetBlock: Long, keepDepth: Int) {
+        val keepRange = targetBlock..(targetBlock + keepDepth)
         val iterator = inFlight.entries.iterator()
         while (iterator.hasNext()) {
             val (index, block) = iterator.next()
@@ -214,6 +261,7 @@ internal class BufferedRandomAccessReader(
             pendingToCancel = inFlight.values.toList()
             inFlight.clear()
             cache.clear()
+            pinnedBlocks.clear()
         }
         pendingToCancel.forEach { block ->
             runCatching { block.future?.cancel() }
@@ -224,8 +272,8 @@ internal class BufferedRandomAccessReader(
 
     companion object {
         const val STREAMING_BLOCK_BYTES = 512 * 1024
-        const val STREAMING_CACHED_BLOCKS = 8
-        const val STREAMING_PREFETCH_BLOCKS = 4
+        const val STREAMING_CACHED_BLOCKS = 16
+        const val STREAMING_PREFETCH_BLOCKS = 6
 
         const val METADATA_BLOCK_BYTES = 64 * 1024
         const val METADATA_CACHED_BLOCKS = 12
@@ -238,6 +286,7 @@ internal class BufferedRandomAccessReader(
                 maxCachedBlocks = STREAMING_CACHED_BLOCKS,
                 prefetchBlocks = STREAMING_PREFETCH_BLOCKS,
                 knownSize = knownSize,
+                adaptivePrefetch = true,
             )
 
         fun forMetadata(reader: RandomAccessReader, knownSize: Long? = null): BufferedRandomAccessReader =
