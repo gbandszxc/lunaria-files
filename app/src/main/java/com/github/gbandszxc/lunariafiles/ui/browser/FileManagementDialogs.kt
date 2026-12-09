@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
@@ -75,6 +76,7 @@ internal fun FileActionsDialog(
     description: String? = null,
     icon: ImageVector = TvIcons.Folder,
     selectionCount: Int = 0,
+    width: Dp = 460.dp,
     onDismiss: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
@@ -84,13 +86,14 @@ internal fun FileActionsDialog(
         title = title,
         icon = icon,
         titleMaxLines = 2,
+        width = width,
         titleTrailing = if (selectionCount > 0) {
             { Text("已选 $selectionCount 项", color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1) }
         } else null,
         content = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()).padding(vertical = TvSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(vertical = TvSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
             ) {
                 if (description != null) {
                     Text(
@@ -102,7 +105,7 @@ internal fun FileActionsDialog(
                     )
                 }
                 options.chunked(2).forEachIndexed { row, pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvSpacing.md)) {
                         pair.forEachIndexed { column, action ->
                             TvMenuItem(
                                 icon = action.icon,

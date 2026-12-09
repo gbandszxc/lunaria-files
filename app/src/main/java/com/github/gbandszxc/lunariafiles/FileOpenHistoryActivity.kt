@@ -292,6 +292,8 @@ internal fun FileOpenHistoryScreen(
             options = actions,
             description = locationText,
             icon = entryIcon,
+            // 长文件名与长来源路径并排展示，比浏览器文件操作弹窗更宽以避免过度拥挤。
+            width = 500.dp,
             onDismiss = { contextMenuEntry = null },
         )
     }
