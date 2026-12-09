@@ -24,7 +24,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 data class StreamingMedia(val source: FileSource, val item: FileItem) {
-    val uri: Uri = "lunariafiles://media/${Uri.encode(item.name)}".toUri()
+    val uri: Uri by lazy { "lunariafiles://media/${Uri.encode(item.name)}".toUri() }
 }
 
 data class TimedTextCue(val startMs: Long, val endMs: Long, val text: String)

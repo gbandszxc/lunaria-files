@@ -58,23 +58,31 @@ internal fun VideoDecoderPreference.decoderOrder(media: StreamingMedia): List<Vi
     }
 }
 
+internal fun nextDecoderIndexAfterError(
+    decoders: List<VideoDecoder>,
+    currentIndex: Int,
+    isContainerParseError: Boolean,
+): Int {
+    val next = currentIndex + 1
+    if (next !in decoders.indices) return next
+    if (isContainerParseError) {
+        val mpvIndex = decoders.indexOfFirst { it == VideoDecoder.Mpv }
+        if (mpvIndex > currentIndex) return mpvIndex
+    }
+    return next
+}
+
 @OptIn(UnstableApi::class)
 internal fun nextDecoderIndexAfterError(
     decoders: List<VideoDecoder>,
     currentIndex: Int,
     error: PlaybackException?,
 ): Int {
-    val next = currentIndex + 1
-    if (next !in decoders.indices) return next
-    if (error is ExoPlaybackException &&
+    val isContainerError = error is ExoPlaybackException &&
         error.type == ExoPlaybackException.TYPE_SOURCE &&
         (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
-    ) {
-        val mpvIndex = decoders.indexOfFirst { it == VideoDecoder.Mpv }
-        if (mpvIndex > currentIndex) return mpvIndex
-    }
-    return next
+    return nextDecoderIndexAfterError(decoders, currentIndex, isContainerError)
 }
 
 private fun videoTargetBufferBytes(context: Context, isLocal: Boolean): Int {

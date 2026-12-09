@@ -149,7 +149,9 @@ internal class VideoSeekCoordinator(
         if (total <= 0L || !backend.isSeekable) return
 
         val now = clockMs()
-        val hasActiveWindow = activeTargetMs != null && (now - lastStepAtMs) <= BURST_WINDOW_MS
+        val hasActiveWindow = activeTargetMs != null &&
+            lastStepAtMs != Long.MIN_VALUE &&
+            (now - lastStepAtMs) <= BURST_WINDOW_MS
         if (!hasActiveWindow) {
             originPositionMs = backend.currentPositionMs.coerceIn(0L, total)
         }
@@ -171,7 +173,7 @@ internal class VideoSeekCoordinator(
                 scrubbing = true
                 backend.setScrubbing(true)
             }
-            if (now - lastScrubSeekAtMs >= SCRUB_THROTTLE_MS) {
+            if (lastScrubSeekAtMs == Long.MIN_VALUE || now - lastScrubSeekAtMs >= SCRUB_THROTTLE_MS) {
                 lastScrubSeekAtMs = now
                 backend.scrubTo(target)
             }
