@@ -350,7 +350,8 @@ private fun SettingsScreen(
                         onClick = { section = SettingsSection.Credits },
                     )
                 }
-                // 底部返回 dock：四周 4dp 内缩，药丸圆角与面板外圆角同心（18 - 4 = 14）。
+                // 底部返回 dock：四周 4dp 内缩，药丸圆角与面板外圆角同心（18 - 4 = 14）；
+                // 内容缩进 20dp（4 + 20 = 24）让图标与文字对齐上方导航项的图标列。
                 Spacer(Modifier.height(TvSpacing.sm))
                 SettingsMenuItem(
                     icon = TvIcons.ArrowLeft,
@@ -360,6 +361,7 @@ private fun SettingsScreen(
                     idleTint = TvColors.GlassPill,
                     idleRimColor = TvColors.OutlineVariant,
                     idleRimWidth = 0.75.dp,
+                    contentPadding = TvSpacing.xl,
                     modifier = Modifier.padding(start = TvSpacing.xs, end = TvSpacing.xs, bottom = TvSpacing.xs),
                     onClick = onClose,
                 )
@@ -533,6 +535,7 @@ private fun SettingsMenuItem(
     idleTint: Color = Color.Transparent,
     idleRimColor: Color? = null,
     idleRimWidth: Dp = 0.dp,
+    contentPadding: Dp = TvSpacing.md,
     onClick: () -> Unit,
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
@@ -581,7 +584,7 @@ private fun SettingsMenuItem(
                     onClick()
                 },
             )
-            .padding(horizontal = TvSpacing.md),
+            .padding(horizontal = contentPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
