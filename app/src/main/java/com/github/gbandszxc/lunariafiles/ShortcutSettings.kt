@@ -659,10 +659,12 @@ private fun ShortcutEditDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text("默认按键", color = TvColors.TextSecondary, style = TvType.meta)
-                            Text(
+                            // 与「当前按键」共用键帽徽章，保证两行键值右缘对齐。
+                            ShortcutKeyBadge(
                                 text = shortcutKeyLabel(action.defaultKeyCode),
-                                color = TvColors.TextPrimary,
-                                style = TvType.meta,
+                                customized = false,
+                                bound = true,
+                                onLightSurface = false,
                             )
                         }
                         if (action.defaultAliasKeyCode != null) {
