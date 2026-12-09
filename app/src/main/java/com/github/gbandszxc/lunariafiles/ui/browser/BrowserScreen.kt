@@ -95,6 +95,8 @@ import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.isAndroidPackage
 import com.github.gbandszxc.lunariafiles.data.isArchive
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.Formatters
 import com.github.gbandszxc.lunariafiles.shouldNavigateUp
@@ -105,9 +107,10 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvMetaRow
 import com.github.gbandszxc.lunariafiles.ui.components.TvSkeleton
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
-import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
+import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
 import com.github.gbandszxc.lunariafiles.ui.main.MainFocusNavigation
+import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvControlShape
@@ -933,6 +936,7 @@ private fun BrowserList(
             .focusRestorer()
             .focusGroup()
             .browserPageKeyShortcuts(
+                shortcuts = LocalAppShortcuts.current,
                 totalItems = totalItems,
                 focusedPosition = focusedPosition,
                 pageStep = { listState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1) },
@@ -1110,6 +1114,7 @@ private fun BrowserGrid(
                 .focusRestorer()
                 .focusGroup()
                 .browserPageKeyShortcuts(
+                    shortcuts = LocalAppShortcuts.current,
                     totalItems = totalItems,
                     focusedPosition = focusedPosition,
                     pageStep = {
@@ -1268,6 +1273,7 @@ private fun BrowserJumpEffects(
 }
 
 private fun Modifier.browserPageKeyShortcuts(
+    shortcuts: ShortcutBindings,
     totalItems: Int,
     focusedPosition: Int,
     pageStep: () -> Int,
@@ -1275,17 +1281,18 @@ private fun Modifier.browserPageKeyShortcuts(
     onRequestJump: (Int) -> Unit,
 ): Modifier = onPreviewKeyEvent { event ->
     if (event.type != KeyEventType.KeyDown || totalItems <= 0) return@onPreviewKeyEvent false
-    when (event.key) {
-        Key.MoveHome -> {
+    val keyCode = event.nativeKeyEvent.keyCode
+    when {
+        shortcuts.matches(ShortcutAction.BrowserHome, keyCode) -> {
             onRequestScrollToTop()
             true
         }
-        Key.PageUp, Key.ChannelUp -> {
+        shortcuts.matches(ShortcutAction.BrowserPageUp, keyCode) -> {
             val step = pageStep().coerceAtLeast(1)
             onRequestJump((focusedPosition - step).coerceAtLeast(0))
             true
         }
-        Key.PageDown, Key.ChannelDown -> {
+        shortcuts.matches(ShortcutAction.BrowserPageDown, keyCode) -> {
             val step = pageStep().coerceAtLeast(1)
             onRequestJump((focusedPosition + step).coerceAtMost(totalItems - 1))
             true
@@ -1342,10 +1349,11 @@ private fun FileRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    val shortcuts = LocalAppShortcuts.current
     FocusPillRow(
         modifier = Modifier.fillMaxWidth().then(focusModifier)
             .semantics { this.selected = selected }
-            .onTvMenuKey(onLongClick),
+            .onShortcutKey(shortcuts.keyCode(ShortcutAction.BrowserMenu), onLongClick),
         initiallyFocused = initiallyFocused,
         onInitialFocus = onInitialFocus,
         onFocus = onFocus,
@@ -1532,10 +1540,11 @@ private fun FileTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    val shortcuts = LocalAppShortcuts.current
     FocusPosterTile(
         modifier = Modifier.fillMaxWidth().then(focusModifier)
             .semantics { this.selected = selected }
-            .onTvMenuKey(onLongClick),
+            .onShortcutKey(shortcuts.keyCode(ShortcutAction.BrowserMenu), onLongClick),
         initiallyFocused = initiallyFocused,
         onInitialFocus = onInitialFocus,
         onFocus = onFocus,

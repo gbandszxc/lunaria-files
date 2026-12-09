@@ -1,5 +1,6 @@
 package com.github.gbandszxc.lunariafiles.data.persistence
 
+import android.view.KeyEvent
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -181,5 +182,68 @@ class AppDatabaseTest {
         assertNotEquals(info.password, stored.encryptedPassword)
         assertTrue(stored.encryptedPassword.startsWith("v1:"))
         assertEquals(info, repository.all.first().single())
+    }
+
+    @Test
+    fun shortcut_settings_persist_handle_same_scope_conflicts_and_reset_atomically() = runBlocking {
+        val shortcuts = ShortcutSettingsRepository(database)
+        val snapshot = AppPreferencesSnapshotRepository(database)
+        database.appPreferenceDao().put(AppPreferenceEntity(DisplaySettingsRepository.FONT_SCALE_KEY, "1.15"))
+
+        assertEquals(ShortcutBindings.Default, shortcuts.bindings.first())
+        assertEquals(ShortcutBindings.Default, snapshot.startupPreferences.first().shortcuts)
+
+        assertEquals(
+            ShortcutBindResult.Saved,
+            shortcuts.bind(ShortcutAction.BrowserMenu, KeyEvent.KEYCODE_F3),
+        )
+        assertEquals(KeyEvent.KEYCODE_F3, snapshot.startupPreferences.first().shortcuts.keyCode(ShortcutAction.BrowserMenu))
+
+        // 同作用域冲突且双方均允许互换时支持事务性互换
+        val rejectBrowser = shortcuts.bind(ShortcutAction.BrowserHome, KeyEvent.KEYCODE_F3, ShortcutConflictResolution.Reject)
+        assertEquals(ShortcutBindResult.Conflict(ShortcutAction.BrowserMenu, canSwap = true), rejectBrowser)
+        assertEquals(
+            ShortcutBindResult.Saved,
+            shortcuts.bind(ShortcutAction.BrowserHome, KeyEvent.KEYCODE_F3, ShortcutConflictResolution.Swap),
+        )
+        val afterSwap = shortcuts.bindings.first()
+        assertEquals(KeyEvent.KEYCODE_F3, afterSwap.keyCode(ShortcutAction.BrowserHome))
+        assertEquals(KeyEvent.KEYCODE_MOVE_HOME, afterSwap.keyCode(ShortcutAction.BrowserMenu))
+
+        // 不可接收方向键的目标发生冲突时不允许互换，仅支持覆盖并清空原绑定
+        val rejectVideo = shortcuts.bind(ShortcutAction.VideoScreenshot, KeyEvent.KEYCODE_MENU, ShortcutConflictResolution.Reject)
+        assertEquals(ShortcutBindResult.Conflict(ShortcutAction.VideoEpisodes, canSwap = false), rejectVideo)
+        assertEquals(
+            ShortcutBindResult.Conflict(ShortcutAction.VideoEpisodes, canSwap = false),
+            shortcuts.bind(ShortcutAction.VideoScreenshot, KeyEvent.KEYCODE_MENU, ShortcutConflictResolution.Swap),
+        )
+        assertEquals(
+            ShortcutBindResult.Saved,
+            shortcuts.bind(ShortcutAction.VideoScreenshot, KeyEvent.KEYCODE_MENU, ShortcutConflictResolution.ReplaceAndClearConflict),
+        )
+        val afterReplace = shortcuts.bindings.first()
+        assertEquals(KeyEvent.KEYCODE_MENU, afterReplace.keyCode(ShortcutAction.VideoScreenshot))
+        assertNull(afterReplace.keyCode(ShortcutAction.VideoEpisodes))
+
+        // 恢复默认时若原默认键已被占用，同样先报告冲突再通过覆盖清理冲突方
+        assertEquals(
+            ShortcutBindResult.Conflict(ShortcutAction.VideoScreenshot, canSwap = false),
+            shortcuts.reset(ShortcutAction.VideoEpisodes, ShortcutConflictResolution.Reject),
+        )
+        assertEquals(
+            ShortcutBindResult.Saved,
+            shortcuts.reset(ShortcutAction.VideoEpisodes, ShortcutConflictResolution.ReplaceAndClearConflict),
+        )
+        val afterEpisodeReset = shortcuts.bindings.first()
+        assertEquals(KeyEvent.KEYCODE_MENU, afterEpisodeReset.keyCode(ShortcutAction.VideoEpisodes))
+        assertNull(afterEpisodeReset.keyCode(ShortcutAction.VideoScreenshot))
+
+        shortcuts.clear(ShortcutAction.BrowserHome)
+        assertNull(shortcuts.bindings.first().keyCode(ShortcutAction.BrowserHome))
+
+        // 全部恢复默认仅删除 shortcut: 前缀行，保留其他应用偏好
+        shortcuts.resetAll()
+        assertEquals(ShortcutBindings.Default, shortcuts.bindings.first())
+        assertEquals(1.15f, snapshot.startupPreferences.first().fontScale, 0.001f)
     }
 }

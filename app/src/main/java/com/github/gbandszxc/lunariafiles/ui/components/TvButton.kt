@@ -66,6 +66,8 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
+import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvFocusStyle
@@ -478,6 +480,7 @@ fun Modifier.tvClickable(
     val currentOnTouchClick = rememberUpdatedState(onTouchClick ?: onClick)
     val currentOnKeyPressChange = rememberUpdatedState(onKeyPressChange)
     val longPressTimeoutMillis = LocalViewConfiguration.current.longPressTimeoutMillis
+    val shortcuts = LocalAppShortcuts.current
 
     return this
         .then(
@@ -486,7 +489,7 @@ fun Modifier.tvClickable(
                     val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                     val onLongPress = currentOnLongClick.value
                     when {
-                        event.key == Key.Menu && onLongPress != null -> {
+                        shortcuts.matches(ShortcutAction.BrowserMenu, event.nativeKeyEvent.keyCode) && onLongPress != null -> {
                             if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onLongPress()
                             true
                         }
@@ -525,9 +528,15 @@ fun Modifier.tvClickable(
         )
 }
 
-internal fun Modifier.onTvMenuKey(onMenu: () -> Unit): Modifier = onKeyEvent { event ->
-    if (event.key != Key.Menu) return@onKeyEvent false
-    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onMenu()
+internal fun Modifier.onTvMenuKey(onMenu: () -> Unit): Modifier =
+    onShortcutKey(android.view.KeyEvent.KEYCODE_MENU, onMenu)
+
+internal fun Modifier.onShortcutKey(
+    keyCode: Int?,
+    onTrigger: () -> Unit,
+): Modifier = onKeyEvent { event ->
+    if (keyCode == null || event.nativeKeyEvent.keyCode != keyCode) return@onKeyEvent false
+    if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onTrigger()
     true
 }
 

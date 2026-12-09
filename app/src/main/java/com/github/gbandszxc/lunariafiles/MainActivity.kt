@@ -26,6 +26,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -70,6 +71,7 @@ import com.github.gbandszxc.lunariafiles.ui.preview.AudioPreview
 import com.github.gbandszxc.lunariafiles.ui.preview.ImageViewer
 import com.github.gbandszxc.lunariafiles.ui.preview.TextPreview
 import com.github.gbandszxc.lunariafiles.ui.preview.VideoPreview
+import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.TvDisplayScale
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
@@ -175,6 +177,7 @@ class MainActivity : ComponentActivity() {
                 }
                 // 持久化比例到位前只显示主题底色，避免首帧按 100% 组合后再缩放。
                 TvDisplayScale(fontScale = state.fontScale) {
+                    CompositionLocalProvider(LocalAppShortcuts provides state.shortcuts) {
                     BackHandler(onBack = viewModel::goBack)
                     val hint = rememberTvHintState()
                     rememberUpdateCheck(hint, checkOnLaunch = savedInstanceState == null)
@@ -373,6 +376,7 @@ class MainActivity : ComponentActivity() {
                                 .padding(bottom = 24.dp)
                                 .zIndex(10f),
                         )
+                    }
                     }
                 }
             }

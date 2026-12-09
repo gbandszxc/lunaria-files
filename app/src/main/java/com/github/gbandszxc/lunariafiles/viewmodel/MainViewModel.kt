@@ -20,6 +20,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsReposit
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.data.persistence.VideoPlaybackPositionRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
@@ -145,6 +146,7 @@ data class MainUiState(
     val seekStepSeconds: Int = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS,
     val videoDecoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
     val rememberVideoPosition: Boolean = true,
+    val shortcuts: ShortcutBindings = ShortcutBindings.Default,
 )
 
 internal fun filterAndSortBrowserItems(
@@ -421,6 +423,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         seekStepSeconds = settings.seekStepSeconds,
                         videoDecoderPreference = settings.videoDecoderPreference,
                         rememberVideoPosition = settings.rememberVideoPosition,
+                        shortcuts = settings.shortcuts,
                     )
                 }
             }

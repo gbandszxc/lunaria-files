@@ -82,11 +82,17 @@ interface AppPreferenceDao {
     @Query("SELECT * FROM app_preferences")
     fun observeAll(): Flow<List<AppPreferenceEntity>>
 
+    @Query("SELECT * FROM app_preferences")
+    suspend fun all(): List<AppPreferenceEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(preference: AppPreferenceEntity)
 
     @Query("DELETE FROM app_preferences WHERE key = :key AND (:prefix IS NULL OR instr(value, :prefix) = 1)")
     suspend fun delete(key: String, prefix: String? = null)
+
+    @Query("DELETE FROM app_preferences WHERE instr(key, :prefix) = 1")
+    suspend fun deleteByKeyPrefix(prefix: String)
 }
 
 @Dao
@@ -299,6 +305,7 @@ internal data class StartupPreferencesSnapshot(
     val seekStepSeconds: Int,
     val videoDecoderPreference: VideoDecoderPreference,
     val rememberVideoPosition: Boolean,
+    val shortcuts: ShortcutBindings = ShortcutBindings.Default,
 )
 
 internal class AppPreferencesSnapshotRepository internal constructor(database: AppDatabase) {
@@ -313,6 +320,7 @@ internal class AppPreferencesSnapshotRepository internal constructor(database: A
             seekStepSeconds = PlaybackSettingsRepository.parseSeekStepSeconds(values[PlaybackSettingsRepository.SEEK_STEP_KEY]),
             videoDecoderPreference = PlaybackSettingsRepository.parseVideoDecoderPreference(values[PlaybackSettingsRepository.VIDEO_DECODER_KEY]),
             rememberVideoPosition = values[PlaybackSettingsRepository.REMEMBER_VIDEO_POSITION_KEY] != "false",
+            shortcuts = ShortcutSettingsRepository.parseBindings(values),
         )
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 }

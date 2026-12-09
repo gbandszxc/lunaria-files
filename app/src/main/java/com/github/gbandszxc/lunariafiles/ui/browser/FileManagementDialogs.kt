@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.persistence.RecycledFile
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
@@ -53,8 +54,9 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
 import com.github.gbandszxc.lunariafiles.ui.components.TvProgressBar
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.components.TvTextField
-import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
+import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
 import com.github.gbandszxc.lunariafiles.ui.main.MainFocusNavigation
+import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
@@ -325,6 +327,7 @@ internal fun RecycleBinScreen(
     var menu by remember { mutableStateOf<RecycledFile?>(null) }
     var confirmation by remember { mutableStateOf<FileConfirmation?>(null) }
     val dateFormat = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+    val shortcuts = LocalAppShortcuts.current
     SideEffect {
         navigation.contentAvailable = entries.isNotEmpty() && !loading
         navigation.canNavigateUp = false
@@ -366,7 +369,7 @@ internal fun RecycleBinScreen(
                         modifier = Modifier
                             .focusProperties { if (index == 0) up = navigation.back }
                             .onFocusChanged { if (it.isFocused) navigation.focusContent() }
-                            .onTvMenuKey { menu = entry },
+                            .onShortcutKey(shortcuts.keyCode(ShortcutAction.BrowserMenu)) { menu = entry },
                         onClick = { menu = entry },
                     )
                 }

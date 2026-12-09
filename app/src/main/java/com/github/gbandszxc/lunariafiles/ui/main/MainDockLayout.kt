@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.displayTarget
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
@@ -72,8 +73,9 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvMenu
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
 import com.github.gbandszxc.lunariafiles.ui.components.TvSegmentedOption
 import com.github.gbandszxc.lunariafiles.ui.components.TvSegmentedPill
-import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
+import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
+import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvControlShape
@@ -228,10 +230,11 @@ internal fun MainDockLayout(
             navigation.canNavigateUp = false
         }
     }
+    val shortcuts = LocalAppShortcuts.current
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .onTvMenuKey { showQuickActions = true }
+            .onShortcutKey(shortcuts.keyCode(ShortcutAction.BrowserMenu)) { showQuickActions = true }
             .testTag("main-layout")
             .tvBackdrop()
             .padding(horizontal = TvSpacing.xl, vertical = 14.dp),
@@ -290,7 +293,8 @@ internal fun MainDockLayout(
         val firstActionFocus = remember { FocusRequester() }
         val firstAction = if (showNetworkHub) onConnections else onRefresh
         TvMenu(expanded = true, onDismissRequest = { showQuickActions = false },
-            modifier = Modifier.onTvMenuKey { showQuickActions = false }) {
+            toggleKeyCode = shortcuts.keyCode(ShortcutAction.BrowserMenu),
+            modifier = Modifier.onShortcutKey(shortcuts.keyCode(ShortcutAction.BrowserMenu)) { showQuickActions = false }) {
             LaunchedEffect(Unit) { firstActionFocus.requestFocus() }
             TvMenuItem(
                 icon = if (showNetworkHub) TvIcons.Settings else TvIcons.RefreshCw,

@@ -137,6 +137,8 @@ import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.VideoScreenshotSettings
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
 import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
@@ -158,9 +160,10 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvMenu
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
 import com.github.gbandszxc.lunariafiles.ui.components.TvSeekBar
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
-import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
+import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
+import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvModalBlurController
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
@@ -393,20 +396,22 @@ fun ImageViewer(
     BackHandler(enabled = showInfoDialog || controlsVisible) {
         if (showInfoDialog) showInfoDialog = false else controlsVisible = false
     }
+    val shortcuts = LocalAppShortcuts.current
     Box(
         Modifier.fillMaxSize().background(Color.Black)
-            .onTvMenuKey { if (state.image != null) showInfoDialog = true }
+            .onShortcutKey(shortcuts.keyCode(ShortcutAction.ImageInfo)) { if (state.image != null) showInfoDialog = true }
             .focusRequester(viewerFocusRequester)
             .onPreviewKeyEvent { event ->
                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+                val keyCode = event.nativeKeyEvent.keyCode
                 when {
                     event.type == KeyEventType.KeyUp && isOk && !controlsVisible && !loadFailed -> { controlsVisible = true; true }
                     event.type == KeyEventType.KeyDown && isOk && !controlsVisible && !loadFailed -> true
-                    event.type == KeyEventType.KeyDown && !controlsVisible && event.key == Key.DirectionLeft -> {
+                    event.type == KeyEventType.KeyDown && !controlsVisible && shortcuts.matches(ShortcutAction.ImagePrevious, keyCode) -> {
                         onPrevious()
                         true
                     }
-                    event.type == KeyEventType.KeyDown && !controlsVisible && event.key == Key.DirectionRight -> {
+                    event.type == KeyEventType.KeyDown && !controlsVisible && shortcuts.matches(ShortcutAction.ImageNext, keyCode) -> {
                         onNext()
                         true
                     }
@@ -647,6 +652,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
     var bodyFocused by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     val textInfoFocus = remember { FocusRequester() }
+    val shortcuts = LocalAppShortcuts.current
     BackHandler(enabled = showInfoDialog) { showInfoDialog = false }
     LaunchedEffect(state.loading, state.error) {
         if (state.loading) return@LaunchedEffect
@@ -655,7 +661,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .onTvMenuKey { showInfoDialog = true }
+            .onShortcutKey(shortcuts.keyCode(ShortcutAction.TextInfo)) { showInfoDialog = true }
             .tvBackdrop()
             .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.md),
     ) {
@@ -716,9 +722,10 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         if (!bodyFocused) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.PageUp, Key.DirectionLeft -> { page = (currentPage - 1).coerceAtLeast(0); true }
-                            Key.PageDown, Key.DirectionRight -> { page = (currentPage + 1).coerceAtMost(pages.lastIndex); true }
+                        val keyCode = event.nativeKeyEvent.keyCode
+                        when {
+                            shortcuts.matches(ShortcutAction.TextPageUp, keyCode) -> { page = (currentPage - 1).coerceAtLeast(0); true }
+                            shortcuts.matches(ShortcutAction.TextPageDown, keyCode) -> { page = (currentPage + 1).coerceAtMost(pages.lastIndex); true }
                             else -> false
                         }
                     }
@@ -956,8 +963,9 @@ internal fun VideoPreviewHost(
         showEpisodes = true
     }
 
+    val shortcuts = LocalAppShortcuts.current
     BackHandler(onBack = ::confirmExit)
-    Box(Modifier.fillMaxSize().onTvMenuKey(::openEpisodes)) {
+    Box(Modifier.fillMaxSize().onShortcutKey(shortcuts.keyCode(ShortcutAction.VideoEpisodes), ::openEpisodes)) {
         when {
             state.loading -> Box(
                 Modifier.fillMaxSize().background(Color.Black).focusRequester(loadingFocus).focusable(),
@@ -1018,7 +1026,14 @@ internal fun VideoPreviewHost(
         TvHintHost(hint, Modifier.align(Alignment.BottomCenter).padding(bottom = TvSpacing.xxl))
     }
     if (showEpisodes) {
-        MediaQueueMenu("选集", videos, selectedPath, TvIcons.Film, onDismiss = { showEpisodes = false }) { item ->
+        MediaQueueMenu(
+            title = "选集",
+            entries = videos,
+            selectedPath = selectedPath,
+            itemIcon = TvIcons.Film,
+            onDismiss = { showEpisodes = false },
+            toggleKeyCode = shortcuts.keyCode(ShortcutAction.VideoEpisodes),
+        ) { item ->
             showEpisodes = false
             if (item.handle.path != selectedPath) onSelect(item)
         }
@@ -1032,13 +1047,20 @@ internal fun MediaQueueMenu(
     selectedPath: String,
     itemIcon: ImageVector,
     onDismiss: () -> Unit,
+    toggleKeyCode: Int? = android.view.KeyEvent.KEYCODE_MENU,
     onSelect: (FileItem) -> Unit,
 ) {
     val currentIndex = entries.indexOfFirst { it.handle.path == selectedPath }
     val initialFocusIndex = currentIndex.coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialFocusIndex)
     val initialFocus = remember { FocusRequester() }
-    TvMenu(expanded = true, onDismissRequest = onDismiss, width = 340.dp, slideFromStart = true) {
+    TvMenu(
+        expanded = true,
+        onDismissRequest = onDismiss,
+        width = 340.dp,
+        slideFromStart = true,
+        toggleKeyCode = toggleKeyCode,
+    ) {
         Text(
             text = title,
             modifier = Modifier.padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
@@ -1192,6 +1214,7 @@ private fun VideoPlayer(
     val density = LocalDensity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val blurController = LocalTvModalBlurController.current
+    val shortcuts = LocalAppShortcuts.current
     // 防止视频播放页弹出文件信息窗时 SurfaceView 与根 RenderEffect.blur 合成闪黑
     DisposableEffect(blurController) {
         blurController?.suspendBlur = true
@@ -1671,17 +1694,24 @@ private fun VideoPlayer(
             .focusRequester(playerFocus)
             .onPreviewKeyEvent { event ->
                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+                val keyCode = event.nativeKeyEvent.keyCode
                 when {
                     event.key == Key.Back -> {
                         // 系统返回回调可能晚于紧接着按下的方向键。
                         if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) leavePlayback()
                         true
                     }
-                    !controlsVisible && (event.key == Key.DirectionUp || event.key == Key.DirectionDown) -> {
+                    !controlsVisible && shortcuts.matches(ShortcutAction.VideoScreenshot, keyCode) -> {
                         if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
                             resumePromptDismissed = true
-                            if (event.key == Key.DirectionDown) takeScreenshot()
-                            else if (player.playWhenReady) player.pause() else player.play()
+                            takeScreenshot()
+                        }
+                        true
+                    }
+                    !controlsVisible && shortcuts.matches(ShortcutAction.VideoPlayPause, keyCode) -> {
+                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                            resumePromptDismissed = true
+                            if (player.playWhenReady) player.pause() else player.play()
                         }
                         true
                     }
@@ -1696,7 +1726,7 @@ private fun VideoPlayer(
                         true
                     }
                     event.type == KeyEventType.KeyDown && isOk && !controlsVisible -> true
-                    !controlsVisible -> player.handleVideoSeekKey(event, seekStepSeconds).also {
+                    !controlsVisible -> player.handleVideoSeekKey(event, seekStepSeconds, shortcuts).also {
                         if (it) resumePromptDismissed = true
                     }
                     else -> false
@@ -2213,6 +2243,7 @@ private fun MediaControls(
     lastControlsButton: MutableState<FocusRequester>,
 ) {
     val stepMs = seekStepSeconds * 1000L
+    val shortcuts = LocalAppShortcuts.current
     val rewind = { player.seekVideoBy(-stepMs) }
     val forward = { player.seekVideoBy(stepMs) }
     Column(
@@ -2344,7 +2375,7 @@ private fun MediaControls(
                                 true
                             }
                             Key.DirectionDown -> true
-                            else -> player.handleVideoSeekKey(event, seekStepSeconds)
+                            else -> player.handleVideoSeekKey(event, seekStepSeconds, shortcuts)
                         }
                     },
             )
@@ -2354,11 +2385,16 @@ private fun MediaControls(
     }
 }
 
-private fun Player.handleVideoSeekKey(event: KeyEvent, stepSeconds: Int): Boolean {
+private fun Player.handleVideoSeekKey(
+    event: KeyEvent,
+    stepSeconds: Int,
+    shortcuts: ShortcutBindings,
+): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
-    val direction = when (event.key) {
-        Key.DirectionLeft -> -1
-        Key.DirectionRight -> 1
+    val keyCode = event.nativeKeyEvent.keyCode
+    val direction = when {
+        shortcuts.matches(ShortcutAction.VideoRewind, keyCode) -> -1
+        shortcuts.matches(ShortcutAction.VideoFastForward, keyCode) -> 1
         else -> return false
     }
     val nativeEvent = event.nativeKeyEvent

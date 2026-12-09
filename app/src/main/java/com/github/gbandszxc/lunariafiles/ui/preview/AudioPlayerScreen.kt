@@ -73,17 +73,19 @@ import coil3.size.Scale
 import coil3.size.Size
 import coil3.transform.Transformation
 import com.github.gbandszxc.lunariafiles.data.FileItem
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
-import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
+import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvChip
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvSeekBar
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
+import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvFileKindColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvFocusStyle
@@ -171,8 +173,9 @@ fun AudioPreview(
     BackHandler(enabled = showInfoDialog) { showInfoDialog = false }
     BackHandler(enabled = overlay == AudioOverlay.Cover) { closeOverlay(coverFocus) }
     BackHandler(enabled = overlay == AudioOverlay.Lyrics) { closeOverlay(lyricsButtonFocus) }
+    val shortcuts = LocalAppShortcuts.current
 
-    Box(Modifier.fillMaxSize().onTvMenuKey {
+    Box(Modifier.fillMaxSize().onShortcutKey(shortcuts.keyCode(ShortcutAction.AudioQueue)) {
         if (canOpenQueue && overlay == AudioOverlay.None) showQueue = true
     }.tvBackdrop()) {
         if (overlay == AudioOverlay.None) AudioAmbient(ambientArtwork)
@@ -252,7 +255,14 @@ fun AudioPreview(
     }
 
     if (showQueue && canOpenQueue) {
-        MediaQueueMenu("选曲", tracks, selectedPath, TvIcons.Music, onDismiss = { showQueue = false }) { item ->
+        MediaQueueMenu(
+            title = "选曲",
+            entries = tracks,
+            selectedPath = selectedPath,
+            itemIcon = TvIcons.Music,
+            onDismiss = { showQueue = false },
+            toggleKeyCode = shortcuts.keyCode(ShortcutAction.AudioQueue),
+        ) { item ->
             showQueue = false
             if (item.handle.path != selectedPath) onSelectTrack(item)
         }

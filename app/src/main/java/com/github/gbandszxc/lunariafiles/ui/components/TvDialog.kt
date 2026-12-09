@@ -2,6 +2,7 @@ package com.github.gbandszxc.lunariafiles.ui.components
 
 import android.graphics.Color as AndroidColor
 import android.graphics.drawable.ColorDrawable
+import android.view.KeyEvent as AndroidKeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
@@ -126,6 +127,7 @@ fun TvMenu(
     modifier: Modifier = Modifier,
     width: Dp = 268.dp,
     slideFromStart: Boolean = false,
+    toggleKeyCode: Int? = AndroidKeyEvent.KEYCODE_MENU,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
@@ -164,7 +166,7 @@ fun TvMenu(
                 animationSpec = TvMotion.panelSpring(motionEnabled),
                 label = "tv-menu-panel",
             )
-            Box(Modifier.fillMaxSize().onTvMenuKey(onDismissRequest)) {
+            Box(Modifier.fillMaxSize().onShortcutKey(toggleKeyCode, onDismissRequest)) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()

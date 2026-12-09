@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
+
+/** 全局快捷键绑定，由首页持久层状态同步提供，预览与浏览页通过此 CompositionLocal 即时生效。 */
+val LocalAppShortcuts = compositionLocalOf { ShortcutBindings.Default }
 
 /** 全局动效开关：系统关闭动画（或测试强制）时为 false，所有时长应归零。 */
 val LocalTvMotionEnabled = staticCompositionLocalOf { true }

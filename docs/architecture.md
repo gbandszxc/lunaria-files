@@ -34,6 +34,7 @@ Application
 └── SettingsActivity
     ├── DisplaySettingsRepository
     ├── PlaybackSettingsRepository
+    ├── ShortcutSettingsRepository
     ├── FileOpenHistoryRepository
     └── CacheRepository
 ```
@@ -50,7 +51,7 @@ Application
 | 表 | 用途 |
 | --- | --- |
 | `smb_connections` | SMB 连接配置 |
-| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级、记忆播放位置开关、截图字幕、格式与保存位置等） |
+| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级、记忆播放位置开关、截图字幕、格式与保存位置、`shortcut:` 前缀自定义快捷键等） |
 | `browser_locations` | 每个本机 / SMB 来源的最近目录与访问时间 |
 | `browser_focus_anchors` | 每级目录最后进入的子目录，用于恢复 D-pad 焦点 |
 | `file_open_history` | 最近 200 条文件打开事件，包含来源、路径、类别与时间 |
@@ -69,6 +70,7 @@ Application
 - 视频解码优先级由 `PlaybackSettingsRepository` 读写。缺失或无法识别的值默认优先硬解，复用 `AppPreferenceEntity` 与 `AppPreferenceDao`，无需迁移。
 - 记忆播放位置开关同样由 `PlaybackSettingsRepository` 管理，默认开启。关闭期间从头播放并停止保存进度，重新开启可继续使用关闭之前的记忆位置。
 - 截图设置复用 `AppPreferenceEntity` 和 `PlaybackSettingsRepository`，默认合成可见外挂字幕，以质量 90 输出 JPG 到下载目录下的 Lunaria Files，也可选择无损 PNG。自选目录按来源标识与相对路径保存，复用 SMB 连接凭据。是否合成可见弹幕由 `PluginRepository` 管理，默认关闭。
+- 自定义快捷键由 `ShortcutSettingsRepository` 管理，直接复用 `AppPreferenceEntity` / `AppPreferenceDao`（`shortcut:<storageId>` 键名，十进制 `KeyEvent.KEYCODE_*` 或 `"none"` 表示未绑定，缺省即采用默认按键），无需升级 Room 数据库版本。按键写入、清零、同作用域冲突互换/覆盖与前缀批量重置均在 `database.withTransaction` 内原子提交；`AppPreferencesSnapshotRepository` 在启动快照 `StartupPreferencesSnapshot` 中聚合快捷键映射，并经由 `LocalAppShortcuts` 注入浏览与媒体预览页面即时生效。
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
 - `smb_connections.password` 保存版本化的 AES-256-GCM 密文信封；密钥由 Android Keystore 按设备生成，随机 IV 与认证标签随密文存储，连接 ID 作为 AAD。
 - `smb_connections.share` 允许为空字符串，表示连接未绑定共享目录：浏览来源根目录时改为枚举服务器暴露的磁盘共享，目标共享由路径首段推导，无需额外持久化状态。
