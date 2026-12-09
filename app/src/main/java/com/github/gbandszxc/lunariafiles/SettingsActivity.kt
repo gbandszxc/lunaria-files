@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
@@ -278,7 +279,7 @@ private fun SettingsScreen(
                     style = TvType.pageTitle,
                     modifier = Modifier.padding(horizontal = TvSpacing.sm),
                 )
-                Spacer(Modifier.height(TvSpacing.lg))
+                Spacer(Modifier.height(TvSpacing.sm))
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SettingsMenuItem(
                         icon = TvIcons.Monitor,
@@ -342,11 +343,24 @@ private fun SettingsScreen(
                         onClick = { section = SettingsSection.Credits },
                     )
                 }
+                // 底部返回 dock：分隔线与常驻玻璃胶囊，和上方导航项区分开。
+                Spacer(Modifier.height(TvSpacing.xs))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = TvSpacing.sm)
+                        .height(1.dp)
+                        .background(TvColors.Divider),
+                )
+                Spacer(Modifier.height(TvSpacing.xs))
                 SettingsMenuItem(
                     icon = TvIcons.ArrowLeft,
                     text = "返回",
                     selected = false,
                     focusRequester = backMenuFocus,
+                    idleTint = TvColors.GlassPill,
+                    idleRimColor = TvColors.OutlineVariant,
+                    idleRimWidth = 0.75.dp,
                     onClick = onClose,
                 )
             }
@@ -516,6 +530,9 @@ private fun SettingsMenuItem(
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
     rightFocus: FocusRequester? = null,
+    idleTint: Color = Color.Transparent,
+    idleRimColor: Color? = null,
+    idleRimWidth: Dp = 0.dp,
     onClick: () -> Unit,
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
@@ -547,9 +564,9 @@ private fun SettingsMenuItem(
                 shape = TvControlShape,
                 focused = focused,
                 style = TvFocusStyle.LuminousPill,
-                idleTint = if (selected) TvColors.GlassSelected else Color.Transparent,
-                idleRimColor = if (selected) TvColors.GlassSelectedRim else Color.Transparent,
-                idleRimWidth = if (selected) 0.75.dp else 0.dp,
+                idleTint = if (selected) TvColors.GlassSelected else idleTint,
+                idleRimColor = if (selected) TvColors.GlassSelectedRim else idleRimColor,
+                idleRimWidth = if (selected) 0.75.dp else idleRimWidth,
                 scaleOnFocus = 1.02f,
             )
             .clip(TvControlShape)
