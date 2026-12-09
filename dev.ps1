@@ -1,7 +1,7 @@
 ﻿[CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', '--help', 'devices', 'start', 'logs', 'build', 'test')]
+    [ValidateSet('help', '--help', 'devices', 'start', 'logs', 'build', 'test', 'test-inst')]
     [string]$Command = 'help',
 
     [Parameter(Position = 1)]
@@ -12,6 +12,7 @@ param(
 
     [string]$Serial,
     [switch]$Follow,
+    [string]$Class,
 
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')]
     [string]$VersionName,
@@ -55,8 +56,11 @@ Lunaria Files 开发脚本
   logs           查看当前 Debug 应用进程的最近 100 条日志
   build <子命令> 构建 Debug 或 Release APK，运行 build -h 查看打包帮助
   test           运行 Debug JVM 单元测试
+  test-inst      在设备上运行 instrumentation 测试；结束后自动重新覆盖
+                 安装并启动 Debug 应用（AGP 跑完连接测试会卸载应用包）
 
-  -Serial <序列号>   用于 start、logs；多设备时用 devices 查找序列号
+  -Serial <序列号>   用于 start、logs、test-inst；多设备时用 devices 查找序列号
+  -Class <完整类名>  用于 test-inst；只运行指定 instrumentation 测试类
   -Follow            用于 logs；持续输出，按 Ctrl+C 结束
   -VersionName x.y.z 用于构建；覆盖 Gradle 的 appVersionName
   -VersionCode <整数> 用于构建；覆盖 Gradle 的 appVersionCode
@@ -64,6 +68,7 @@ Lunaria Files 开发脚本
 示例：
   .\dev.ps1 start -Serial emulator-5554
   .\dev.ps1 logs -Serial emulator-5554 -Follow
+  .\dev.ps1 test-inst -Serial 127.0.0.1:16448 -Class com.example.SomeTest
   .\dev.ps1 build -h
 
 设备命令需要 Android SDK 的 platform-tools 已加入 PATH。APK 输出在 app/build/outputs/apk/。
@@ -75,8 +80,11 @@ Lunaria Files 开发脚本
 if ($Command -ne 'build' -and $PSBoundParameters.ContainsKey('Subcommand')) {
     throw "命令 '$Command' 不接受子命令。运行 .\dev.ps1 -h 查看用法。"
 }
-if ($Serial -and $Command -notin 'start', 'logs') {
-    throw '-Serial 仅用于 start 和 logs。'
+if ($Serial -and $Command -notin 'start', 'logs', 'test-inst') {
+    throw '-Serial 仅用于 start、logs 和 test-inst。'
+}
+if ($Class -and $Command -ne 'test-inst') {
+    throw '-Class 仅用于 test-inst。'
 }
 if ($Follow -and $Command -ne 'logs') {
     throw '-Follow 仅用于 logs。'
@@ -113,16 +121,33 @@ $debugDirectory = Join-Path $apkDirectory 'debug'
 $namespace = 'com.github.gbandszxc.lunariafiles'
 $debugPackage = "$namespace.debug"
 
-if ($Command -in 'devices', 'start', 'logs') {
+if ($Command -in 'devices', 'start', 'logs', 'test-inst') {
     $adb = (Get-Command adb.exe -CommandType Application -ErrorAction SilentlyContinue).Source
     if (-not $adb) { throw '找不到 adb.exe，请将 Android SDK 的 platform-tools 加入 PATH。' }
 }
 
-if ($Command -in 'start', 'logs') {
+if ($Command -in 'start', 'logs', 'test-inst') {
     $selector = @()
     if ($Serial) { $selector = @('-s', $Serial) }
     $targetSerial = (Invoke-Native $adb @selector get-serialno).Trim()
     $deviceArgs = @('-s', $targetSerial)
+}
+
+function Install-DebugAndLaunch {
+    # AGP 的 connectedDebugAndroidTest 结束后会卸载应用包与测试包；
+    # 验收设备必须保持应用可用，测试后统一走这里的覆盖安装与启动。
+    $abi = (Invoke-Native $adb @deviceArgs shell getprop ro.product.cpu.abi).Trim()
+    Invoke-Gradle ':app:assembleDebug'
+    $metadata = Get-Content -LiteralPath (Join-Path $debugDirectory 'output-metadata.json') -Raw -Encoding UTF8 |
+        ConvertFrom-Json
+    $apk = $metadata.elements | Where-Object { $_.filters.value -contains $abi } | Select-Object -First 1
+    if (-not $apk) {
+        $apk = $metadata.elements | Where-Object type -eq 'UNIVERSAL' | Select-Object -First 1
+    }
+    if (-not $apk) { throw "找不到适用于 $abi 的 Debug APK。" }
+
+    Invoke-Native $adb @deviceArgs install -r (Join-Path $debugDirectory $apk.outputFile)
+    Invoke-Native $adb @deviceArgs shell am start -W -n "$debugPackage/$namespace.MainActivity"
 }
 
 switch ($Command) {
@@ -130,18 +155,7 @@ switch ($Command) {
         Invoke-Native $adb devices -l
     }
     'start' {
-        $abi = (Invoke-Native $adb @deviceArgs shell getprop ro.product.cpu.abi).Trim()
-        Invoke-Gradle ':app:assembleDebug'
-        $metadata = Get-Content -LiteralPath (Join-Path $debugDirectory 'output-metadata.json') -Raw -Encoding UTF8 |
-            ConvertFrom-Json
-        $apk = $metadata.elements | Where-Object { $_.filters.value -contains $abi } | Select-Object -First 1
-        if (-not $apk) {
-            $apk = $metadata.elements | Where-Object type -eq 'UNIVERSAL' | Select-Object -First 1
-        }
-        if (-not $apk) { throw "找不到适用于 $abi 的 Debug APK。" }
-
-        Invoke-Native $adb @deviceArgs install -r (Join-Path $debugDirectory $apk.outputFile)
-        Invoke-Native $adb @deviceArgs shell am start -W -n "$debugPackage/$namespace.MainActivity"
+        Install-DebugAndLaunch
     }
     'logs' {
         $processIds = & $adb @deviceArgs shell pidof $debugPackage
@@ -172,5 +186,14 @@ switch ($Command) {
     }
     'test' {
         Invoke-Gradle ':app:testDebugUnitTest'
+    }
+    'test-inst' {
+        # ANDROID_SERIAL 让 Gradle 只在选定设备上跑连接测试。
+        $env:ANDROID_SERIAL = $targetSerial
+        $runnerArgs = @()
+        if ($Class) { $runnerArgs += "-Pandroid.testInstrumentationRunnerArguments.class=$Class" }
+        Invoke-Gradle ':app:connectedDebugAndroidTest' @runnerArgs
+        Write-Host 'instrumentation 测试结束；AGP 已卸载应用包，正在重新覆盖安装并启动……'
+        Install-DebugAndLaunch
     }
 }
