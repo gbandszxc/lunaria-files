@@ -70,6 +70,11 @@ import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsReposit
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.ScreenshotFormat
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindResult
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutConflictResolution
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.VideoScreenshotSettings
 import com.github.gbandszxc.lunariafiles.domain.defaultScreenshotPath
@@ -122,6 +127,7 @@ private enum class SettingsSection(val title: String) {
     Display("显示设置"),
     Playback("播放设置"),
     Files("文件管理"),
+    Shortcuts("快捷键"),
     Plugins("插件"),
     Cache("缓存设置"),
     About("关于"),
@@ -131,6 +137,7 @@ private enum class SettingsSection(val title: String) {
 class SettingsActivity : ComponentActivity() {
     private val displaySettings by lazy { DisplaySettingsRepository(applicationContext) }
     private val playbackSettings by lazy { PlaybackSettingsRepository(applicationContext) }
+    private val shortcutSettings by lazy { ShortcutSettingsRepository(applicationContext) }
     private val recycleBin by lazy { RecycleBinRepository(applicationContext) }
     private val cache by lazy { CacheRepository(applicationContext) }
     private val history by lazy { FileOpenHistoryRepository(applicationContext) }
@@ -142,6 +149,7 @@ class SettingsActivity : ComponentActivity() {
                 val seekStepSeconds by playbackSettings.seekStepSeconds.collectAsState(initial = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS)
                 val videoDecoderPreference by playbackSettings.videoDecoderPreference.collectAsState(initial = VideoDecoderPreference.HardwareFirst)
                 val rememberVideoPosition by playbackSettings.rememberVideoPosition.collectAsState(initial = true)
+                val shortcuts by shortcutSettings.bindings.collectAsState(initial = ShortcutBindings.Default)
                 val recycleSettings by recycleBin.settings.collectAsState(initial = RecycleSettings())
                 TvDisplayScale(fontScale = fontScale) {
                     val displayScale = checkNotNull(fontScale).coerceIn(0.8f, 1.2f)
@@ -155,6 +163,11 @@ class SettingsActivity : ComponentActivity() {
                         onVideoDecoderChange = { preference -> lifecycleScope.launch { playbackSettings.setVideoDecoderPreference(preference) } },
                         rememberVideoPosition = rememberVideoPosition,
                         onRememberVideoPositionChange = { enabled -> lifecycleScope.launch { playbackSettings.setRememberVideoPosition(enabled) } },
+                        shortcuts = shortcuts,
+                        onBindShortcut = shortcutSettings::bind,
+                        onClearShortcut = shortcutSettings::clear,
+                        onResetShortcut = shortcutSettings::reset,
+                        onResetAllShortcuts = shortcutSettings::resetAll,
                         recycleSettings = recycleSettings,
                         onRecycleSettingsChange = recycleBin::save,
                         cacheSize = { cache.sizeBytes() },
@@ -180,6 +193,11 @@ private fun SettingsScreen(
     onVideoDecoderChange: (VideoDecoderPreference) -> Unit,
     rememberVideoPosition: Boolean,
     onRememberVideoPositionChange: (Boolean) -> Unit,
+    shortcuts: ShortcutBindings,
+    onBindShortcut: suspend (ShortcutAction, Int, ShortcutConflictResolution) -> ShortcutBindResult,
+    onClearShortcut: suspend (ShortcutAction) -> Unit,
+    onResetShortcut: suspend (ShortcutAction, ShortcutConflictResolution) -> ShortcutBindResult,
+    onResetAllShortcuts: suspend () -> Unit,
     recycleSettings: RecycleSettings,
     onRecycleSettingsChange: suspend (RecycleSettings) -> Unit,
     cacheSize: suspend () -> Long,
@@ -193,9 +211,12 @@ private fun SettingsScreen(
     val displayMenuFocus = remember { FocusRequester() }
     val playbackMenuFocus = remember { FocusRequester() }
     val filesMenuFocus = remember { FocusRequester() }
+    val shortcutsMenuFocus = remember { FocusRequester() }
     val pluginsMenuFocus = remember { FocusRequester() }
     val pluginsActionFocus = remember { FocusRequester() }
     val recycleActionFocus = remember { FocusRequester() }
+    val shortcutActionFocus = remember { FocusRequester() }
+    val shortcutResetAllFocus = remember { FocusRequester() }
     val cacheMenuFocus = remember { FocusRequester() }
     val aboutMenuFocus = remember { FocusRequester() }
     val creditsMenuFocus = remember { FocusRequester() }
@@ -211,6 +232,7 @@ private fun SettingsScreen(
         SettingsSection.Display -> if (percentage > DisplayScaleRange.first) decreaseFontFocus else increaseFontFocus
         SettingsSection.Playback -> playbackActionFocus
         SettingsSection.Files -> recycleActionFocus
+        SettingsSection.Shortcuts -> shortcutActionFocus
         SettingsSection.Plugins -> pluginsActionFocus
         SettingsSection.Cache -> cacheContentFocus
         SettingsSection.About -> aboutActionFocus
@@ -220,6 +242,7 @@ private fun SettingsScreen(
         SettingsSection.Display -> displayMenuFocus
         SettingsSection.Playback -> playbackMenuFocus
         SettingsSection.Files -> filesMenuFocus
+        SettingsSection.Shortcuts -> shortcutsMenuFocus
         SettingsSection.Plugins -> pluginsMenuFocus
         SettingsSection.Cache -> cacheMenuFocus
         SettingsSection.About -> aboutMenuFocus
@@ -282,6 +305,14 @@ private fun SettingsScreen(
                         onClick = { section = SettingsSection.Files },
                     )
                     SettingsMenuItem(
+                        icon = TvIcons.Keyboard,
+                        text = SettingsSection.Shortcuts.title,
+                        selected = section == SettingsSection.Shortcuts,
+                        focusRequester = shortcutsMenuFocus,
+                        rightFocus = sectionContentFocus,
+                        onClick = { section = SettingsSection.Shortcuts },
+                    )
+                    SettingsMenuItem(
                         icon = TvIcons.Database,
                         text = SettingsSection.Cache.title,
                         selected = section == SettingsSection.Cache,
@@ -328,8 +359,21 @@ private fun SettingsScreen(
             ) {
                 Column(Modifier.widthIn(max = 720.dp).fillMaxHeight()) {
                     key(section) {
+                        var confirmResetShortcuts by remember { mutableStateOf(false) }
                         val isPluginSection = section == SettingsSection.Plugins
-                        if (!isPluginSection) SettingsPageHeader(section.title)
+                        if (!isPluginSection) {
+                            SettingsPageHeader(section.title) {
+                                if (section == SettingsSection.Shortcuts) {
+                                    ShortcutSettingsHeaderAction(
+                                        hasCustomizations = shortcuts.hasCustomizations(),
+                                        menuFocus = shortcutsMenuFocus,
+                                        resetAllFocus = shortcutResetAllFocus,
+                                        firstActionFocus = shortcutActionFocus,
+                                        onRequestResetAll = { confirmResetShortcuts = true },
+                                    )
+                                }
+                            }
+                        }
                         val contentModifier = Modifier.weight(1f).fillMaxWidth()
                         Column(
                             if (isPluginSection) contentModifier
@@ -369,6 +413,19 @@ private fun SettingsScreen(
                                             }
                                         }
                                     },
+                                )
+                                SettingsSection.Shortcuts -> ShortcutSettingsContent(
+                                    shortcuts = shortcuts,
+                                    menuFocus = shortcutsMenuFocus,
+                                    firstActionFocus = shortcutActionFocus,
+                                    resetAllFocus = shortcutResetAllFocus,
+                                    confirmResetAll = confirmResetShortcuts,
+                                    onDismissResetAll = { confirmResetShortcuts = false },
+                                    onBind = onBindShortcut,
+                                    onClear = onClearShortcut,
+                                    onReset = onResetShortcut,
+                                    onResetAll = onResetAllShortcuts,
+                                    onMessage = hint::show,
                                 )
                                 SettingsSection.Cache -> CacheSettingsContent(
                                     cacheSize = cacheSize,

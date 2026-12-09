@@ -576,4 +576,19 @@ object TvIcons {
             stroke("M12 10a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"),
         )
     }
+
+    val Keyboard: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Keyboard",
+            stroke("M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"),
+            stroke("M6 8h.01"),
+            stroke("M10 8h.01"),
+            stroke("M14 8h.01"),
+            stroke("M18 8h.01"),
+            stroke("M8 12h.01"),
+            stroke("M12 12h.01"),
+            stroke("M16 12h.01"),
+            stroke("M7 16h10"),
+        )
+    }
 }
