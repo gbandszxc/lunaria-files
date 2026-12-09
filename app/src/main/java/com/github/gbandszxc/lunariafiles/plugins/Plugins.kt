@@ -26,6 +26,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.PluginRepository
 import com.github.gbandszxc.lunariafiles.plugins.danmaku.DanmakuSession
 import com.github.gbandszxc.lunariafiles.plugins.danmaku.DanmakuSettings
 import com.github.gbandszxc.lunariafiles.ui.components.*
+import com.github.gbandszxc.lunariafiles.ui.preview.VideoScreenshotToastState
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
@@ -39,7 +40,9 @@ internal interface VideoPluginSession {
     val actionIcon: ImageVector
     val screenshotOverlay: View? get() = null
     @Composable fun Overlay(player: Player)
-    @Composable fun Dialog(player: Player, close: () -> Unit)
+
+    /** 视频页右下角结果通知，供会话在动作完成后反馈状态；可为 null。 */
+    @Composable fun Dialog(player: Player, toast: VideoScreenshotToastState?, close: () -> Unit)
 }
 
 internal data class PluginDescriptor(

@@ -21,6 +21,8 @@ import com.github.gbandszxc.lunariafiles.data.persistence.AppDatabase
 import com.github.gbandszxc.lunariafiles.data.persistence.GitHubSessionRepository
 import com.github.gbandszxc.lunariafiles.domain.CacheRepository
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
+import com.github.gbandszxc.lunariafiles.ui.preview.ScreenshotToastContent
+import com.github.gbandszxc.lunariafiles.ui.preview.VideoScreenshotToastState
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -77,9 +79,12 @@ class DanmakuDialogTest {
                 }.let { """{"code":200,"data":$it}""".byteInputStream() }
             }
             val client = DandanClient(CacheRepository(isolated), relay::request)
+            val toast = VideoScreenshotToastState()
             var selected: LoadedDanmaku? = null
             ui.setContent {
-                TvTheme { DanmakuDialog(client, relay, media, 60_000L, null, onLoaded = { selected = it }, onClose = {}) }
+                TvTheme {
+                    DanmakuDialog(client, relay, media, 60_000L, null, toast, onLoaded = { selected = it }, onClose = {})
+                }
             }
             fun waitFor(text: String) = ui.waitUntil(10_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
             val smartMatch = ui.onNodeWithContentDescription("智能匹配")
@@ -110,6 +115,10 @@ class DanmakuDialogTest {
             ui.runOnIdle {
                 assertEquals("目标动画 第二季 · 第三集", selected?.name)
                 assertEquals(listOf(Comment(1000, 1, 0xffffff, "已匹配")), selected?.comments)
+                // 加载成功后必须通过右下角通知反馈结果与条数。
+                val notice = toast.current as? ScreenshotToastContent.Info
+                assertEquals("弹幕已加载", notice?.title)
+                assertEquals("目标动画 第二季 · 第三集 · 1 条", notice?.detail)
             }
         } finally { db.close(); folder.deleteRecursively() }
     }

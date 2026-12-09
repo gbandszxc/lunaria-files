@@ -2239,7 +2239,7 @@ private fun VideoPlayer(
         )
     }
     openPlugin?.let { session ->
-        session.Dialog(player) {
+        session.Dialog(player, screenshotToast) {
             openPlugin = null
             if (controlsVisible) pluginFocus.getOrNull(sessions.indexOf(session))?.requestFocus()
         }

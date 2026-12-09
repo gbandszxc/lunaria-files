@@ -79,6 +79,12 @@ internal sealed interface ScreenshotToastContent {
     data class Failure(
         val message: String,
     ) : ScreenshotToastContent
+
+    /** 无预览图的结果提示，供插件等场景复用同一右下角通知位。 */
+    data class Info(
+        val title: String,
+        val detail: String? = null,
+    ) : ScreenshotToastContent
 }
 
 @Stable
@@ -96,6 +102,11 @@ internal class VideoScreenshotToastState {
 
     fun showFailure(message: String) {
         current = ScreenshotToastContent.Failure(message = message)
+        revision += 1
+    }
+
+    fun showInfo(title: String, detail: String? = null) {
+        current = ScreenshotToastContent.Info(title = title, detail = detail)
         revision += 1
     }
 
@@ -236,6 +247,41 @@ internal fun VideoScreenshotToastHost(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                is ScreenshotToastContent.Info -> Row(
+                    modifier = Modifier
+                        .widthIn(max = 312.dp)
+                        .tvLiquidGlass(TvControlShape, TvColors.GlassOverlay, elevationShadow = true)
+                        .padding(horizontal = TvSpacing.md, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                ) {
+                    Icon(
+                        imageVector = TvIcons.Check,
+                        contentDescription = null,
+                        tint = TvColors.Accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = rendered.title,
+                            color = TvColors.TextPrimary,
+                            style = TvType.label,
+                            maxLines = 1,
+                        )
+                        rendered.detail?.let {
+                            Text(
+                                text = it,
+                                color = TvColors.TextSecondary,
+                                style = TvType.caption,
+                                maxLines = 1,
+                                overflow = TextOverflow.MiddleEllipsis,
+                            )
+                        }
+                    }
                 }
                 null -> Unit
             }

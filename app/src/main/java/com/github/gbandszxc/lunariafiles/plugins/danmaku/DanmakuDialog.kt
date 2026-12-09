@@ -21,6 +21,7 @@ import com.github.gbandszxc.lunariafiles.domain.CacheRepository
 import com.github.gbandszxc.lunariafiles.plugins.VideoPluginSession
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.ui.components.*
+import com.github.gbandszxc.lunariafiles.ui.preview.VideoScreenshotToastState
 import com.github.gbandszxc.lunariafiles.ui.preview.VideoTrackKind
 import com.github.gbandszxc.lunariafiles.ui.preview.VideoTrackPickerDialog
 import com.github.gbandszxc.lunariafiles.ui.theme.*
@@ -49,11 +50,11 @@ internal class DanmakuSession(private val media: StreamingMedia) : VideoPluginSe
         }
     }
 
-    @Composable override fun Dialog(player: Player, close: () -> Unit) {
+    @Composable override fun Dialog(player: Player, toast: VideoScreenshotToastState?, close: () -> Unit) {
         val context = LocalContext.current
         val relay = remember(context) { DandanRelay(context) }
         val client = remember(context) { DandanClient(CacheRepository(context), relay::request) }
-        DanmakuDialog(client, relay, media, player.duration, track, onLoaded = { track = it; close() }, onClose = close)
+        DanmakuDialog(client, relay, media, player.duration, track, toast, onLoaded = { track = it; close() }, onClose = close)
     }
 }
 
@@ -66,7 +67,7 @@ private sealed interface Request {
 @Composable
 internal fun DanmakuDialog(
     client: DandanClient, relay: DandanRelay, media: StreamingMedia, duration: Long, track: LoadedDanmaku?,
-    onLoaded: (LoadedDanmaku?) -> Unit, onClose: () -> Unit,
+    toast: VideoScreenshotToastState? = null, onLoaded: (LoadedDanmaku?) -> Unit, onClose: () -> Unit,
 ) {
     var form by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
@@ -80,9 +81,14 @@ internal fun DanmakuDialog(
     val first = remember { FocusRequester() }
     val listFocus = remember { FocusRequester() }
 
-    suspend fun load(episode: Episode) {
+    // 加载成功后弹窗会关闭，用右下角通知反馈结果，避免弹幕较少时无法确认是否匹配成功。
+    suspend fun load(episode: Episode, viaMatch: Boolean = false) {
         val comments = client.comments(episode)
         require(comments.isNotEmpty()) { "这一集暂无可播放弹幕，可换一组结果或从文件导入" }
+        toast?.showInfo(
+            if (viaMatch) "弹幕匹配成功" else "弹幕已加载",
+            "${episode.label} · ${comments.size} 条",
+        )
         onLoaded(LoadedDanmaku(episode.label, comments, episode.shiftMs))
     }
     LaunchedEffect(request) {
@@ -94,12 +100,12 @@ internal fun DanmakuDialog(
         }
         failed = false
         try {
-            when (action) {
-                is Request.Load -> load(action.episode)
-                else -> {
-                    val result = if (action is Request.Search) MatchResult(false, client.search(action.query))
-                    else client.match(media, duration)
-                    if (result.exact) load(result.episodes.single())
+                when (action) {
+                    is Request.Load -> load(action.episode)
+                    else -> {
+                        val result = if (action is Request.Search) MatchResult(false, client.search(action.query))
+                        else client.match(media, duration)
+                        if (result.exact) load(result.episodes.single(), viaMatch = true)
                     else {
                         candidates = if (action == Request.Match && result.episodes.isEmpty() && query.title.length >= 2 && query.episode.isNotEmpty()) {
                             client.search(query)
@@ -138,6 +144,7 @@ internal fun DanmakuDialog(
             onSelectFile = { item ->
                 val comments = client.import(media, item)
                 require(comments.isNotEmpty()) { "此文件没有可播放的弹幕" }
+                toast?.showInfo("弹幕已加载", "${item.name} · ${comments.size} 条")
                 onLoaded(LoadedDanmaku(item.name, comments, file = item.handle))
             }, onDismiss = { importing = false })
         return
@@ -146,27 +153,36 @@ internal fun DanmakuDialog(
     TvDialog(true, ::back, if (form) "按名称搜索" else "弹幕匹配", icon = TvIcons.Danmaku,
         width = 540.dp, content = {
             if (form) {
-                TvTextField(query.title, { query = query.copy(title = it.take(180)) }, "动画名",
-                    modifier = Modifier.focusRequester(first), placeholder = "中文、日文或英文名")
-                Spacer(Modifier.height(TvSpacing.sm))
-                Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.md)) {
-                    TvTextField(query.season, { query = query.copy(season = it.take(2)) }, "季数（可选）",
-                        containerModifier = Modifier.weight(1f), keyboardType = KeyboardType.Number)
-                    TvTextField(query.episode, { query = query.copy(episode = it.take(5)) }, "集数（可选）",
-                        containerModifier = Modifier.weight(1f))
-                }
-            } else {
-                Text("弹弹play开放弹幕网络", style = TvType.caption, color = TvColors.TextSecondary)
-                if (track != null) Text("当前 · " + track.name + "（" + track.comments.size + " 条）", color = TvColors.TextPrimary, style = TvType.body)
-                if (notice.isNotBlank()) Text(notice, style = TvType.body, color = if (failed) TvColors.Error else TvColors.TextPrimary)
-                if (candidates.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
-                    itemsIndexed(candidates) { index, episode ->
-                        TvMenuItem(TvIcons.Film, episode.label, modifier = Modifier.fillMaxWidth(),
-                            focusRequester = listFocus.takeIf { index == 0 }, labelOverflow = TextOverflow.Ellipsis,
-                            onClick = { request = Request.Load(episode) })
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = TvSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                ) {
+                    TvTextField(query.title, { query = query.copy(title = it.take(180)) }, "动画名",
+                        modifier = Modifier.focusRequester(first), placeholder = "中文、日文或英文名")
+                    Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.md)) {
+                        TvTextField(query.season, { query = query.copy(season = it.take(2)) }, "季数（可选）",
+                            containerModifier = Modifier.weight(1f), keyboardType = KeyboardType.Number)
+                        TvTextField(query.episode, { query = query.copy(episode = it.take(5)) }, "集数（可选）",
+                            containerModifier = Modifier.weight(1f))
                     }
                 }
-                if (track != null) TvMenuItem(TvIcons.X, "关闭本片弹幕", onClick = { onLoaded(null) })
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = TvSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                ) {
+                    Text("弹弹play开放弹幕网络", style = TvType.caption, color = TvColors.TextSecondary)
+                    if (track != null) Text("当前 · " + track.name + "（" + track.comments.size + " 条）", color = TvColors.TextPrimary, style = TvType.body)
+                    if (notice.isNotBlank()) Text(notice, style = TvType.body, color = if (failed) TvColors.Error else TvColors.TextPrimary)
+                    if (candidates.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                        itemsIndexed(candidates) { index, episode ->
+                            TvMenuItem(TvIcons.Film, episode.label, modifier = Modifier.fillMaxWidth(),
+                                focusRequester = listFocus.takeIf { index == 0 }, labelOverflow = TextOverflow.Ellipsis,
+                                onClick = { request = Request.Load(episode) })
+                        }
+                    }
+                    if (track != null) TvMenuItem(TvIcons.X, "关闭本片弹幕", onClick = { onLoaded(null) })
+                }
             }
             LaunchedEffect(form, candidates, importing) {
                 if (form || candidates.isEmpty()) first.requestFocus() else listFocus.requestFocus()
