@@ -264,23 +264,30 @@ private fun SettingsScreen(
                 .padding(TvSpacing.xl),
             horizontalArrangement = Arrangement.spacedBy(TvSpacing.xl),
         ) {
-            // 真正悬浮于背景之上的液态玻璃侧板，不贴屏边
+            // 真正悬浮于背景之上的液态玻璃侧板，不贴屏边；
+            // 横向内缩由各子项自理，底部返回 dock 需要更小的 4dp 内缩以与面板圆角同心。
             Column(
                 Modifier
                     .width(SettingsSidebarWidth)
                     .fillMaxHeight()
                     .tvLiquidGlass(TvPanelShape, tint = TvColors.GlassPanel, elevationShadow = true)
                     .clip(TvPanelShape)
-                    .padding(horizontal = TvSpacing.md, vertical = TvSpacing.lg),
+                    .padding(top = TvSpacing.lg),
             ) {
                 Text(
                     text = "设置",
                     color = TvColors.TextPrimary,
                     style = TvType.pageTitle,
-                    modifier = Modifier.padding(horizontal = TvSpacing.sm),
+                    modifier = Modifier.padding(horizontal = TvSpacing.xl),
                 )
                 Spacer(Modifier.height(TvSpacing.sm))
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(horizontal = TvSpacing.md)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     SettingsMenuItem(
                         icon = TvIcons.Monitor,
                         text = SettingsSection.Display.title,
@@ -343,16 +350,8 @@ private fun SettingsScreen(
                         onClick = { section = SettingsSection.Credits },
                     )
                 }
-                // 底部返回 dock：分隔线与常驻玻璃胶囊，和上方导航项区分开。
-                Spacer(Modifier.height(TvSpacing.xs))
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = TvSpacing.sm)
-                        .height(1.dp)
-                        .background(TvColors.Divider),
-                )
-                Spacer(Modifier.height(TvSpacing.xs))
+                // 底部返回 dock：四周 4dp 内缩，药丸圆角与面板外圆角同心（18 - 4 = 14）。
+                Spacer(Modifier.height(TvSpacing.sm))
                 SettingsMenuItem(
                     icon = TvIcons.ArrowLeft,
                     text = "返回",
@@ -361,6 +360,7 @@ private fun SettingsScreen(
                     idleTint = TvColors.GlassPill,
                     idleRimColor = TvColors.OutlineVariant,
                     idleRimWidth = 0.75.dp,
+                    modifier = Modifier.padding(start = TvSpacing.xs, end = TvSpacing.xs, bottom = TvSpacing.xs),
                     onClick = onClose,
                 )
             }
