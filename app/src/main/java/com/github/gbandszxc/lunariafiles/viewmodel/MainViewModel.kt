@@ -39,6 +39,7 @@ import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlaybackController
 import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlaybackState
 import com.github.gbandszxc.lunariafiles.ui.preview.nextQueueIndex
 import com.github.gbandszxc.lunariafiles.ui.preview.previousQueueIndex
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -147,6 +148,8 @@ data class MainUiState(
     val videoDecoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
     val rememberVideoPosition: Boolean = true,
     val shortcuts: ShortcutBindings = ShortcutBindings.Default,
+    val browserEntryNonce: Int = 0,
+    val focusBrowserContent: Boolean = false,
 )
 
 internal fun filterAndSortBrowserItems(
@@ -318,6 +321,35 @@ internal fun resolveBrowserPath(currentPath: String, enteredPath: String): Strin
         .filter(String::isNotBlank).joinToString("/")
 }
 
+internal fun historyParentPath(filePath: String): String =
+    filePath.trim('/').substringBeforeLast('/', "")
+
+internal sealed interface HistoryOpenResolution {
+    data class Found(
+        val parentPath: String,
+        val item: FileItem,
+        val directoryItems: List<FileItem>,
+    ) : HistoryOpenResolution
+    data object NotFound : HistoryOpenResolution
+    data object Unsupported : HistoryOpenResolution
+}
+
+internal suspend fun resolveHistoryFile(
+    source: FileSource,
+    normalizedPath: String,
+): HistoryOpenResolution {
+    val trimmed = normalizedPath.trim('/')
+    if (trimmed.isEmpty()) return HistoryOpenResolution.NotFound
+    val parentPath = historyParentPath(trimmed)
+    val items = source.list(parentPath)
+    val matched = items.firstOrNull { it.handle.path.trim('/') == trimmed }
+        ?: return HistoryOpenResolution.NotFound
+    if (matched.kind == FileKind.Directory || matched.kind == FileKind.Other) {
+        return HistoryOpenResolution.Unsupported
+    }
+    return HistoryOpenResolution.Found(parentPath, matched, items)
+}
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val local = LocalFileSource()
     private val connectionsStore = SmbConnectionRepository(app)
@@ -334,6 +366,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val thumbnailSources = mutableMapOf<String, FileSource>(local.key to local)
     private val thumbnailRequests = RefCountedRequestRegistry(viewModelScope)
     private val browserCache = BrowserMemoryCache()
+    private val smbSourcesReady = CompletableDeferred<Unit>()
     private val previewMetadataCache = object : LinkedHashMap<String, CachedPreviewMetadata>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedPreviewMetadata>?): Boolean =
             size > PREVIEW_METADATA_CACHE_LIMIT
@@ -343,6 +376,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val pendingThumbnails = mutableMapOf<String, File>()
     private var imagePreviewThumbnail: FileItem? = null
     private var thumbnailBatchJob: Job? = null
+    private var navigationJob: Job? = null
     private var browserJob: Job? = null
     private var searchJob: Job? = null
     private var browserMetadataJob: Job? = null
@@ -413,6 +447,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 fileManagement.removeMissingSources()
                 _state.update { it.copy(smbConnections = connections) }
+                smbSourcesReady.complete(Unit)
             }
         }
         viewModelScope.launch {
@@ -431,7 +466,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         openLocal()
     }
     fun openNetwork() {
-        viewModelScope.launch {
+        navigationJob?.cancel()
+        navigationJob = viewModelScope.launch {
             navigation.lastNetworkLocation()?.takeIf { sources.containsKey(it.sourceKey) }?.let { location ->
                 openBrowser(location.sourceKey, location.path)
             } ?: openNetworkHub()
@@ -440,25 +476,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
 
     fun openNetworkHub() {
+        navigationJob?.cancel()
         browserJob?.cancel()
         previewJob?.cancel()
         cancelThumbnailRequests()
-        _state.update { it.copy(screen = Screen.Network, preview = PreviewState()) }
+        _state.update { it.copy(screen = Screen.Network, preview = PreviewState(), focusBrowserContent = false) }
     }
 
     internal fun openRecycleBin() {
         if (!fileManagement.state.value.recycleSettings.enabled) return
+        navigationJob?.cancel()
         browserJob?.cancel()
         searchJob?.cancel()
         browserMetadataJob?.cancel()
         previewJob?.cancel()
         cancelThumbnailRequests()
-        _state.update { it.copy(screen = Screen.RecycleBin, preview = PreviewState()) }
+        _state.update { it.copy(screen = Screen.RecycleBin, preview = PreviewState(), focusBrowserContent = false) }
         fileManagement.refreshRecycleBin()
     }
 
     fun openLocal() {
-        viewModelScope.launch {
+        navigationJob?.cancel()
+        navigationJob = viewModelScope.launch {
             val savedPath = withContext(Dispatchers.IO) { navigation.locationFor(local.key)?.path.orEmpty() }
             openBrowser(local.key, savedPath)
         }
@@ -466,7 +505,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openSmb(id: String) {
         val sourceKey = "smb:$id"
-        viewModelScope.launch {
+        navigationJob?.cancel()
+        navigationJob = viewModelScope.launch {
             openBrowser(sourceKey, navigation.locationFor(sourceKey)?.path.orEmpty())
         }
     }
@@ -476,12 +516,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
+        navigationJob?.cancel()
         if (_state.value.screen == Screen.RecycleBin) {
             fileManagement.refreshRecycleBin()
             return
         }
         val screen = _state.value.screen as? Screen.Browser ?: return
-        viewModelScope.launch { openBrowser(screen.sourceKey, screen.path, forceRefresh = true) }
+        navigationJob = viewModelScope.launch { openBrowser(screen.sourceKey, screen.path, forceRefresh = true) }
     }
 
     fun onMediaPermissionsChanged() {
@@ -493,22 +534,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleBrowserViewMode() {
         _state.update {
-            it.copy(browserViewMode = if (it.browserViewMode == BrowserViewMode.Grid) BrowserViewMode.List else BrowserViewMode.Grid)
+            it.copy(
+                browserViewMode = if (it.browserViewMode == BrowserViewMode.Grid) BrowserViewMode.List else BrowserViewMode.Grid,
+                focusBrowserContent = false,
+            )
         }
     }
 
     fun setBrowserSort(sort: BrowserSort) {
-        _state.update { it.copy(browserSort = sort) }
+        _state.update { it.copy(browserSort = sort, focusBrowserContent = false) }
     }
 
     fun setBrowserSearchQuery(query: String) {
         searchJob?.cancel()
         val screen = _state.value.screen as? Screen.Browser ?: return
         if (query.isBlank()) {
-            _state.update { it.copy(browserSearchQuery = "", browserSearchItems = null, browserSearchLoading = false) }
+            _state.update {
+                it.copy(
+                    browserSearchQuery = "",
+                    browserSearchItems = null,
+                    browserSearchLoading = false,
+                    focusBrowserContent = false,
+                )
+            }
             return
         }
         val source = sources[screen.sourceKey] ?: return
+        _state.update { it.copy(focusBrowserContent = false) }
         startBrowserSearch(screen, source, _state.value.browser.items, query)
     }
 
@@ -577,8 +629,143 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openEnteredPath(path: String) {
+        navigationJob?.cancel()
         val screen = _state.value.screen as? Screen.Browser ?: return
-        viewModelScope.launch { openBrowser(screen.sourceKey, resolveBrowserPath(screen.path, path)) }
+        navigationJob = viewModelScope.launch { openBrowser(screen.sourceKey, resolveBrowserPath(screen.path, path)) }
+    }
+
+    fun openHistoryDirectory(sourceKey: String, filePath: String) {
+        navigationJob?.cancel()
+        navigationJob = viewModelScope.launch {
+            val source = awaitSource(sourceKey) ?: run {
+                _uiMessages.tryEmit("文件源不存在或已删除")
+                return@launch
+            }
+            val normalizedPath = normalizeHistoryPath(source, filePath) ?: run {
+                _uiMessages.tryEmit("无法定位该文件所在目录")
+                return@launch
+            }
+            val parentPath = historyParentPath(normalizedPath)
+            if (source is LocalFileSource && parentPath.isNotEmpty()) {
+                val exists = withContext(Dispatchers.IO) {
+                    runCatching { source.resolveExistingFile(parentPath).isDirectory }.getOrDefault(false)
+                }
+                if (!exists) {
+                    _uiMessages.tryEmit("所在目录不存在或已移动")
+                    return@launch
+                }
+            }
+            withContext(Dispatchers.IO) {
+                navigation.recordFocusAnchor(sourceKey, parentPath, normalizedPath, System.currentTimeMillis())
+            }
+            openBrowser(
+                sourceKey = sourceKey,
+                requestedPath = parentPath,
+                forceRefresh = true,
+                explicitFocusAnchor = normalizedPath,
+                forceFocusContent = true,
+                clearSearchOnSameScreen = true,
+            )
+        }
+    }
+
+    fun openHistoryItem(sourceKey: String, path: String, name: String) {
+        navigationJob?.cancel()
+        navigationJob = viewModelScope.launch {
+            val source = awaitSource(sourceKey) ?: run {
+                _uiMessages.tryEmit("文件源不存在或已删除")
+                return@launch
+            }
+            val normalizedPath = normalizeHistoryPath(source, path) ?: run {
+                _uiMessages.tryEmit("无法打开此文件")
+                return@launch
+            }
+            val hintJob = launch {
+                delay(300)
+                _uiMessages.tryEmit("正在打开 $name…")
+            }
+            val resolution = try {
+                resolveHistoryFile(source, normalizedPath)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _uiMessages.tryEmit("无法打开：${readable(error)}")
+                return@launch
+            } finally {
+                hintJob.cancel()
+            }
+            when (resolution) {
+                HistoryOpenResolution.NotFound -> {
+                    _uiMessages.tryEmit("文件不存在或已移动")
+                    return@launch
+                }
+                HistoryOpenResolution.Unsupported -> {
+                    _uiMessages.tryEmit("暂不支持打开此文件类型")
+                    return@launch
+                }
+                is HistoryOpenResolution.Found -> Unit
+            }
+            ensureActive()
+            val (parentPath, resolved, directoryItems) = resolution
+            browserJob?.cancel()
+            searchJob?.cancel()
+            browserMetadataJob?.cancel()
+            previewJob?.cancel()
+            cancelThumbnailRequests()
+
+            val parentScreen = Screen.Browser(sourceKey, parentPath)
+            browserCache[parentScreen] = BrowserState(items = directoryItems)
+            thumbnails.rememberDirectory(sourceKey, parentPath, directoryItems)
+            val preCached = thumbnails.findCachedFiles(directoryItems)
+            val thumbnailKeys = directoryItems.asSequence()
+                .filter { it.kind in MEDIA_THUMBNAIL_KINDS }
+                .map(::thumbKey)
+                .toSet()
+
+            _state.update {
+                it.copy(
+                    browser = BrowserState(items = directoryItems),
+                    focusAnchorPath = resolved.handle.path,
+                    browserSearchQuery = "",
+                    browserSearchItems = null,
+                    browserSearchLoading = false,
+                    browserPreviewMetadata = BrowserPreviewMetadataState(),
+                    thumbnails = it.thumbnails.filterKeys(thumbnailKeys::contains) + preCached,
+                    focusBrowserContent = false,
+                )
+            }
+            val now = System.currentTimeMillis()
+            withContext(Dispatchers.IO) {
+                navigation.recordLocation(sourceKey, parentPath, now)
+                navigation.recordFocusAnchor(sourceKey, parentPath, resolved.handle.path, now)
+            }
+            val siblingPreviewItems = previewItems(directoryItems, _state.value.browserSort, resolved)
+            when (resolved.kind) {
+                FileKind.Image -> prepareImage(resolved, siblingPreviewItems)
+                FileKind.Text -> prepareText(resolved)
+                FileKind.Audio -> prepareMedia(resolved, isAudio = true, items = siblingPreviewItems)
+                FileKind.Video -> prepareMedia(resolved, isAudio = false, items = siblingPreviewItems)
+                FileKind.Directory, FileKind.Other -> _uiMessages.tryEmit("暂不支持打开此文件类型")
+            }
+        }
+    }
+
+    private suspend fun awaitSource(sourceKey: String): FileSource? {
+        sources[sourceKey]?.let { return it }
+        if (sourceKey.startsWith("smb:")) {
+            smbSourcesReady.await()
+            return sources[sourceKey]
+        }
+        return null
+    }
+
+    private suspend fun normalizeHistoryPath(source: FileSource, rawPath: String): String? {
+        if (rawPath.isBlank()) return null
+        return if (source is LocalFileSource) {
+            withContext(Dispatchers.IO) { source.normalizePath(rawPath) }.takeIf(String::isNotBlank)
+        } else {
+            rawPath.trim('/').takeIf(String::isNotBlank)
+        }
     }
 
     private suspend fun openBrowser(
@@ -586,11 +773,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         requestedPath: String,
         forceRefresh: Boolean = false,
         explicitFocusAnchor: String? = null,
+        forceFocusContent: Boolean = false,
+        clearSearchOnSameScreen: Boolean = false,
     ) {
         val source = sources[sourceKey] ?: return showError("文件源不存在")
         val path = if (sourceKey == local.key) withContext(Dispatchers.IO) { local.normalizePath(requestedPath) } else requestedPath
         val screen = Screen.Browser(sourceKey, path)
-        val clearSearch = _state.value.screen != screen
+        val clearSearch = clearSearchOnSameScreen || _state.value.screen != screen
         viewModelScope.launch(Dispatchers.IO) {
             navigation.recordLocation(sourceKey, path, System.currentTimeMillis())
         }
@@ -616,6 +805,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     browserSearchItems = if (clearSearch) null else it.browserSearchItems,
                     browserSearchLoading = if (clearSearch) false else it.browserSearchLoading,
                     browserPreviewMetadata = BrowserPreviewMetadataState(),
+                    focusBrowserContent = forceFocusContent,
+                    browserEntryNonce = if (forceFocusContent) it.browserEntryNonce + 1 else it.browserEntryNonce,
                 )
             }
             browserJob = viewModelScope.launch {
@@ -637,6 +828,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 browserSearchItems = if (clearSearch) null else it.browserSearchItems,
                 browserSearchLoading = if (clearSearch) false else it.browserSearchLoading,
                 browserPreviewMetadata = BrowserPreviewMetadataState(),
+                focusBrowserContent = forceFocusContent,
+                browserEntryNonce = if (forceFocusContent) it.browserEntryNonce + 1 else it.browserEntryNonce,
             )
         }
         browserJob = viewModelScope.launch {
@@ -677,6 +870,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openItem(item: FileItem) {
+        navigationJob?.cancel()
         viewModelScope.launch {
             navigation.recordFocusAnchor(
                 sourceKey = item.handle.sourceKey,
@@ -686,7 +880,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         when (item.kind) {
-            FileKind.Directory -> viewModelScope.launch {
+            FileKind.Directory -> navigationJob = viewModelScope.launch {
                 openBrowser(item.handle.sourceKey, item.handle.path)
             }
             FileKind.Image -> prepareImage(item, previewItems(_state.value.browser.items, _state.value.browserSort, item))
@@ -845,40 +1039,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _uiMessages.tryEmit("定时结束，已停止播放")
     }
 
-    fun goBack() = navigateBack(_state.value, ::openNetworkHub, ::openLocal, { sourceKey, path, focusAnchor ->
-        focusAnchor?.let { anchor ->
-            viewModelScope.launch {
-                navigation.recordFocusAnchor(
-                    sourceKey = sourceKey,
-                    parentPath = path,
-                    childPath = anchor,
-                    updatedAtMillis = System.currentTimeMillis(),
-                )
+    fun goBack() {
+        navigationJob?.cancel()
+        navigateBack(_state.value, ::openNetworkHub, ::openLocal, { sourceKey, path, focusAnchor ->
+            focusAnchor?.let { anchor ->
+                viewModelScope.launch {
+                    navigation.recordFocusAnchor(
+                        sourceKey = sourceKey,
+                        parentPath = path,
+                        childPath = anchor,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    )
+                }
             }
-        }
-        viewModelScope.launch { openBrowser(sourceKey, path, explicitFocusAnchor = focusAnchor) }
-    }) { state ->
-        val screen = _state.value.screen
-        if (screen is Screen.ImageViewer) {
-            viewModelScope.launch {
-                navigation.recordFocusAnchor(
-                    sourceKey = screen.sourceKey,
-                    parentPath = screen.path.substringBeforeLast('/', ""),
-                    childPath = screen.path,
-                    updatedAtMillis = System.currentTimeMillis(),
-                )
+            navigationJob = viewModelScope.launch { openBrowser(sourceKey, path, explicitFocusAnchor = focusAnchor) }
+        }) { state ->
+            val screen = _state.value.screen
+            if (screen is Screen.ImageViewer) {
+                viewModelScope.launch {
+                    navigation.recordFocusAnchor(
+                        sourceKey = screen.sourceKey,
+                        parentPath = screen.path.substringBeforeLast('/', ""),
+                        childPath = screen.path,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    )
+                }
             }
+            restoreImagePreview(
+                state = state,
+                cancelPreview = {
+                    previewJob?.cancel()
+                    previewJob = null
+                    imagePreviewThumbnail?.let(::releaseThumbnail)
+                    imagePreviewThumbnail = null
+                },
+                restore = { _state.value = it },
+            )
         }
-        restoreImagePreview(
-            state = state,
-            cancelPreview = {
-                previewJob?.cancel()
-                previewJob = null
-                imagePreviewThumbnail?.let(::releaseThumbnail)
-                imagePreviewThumbnail = null
-            },
-            restore = { _state.value = it },
-        )
     }
 
     private fun prepareImage(item: FileItem, items: List<FileItem>) {
@@ -1135,6 +1332,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         releaseAudioPlayback()
+        navigationJob?.cancel()
         browserJob?.cancel()
         previewJob?.cancel()
         cancelThumbnailRequests()

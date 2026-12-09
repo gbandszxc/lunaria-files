@@ -189,6 +189,7 @@ internal fun BrowserScreen(
     onLocalAccess: (Boolean, () -> Unit) -> Unit = { _, action -> action() },
     onInstallPackage: ((FileItem) -> Unit)? = null,
     onCreateFolder: (() -> Unit)? = null,
+    forceFocusContent: Boolean = false,
 ) {
     var contextMenuItem by remember { mutableStateOf<FileItem?>(null) }
     var fileInfoItem by remember { mutableStateOf<FileItem?>(null) }
@@ -226,8 +227,10 @@ internal fun BrowserScreen(
     val defaultContentKey = defaultFocusedPath ?: NavigateUpFocusKey.takeIf { canNavigateUp }
     val contentAvailable = !state.loading && state.error == null && defaultContentKey != null
     // 顶栏切换来源或路径栏返回上级时，等用户按向下键再进入内容区。
-    val autoFocusOnEntry = remember { !navigation.topBarFocused && !navigation.restoringPathBackFocus }
-    val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && autoFocusOnEntry && !navigation.topBarFocused
+    val autoFocusOnEntry = remember(forceFocusContent) {
+        forceFocusContent || (!navigation.topBarFocused && !navigation.restoringPathBackFocus)
+    }
+    val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && autoFocusOnEntry && (forceFocusContent || !navigation.topBarFocused)
     val emptyDirectoryHint = when {
         canNavigateUp && onCreateFolder != null -> "按菜单键新建文件夹，或返回上一级 / 刷新目录。"
         canNavigateUp -> "返回上一级，或点击右上角刷新目录。"
@@ -372,7 +375,10 @@ internal fun BrowserScreen(
                             showBackToTop = canShowBackToTop
                         },
                         onRequestScrollToTop = ::triggerScrollToTop,
-                        onInitialFocus = { initialFocusConsumed = true },
+                        onInitialFocus = {
+                            initialFocusConsumed = true
+                            navigation.releaseTransitionFocus()
+                        },
                         onItemFocused = { focusedItem = it },
                         onOpen = ::openItem,
                         onNavigateUp = ::navigateUp,
@@ -399,7 +405,10 @@ internal fun BrowserScreen(
                             showBackToTop = canShowBackToTop
                         },
                         onRequestScrollToTop = ::triggerScrollToTop,
-                        onInitialFocus = { initialFocusConsumed = true },
+                        onInitialFocus = {
+                            initialFocusConsumed = true
+                            navigation.releaseTransitionFocus()
+                        },
                         onItemFocused = { focusedItem = it },
                         onOpen = ::openItem,
                         onNavigateUp = ::navigateUp,

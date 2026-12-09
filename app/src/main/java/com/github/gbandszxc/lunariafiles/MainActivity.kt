@@ -116,6 +116,14 @@ class MainActivity : ComponentActivity() {
         if (canInstallPackages()) startPackageInstall(item)
         else uiMessages.tryEmit("请允许 Lunaria Files 安装未知应用后重试")
     }
+    private val historyLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode != RESULT_OK) return@registerForActivityResult
+        val selection = FileOpenHistoryActivity.parseResult(result.data) ?: return@registerForActivityResult
+        when (selection.action) {
+            HistoryAction.OpenFile -> viewModel.openHistoryItem(selection.sourceKey, selection.path, selection.name)
+            HistoryAction.OpenDirectory -> viewModel.openHistoryDirectory(selection.sourceKey, selection.path)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -201,7 +209,7 @@ class MainActivity : ComponentActivity() {
                                     onOpenSmb = viewModel::openSmb,
                                     onNetworkHub = viewModel::openNetworkHub,
                                     onConnections = { startActivity(Intent(this@MainActivity, ConnectionManagementActivity::class.java)) },
-                                    onHistory = { startActivity(Intent(this@MainActivity, FileOpenHistoryActivity::class.java)) },
+                                    onHistory = { historyLauncher.launch(Intent(this@MainActivity, FileOpenHistoryActivity::class.java)) },
                                     onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
                                     browserViewMode = if (screen is Screen.Browser) state.browserViewMode else null,
                                     onToggleView = viewModel::toggleBrowserViewMode,
@@ -221,7 +229,7 @@ class MainActivity : ComponentActivity() {
                                     if (screen is Screen.Browser) {
                                         // 目录/来源切换时重建浏览器面板：列表滚动状态以锚点初始值重建，
                                         // 避免沿用上一个目录的滚动位置导致首帧闪烁或错误定位。
-                                        key(screen.sourceKey + screen.path) {
+                                        key(screen.sourceKey, screen.path, state.browserEntryNonce) {
                                             BrowserScreen(
                                                 path = screen.path,
                                                 canNavigateUp = screen.sourceKey != "local" || screen.path.isNotBlank(),
@@ -249,6 +257,7 @@ class MainActivity : ComponentActivity() {
                                                 onLocalAccess = ::withLocalAccess,
                                                 onInstallPackage = ::requestPackageInstall,
                                                 onCreateFolder = createFolderAction,
+                                                forceFocusContent = state.focusBrowserContent,
                                             )
                                         }
                                     } else if (screen == Screen.RecycleBin) {

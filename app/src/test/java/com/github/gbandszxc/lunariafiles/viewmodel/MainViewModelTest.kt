@@ -260,6 +260,67 @@ class MainViewModelTest {
         assertEquals(1, localOpens)
     }
 
+    @Test
+    fun `historyParentPath extracts directory or empty root`() {
+        assertEquals("", historyParentPath("movie.mkv"))
+        assertEquals("Movies/2024", historyParentPath("Movies/2024/movie.mkv"))
+        assertEquals("Movies", historyParentPath("/Movies/movie.mkv/"))
+        assertEquals("", historyParentPath(""))
+    }
+
+    @Test
+    fun `resolveHistoryFile returns real metadata and siblings or rejects missing and unsupported items`() = runBlocking {
+        val rootNote = FileItem(
+            name = "note.txt",
+            handle = FileHandle("local", SourceKind.Local, "note.txt"),
+            kind = FileKind.Text,
+            size = 42L,
+            modifiedAtMillis = 100L,
+        )
+        val movie = FileItem(
+            name = "movie.mkv",
+            handle = FileHandle("local", SourceKind.Local, "Movies/movie.mkv"),
+            kind = FileKind.Video,
+            size = 4096L,
+            modifiedAtMillis = 999L,
+        )
+        val other = FileItem(
+            name = "archive.bin",
+            handle = FileHandle("local", SourceKind.Local, "Movies/archive.bin"),
+            kind = FileKind.Other,
+            size = 512L,
+            modifiedAtMillis = 888L,
+        )
+        val subdir = FileItem(
+            name = "Subdir",
+            handle = FileHandle("local", SourceKind.Local, "Movies/Subdir"),
+            kind = FileKind.Directory,
+            size = null,
+            modifiedAtMillis = 777L,
+        )
+        val source = DirectorySource(
+            mapOf(
+                "" to listOf(rootNote),
+                "Movies" to listOf(subdir, movie, other),
+            ),
+        )
+
+        val nested = resolveHistoryFile(source, "Movies/movie.mkv")
+        assertEquals(
+            HistoryOpenResolution.Found("Movies", movie, listOf(subdir, movie, other)),
+            nested,
+        )
+        assertEquals(
+            HistoryOpenResolution.Found("", rootNote, listOf(rootNote)),
+            resolveHistoryFile(source, "note.txt"),
+        )
+        assertEquals(HistoryOpenResolution.NotFound, resolveHistoryFile(source, ""))
+        assertEquals(HistoryOpenResolution.NotFound, resolveHistoryFile(source, "/"))
+        assertEquals(HistoryOpenResolution.NotFound, resolveHistoryFile(source, "Movies/missing.mkv"))
+        assertEquals(HistoryOpenResolution.Unsupported, resolveHistoryFile(source, "Movies/Subdir"))
+        assertEquals(HistoryOpenResolution.Unsupported, resolveHistoryFile(source, "Movies/archive.bin"))
+    }
+
     private fun imageItem() = FileItem(
         name = "photo.jpg",
         handle = FileHandle("smb:nas", SourceKind.Smb, "photos/photo.jpg"),

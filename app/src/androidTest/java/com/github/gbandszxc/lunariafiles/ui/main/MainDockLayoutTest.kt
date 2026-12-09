@@ -766,6 +766,50 @@ class MainDockLayoutTest {
         composeRule.runOnIdle { assertEquals(1, systemBackCount) }
     }
 
+    @Test
+    fun returningFromHistoryWithForcedContentFocusMovesFocusFromTopBarToTargetItem() {
+        var focusAnchorPath by mutableStateOf<String?>(null)
+        var browserEntryNonce by mutableIntStateOf(0)
+        var forceFocusContent by mutableStateOf(false)
+
+        setBrowserContent(
+            initialViewMode = BrowserViewMode.List,
+            path = "Movies",
+            canNavigateUp = true,
+            itemCount = 3,
+            focusAnchorPathProvider = { focusAnchorPath },
+            browserEntryNonceProvider = { browserEntryNonce },
+            forceFocusContentProvider = { forceFocusContent },
+        )
+
+        composeRule.onNodeWithContentDescription("历史")
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+
+        focusAnchorPath = "folder-0-2"
+        forceFocusContent = true
+        browserEntryNonce = 1
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasText("folder-2") and hasClickAction()).assertIsFocused()
+
+        // 后续顶栏操作将 forceFocusContent 复位后，仍遵守顶栏保留焦点的规则。
+        forceFocusContent = false
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("切换为网格视图")
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithContentDescription("切换为列表视图").assertIsFocused()
+
+        composeRule.onNodeWithContentDescription("刷新")
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
+    }
+
     private fun setBrowserContent(
         initialViewMode: BrowserViewMode = BrowserViewMode.Grid,
         path: String = "folder",
@@ -786,6 +830,9 @@ class MainDockLayoutTest {
         onNavigateUp: () -> Unit = {},
         networkHubVisible: () -> Boolean = { false },
         connections: List<SmbConnectionInfo> = emptyList(),
+        focusAnchorPathProvider: () -> String? = { null },
+        browserEntryNonceProvider: () -> Int = { 0 },
+        forceFocusContentProvider: () -> Boolean = { false },
     ) {
         composeRule.setContent {
             var viewMode by remember { mutableStateOf(initialViewMode) }
@@ -835,7 +882,7 @@ class MainDockLayoutTest {
                         onSystemBack = onSystemBack,
                     ) { focusNavigation ->
                         val currentPath = directoryPath()
-                        key(networkSelected, currentPath) {
+                        key(networkSelected, currentPath, browserEntryNonceProvider()) {
                             BrowserScreen(
                                 path = currentPath,
                                 canNavigateUp = canNavigateUp,
@@ -848,7 +895,7 @@ class MainDockLayoutTest {
                                 searchItems = null,
                                 searchLoading = false,
                                 previewMetadata = BrowserPreviewMetadataState(),
-                                focusAnchorPath = null,
+                                focusAnchorPath = focusAnchorPathProvider(),
                                 onOpen = onOpen,
                                 onNavigateUp = onNavigateUp,
                                 onOpenPath = {},
@@ -859,6 +906,7 @@ class MainDockLayoutTest {
                                 onThumbnailHidden = {},
                                 onInstallPackage = onInstallPackage,
                                 onCreateFolder = activeCreateFolder,
+                                forceFocusContent = forceFocusContentProvider(),
                             )
                         }
                     }
