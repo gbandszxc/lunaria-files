@@ -1,26 +1,36 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
+import android.app.ActivityManager
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ScrubbingModeParameters
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.FilteringMediaSource
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.domain.FileSourceDataSource
+import com.github.gbandszxc.lunariafiles.domain.SharedMediaReader
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.supportsFileDescriptor
+import java.util.Locale
 
 internal enum class VideoDecoder(val label: String) {
     Hardware("硬解"),
@@ -28,16 +38,138 @@ internal enum class VideoDecoder(val label: String) {
     Mpv("软解"),
 }
 
+private val mpvPreferredContainers = setOf("rmvb", "rm")
+
 internal fun VideoDecoderPreference.decoderOrder(media: StreamingMedia): List<VideoDecoder> {
     val software = if (media.supportsFileDescriptor()) {
         listOf(VideoDecoder.SystemSoftware, VideoDecoder.Mpv)
     } else {
         listOf(VideoDecoder.SystemSoftware)
     }
-    return when (this) {
+    val base = when (this) {
         VideoDecoderPreference.HardwareFirst -> listOf(VideoDecoder.Hardware) + software
         VideoDecoderPreference.SoftwareFirst -> software + VideoDecoder.Hardware
     }
+    val ext = media.item.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return if (ext in mpvPreferredContainers && VideoDecoder.Mpv in base) {
+        listOf(VideoDecoder.Mpv) + base.filterNot { it == VideoDecoder.Mpv }
+    } else {
+        base
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal fun nextDecoderIndexAfterError(
+    decoders: List<VideoDecoder>,
+    currentIndex: Int,
+    error: PlaybackException?,
+): Int {
+    val next = currentIndex + 1
+    if (next !in decoders.indices) return next
+    if (error is ExoPlaybackException &&
+        error.type == ExoPlaybackException.TYPE_SOURCE &&
+        (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
+    ) {
+        val mpvIndex = decoders.indexOfFirst { it == VideoDecoder.Mpv }
+        if (mpvIndex > currentIndex) return mpvIndex
+    }
+    return next
+}
+
+private fun videoTargetBufferBytes(context: Context, isLocal: Boolean): Int {
+    val memoryClass = context.getSystemService(ActivityManager::class.java)?.memoryClass ?: 192
+    return if (isLocal) {
+        if (memoryClass < 192) 24 * 1024 * 1024 else 32 * 1024 * 1024
+    } else {
+        when {
+            memoryClass >= 256 -> 64 * 1024 * 1024
+            memoryClass < 192 -> 32 * 1024 * 1024
+            else -> 48 * 1024 * 1024
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private fun dataSourceFactoryFor(
+    media: StreamingMedia,
+    sharedReader: SharedMediaReader?,
+    resources: MutableList<AutoCloseable>,
+): Pair<DataSource.Factory, MediaItem> {
+    val localSource = media.source as? LocalFileSource
+    val localFile = localSource?.let {
+        runCatching { it.resolveExistingFile(media.item.handle.path) }.getOrNull()
+    }?.takeIf { it.isFile }
+    if (localFile != null) {
+        return FileDataSource.Factory() to MediaItem.fromUri(Uri.fromFile(localFile))
+    }
+    val factory = if (sharedReader != null) {
+        FileSourceDataSource.Factory(media, sharedReader, ownsReader = false)
+    } else {
+        FileSourceDataSource.Factory(media).also { resources += it }
+    }
+    return factory to MediaItem.fromUri(media.uri)
+}
+
+@OptIn(UnstableApi::class)
+internal fun createVideoExoPlayer(
+    context: Context,
+    isLocal: Boolean,
+    decoder: VideoDecoder,
+): ExoPlayer {
+    val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            if (isLocal) 5_000 else 15_000,
+            if (isLocal) 15_000 else 30_000,
+            if (isLocal) 100 else 250,
+            if (isLocal) 250 else 500,
+        )
+        .setBackBuffer(15_000, true)
+        .setPrioritizeTimeOverSizeThresholds(false)
+        .setTargetBufferBytes(videoTargetBufferBytes(context, isLocal))
+        .build()
+    val renderers = DefaultRenderersFactory(context)
+        .setEnableDecoderFallback(true)
+        .experimentalSetEnableMediaCodecBufferDecodeOnlyFlag(true)
+        .setEnableAudioOutputPlaybackParameters(true)
+        .setMediaCodecSelector { mimeType, secure, tunneling ->
+            val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
+            if (MimeTypes.isVideo(mimeType)) {
+                codecs.filter { it.hardwareAccelerated == (decoder == VideoDecoder.Hardware) }
+            } else {
+                codecs
+            }
+        }
+    return ExoPlayer.Builder(context, renderers)
+        .setLoadControl(loadControl)
+        .experimentalSetDynamicSchedulingEnabled(true)
+        .setAudioAttributes(VIDEO_AUDIO_ATTRIBUTES, true)
+        .setHandleAudioBecomingNoisy(true)
+        // 仅允许向前 0.5 秒吸附关键帧，禁止向后吸附以免单 GOP 短片快进时倒回起点。
+        .setSeekParameters(SeekParameters(0L, 500_000L))
+        .setScrubbingModeParameters(ScrubbingModeParameters.DEFAULT)
+        .build()
+}
+
+@OptIn(UnstableApi::class)
+internal fun createVideoMediaSource(
+    media: StreamingMedia,
+    assSubtitles: AssSubtitles,
+    externalAudio: StreamingMedia?,
+    trackBitrates: VideoTrackBitrates,
+    sharedReader: SharedMediaReader?,
+    resources: MutableList<AutoCloseable> = mutableListOf(),
+): MediaSource {
+    val (videoFactory, videoItem) = dataSourceFactoryFor(media, sharedReader, resources)
+    val video = DefaultMediaSourceFactory(videoFactory, trackBitrates.observe(assSubtitles.extractorsFactory(), source = 0))
+        .createMediaSource(videoItem)
+    if (externalAudio == null) return video
+    val (audioFactory, audioItem) = dataSourceFactoryFor(externalAudio, sharedReader = null, resources = resources)
+    val audio = DefaultMediaSourceFactory(
+        audioFactory,
+        trackBitrates.observe(DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true), source = 1),
+    ).createMediaSource(audioItem)
+    return MergingMediaSource(true, video, FilteringMediaSource(audio, C.TRACK_TYPE_AUDIO))
 }
 
 @OptIn(UnstableApi::class)
@@ -49,44 +181,9 @@ internal fun createMediaCodecVideoPlayer(
     externalAudio: StreamingMedia?,
     trackBitrates: VideoTrackBitrates,
     resources: MutableList<AutoCloseable> = mutableListOf(),
-): ExoPlayer {
-    val isLocal = media.source is LocalFileSource
-    val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(
-            if (isLocal) 5_000 else 15_000,
-            if (isLocal) 15_000 else 30_000,
-            if (isLocal) 250 else 500,
-            if (isLocal) 500 else 1_000,
-        )
-        .setBackBuffer(5_000, true)
-        .setPrioritizeTimeOverSizeThresholds(true)
-        .setTargetBufferBytes(if (isLocal) 32 * 1024 * 1024 else 48 * 1024 * 1024)
-        .build()
-    val renderers = DefaultRenderersFactory(context)
-        .setEnableDecoderFallback(true)
-        .setMediaCodecSelector { mimeType, secure, tunneling ->
-            val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
-            if (MimeTypes.isVideo(mimeType)) {
-                codecs.filter { it.hardwareAccelerated == (decoder == VideoDecoder.Hardware) }
-            } else {
-                codecs
-            }
-        }
-    val videoFactory = FileSourceDataSource.Factory(media).also { resources += it }
-    val video = DefaultMediaSourceFactory(videoFactory, trackBitrates.observe(assSubtitles.extractorsFactory(), source = 0))
-        .createMediaSource(MediaItem.fromUri(media.uri))
-    val source = if (externalAudio == null) video else {
-        val audioFactory = FileSourceDataSource.Factory(externalAudio).also { resources += it }
-        val audio = DefaultMediaSourceFactory(
-            audioFactory,
-            trackBitrates.observe(DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true), source = 1),
-        ).createMediaSource(MediaItem.fromUri(externalAudio.uri))
-        MergingMediaSource(true, video, FilteringMediaSource(audio, C.TRACK_TYPE_AUDIO))
-    }
-    return ExoPlayer.Builder(context, renderers)
-        .setLoadControl(loadControl)
-        .build()
-        .apply { setMediaSource(source) }
+    sharedReader: SharedMediaReader? = null,
+): ExoPlayer = createVideoExoPlayer(context, media.source is LocalFileSource, decoder).apply {
+    setMediaSource(createVideoMediaSource(media, assSubtitles, externalAudio, trackBitrates, sharedReader, resources))
 }
 
 /** libmpv plays video and audio while the Matroska extractor supplies subtitle tracks. */
@@ -96,18 +193,30 @@ internal fun createVideoSubtitleReader(
     media: StreamingMedia,
     subtitles: AssSubtitles,
     resources: MutableList<AutoCloseable> = mutableListOf(),
+    sharedReader: SharedMediaReader? = null,
 ): ExoPlayer {
-    val factory = FileSourceDataSource.Factory(media).also { resources += it }
+    val (factory, mediaItem) = dataSourceFactoryFor(media, sharedReader, resources)
+    val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(2_000, 5_000, 100, 200)
+        .setTargetBufferBytes(4 * 1024 * 1024)
+        .setPrioritizeTimeOverSizeThresholds(false)
+        .build()
     return ExoPlayer.Builder(context)
+        .setLoadControl(loadControl)
         .setMediaSourceFactory(DefaultMediaSourceFactory(factory, subtitles.extractorsFactory()))
         .build().apply {
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
                 .build()
-            setMediaItem(MediaItem.fromUri(media.uri))
+            setMediaItem(mediaItem)
         }
 }
+
+private val VIDEO_AUDIO_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+    .setUsage(C.USAGE_MEDIA)
+    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+    .build()
 
 @OptIn(UnstableApi::class)
 internal fun ExoPlayer.canRetryVideoWithAnotherDecoder(error: PlaybackException): Boolean {

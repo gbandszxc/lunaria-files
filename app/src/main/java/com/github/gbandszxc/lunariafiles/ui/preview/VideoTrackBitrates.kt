@@ -71,26 +71,48 @@ internal class VideoTrackBitrates {
 
     private class TrackSamples {
         @Volatile var formatId: String? = null
-        private val windows = linkedMapOf<Long, Window>()
+        private val windowIndices = LongArray(RING_SIZE) { Long.MIN_VALUE }
+        private val firstUs = LongArray(RING_SIZE)
+        private val lastUs = LongArray(RING_SIZE)
+        private val bytes = LongArray(RING_SIZE)
 
         @Synchronized
         fun add(timeUs: Long, size: Int) {
             if (timeUs < 0 || size <= 0) return
-            val window = windows.getOrPut(timeUs / WindowUs) { Window(timeUs, timeUs) }
-            window.firstUs = minOf(window.firstUs, timeUs)
-            window.lastUs = maxOf(window.lastUs, timeUs)
-            window.bytes += size
-            if (windows.size > 48) windows.remove(windows.keys.first())
+            val index = timeUs / WindowUs
+            val slot = (index and RING_MASK).toInt()
+            if (windowIndices[slot] != index) {
+                windowIndices[slot] = index
+                firstUs[slot] = timeUs
+                lastUs[slot] = timeUs
+                bytes[slot] = size.toLong()
+            } else {
+                if (timeUs < firstUs[slot]) firstUs[slot] = timeUs
+                if (timeUs > lastUs[slot]) lastUs[slot] = timeUs
+                bytes[slot] += size.toLong()
+            }
         }
 
         @Synchronized
-        fun estimate(index: Long): Long? = windows[index]?.bitrate() ?: windows[index - 1]?.bitrate() ?: windows[index + 1]?.bitrate()
+        fun estimate(index: Long): Long? =
+            bitrateAt(index) ?: bitrateAt(index - 1) ?: bitrateAt(index + 1)
+
+        private fun bitrateAt(index: Long): Long? {
+            if (index < 0) return null
+            val slot = (index and RING_MASK).toInt()
+            if (windowIndices[slot] != index) return null
+            val span = lastUs[slot] - firstUs[slot]
+            return if (span >= 500_000L) bytes[slot] * 8_000_000L / span else null
+        }
 
         @Synchronized
-        fun clear() = windows.clear()
+        fun clear() {
+            windowIndices.fill(Long.MIN_VALUE)
+        }
     }
 
-    private data class Window(var firstUs: Long, var lastUs: Long, var bytes: Long = 0) {
-        fun bitrate(): Long? = (lastUs - firstUs).takeIf { it >= 500_000L }?.let { bytes * 8_000_000L / it }
+    private companion object {
+        const val RING_SIZE = 64
+        const val RING_MASK = 63L
     }
 }

@@ -40,7 +40,7 @@ import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
 import io.github.peerless2012.ass.media.type.AssRenderType
 import io.github.peerless2012.ass.media.widget.AssSubtitleView
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import java.lang.ref.SoftReference
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,9 +49,14 @@ import kotlin.math.min
 
 @UnstableApi
 internal class AssSubtitles(private val resources: Resources) {
-    val handler = AssHandler(AssRenderType.OVERLAY_OPEN_GL, AssHandlerConfig(cacheSize = 32, maxRenderPixels = 1920 * 1080))
+    private val handlerLazy = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AssHandler(AssRenderType.OVERLAY_OPEN_GL, AssHandlerConfig(cacheSize = 32, maxRenderPixels = 1920 * 1080))
+    }
+    val handler: AssHandler
+        get() = handlerLazy.value
     private val embeddedTracks = mutableMapOf<String, AssTrack>()
     val sampleRevision = AtomicInteger()
+    @Volatile var onSampleUpdated: (() -> Unit)? = null
     private var loadedSidecar: AssTrack? = null
     private var fontsLoaded = false
     private var released = false
@@ -108,13 +113,20 @@ internal class AssSubtitles(private val resources: Resources) {
     @Synchronized
     fun release() {
         released = true
-        handler.release()
+        onSampleUpdated = null
+        if (handlerLazy.isInitialized()) {
+            handlerLazy.value.release()
+        }
         embeddedTracks.clear()
     }
 }
 
-private object AssFontCache {
+internal object AssFontCache {
     private var cached: SoftReference<Map<String, ByteArray>>? = null
+
+    fun warmUp(resources: Resources) {
+        fonts(resources)
+    }
 
     @SuppressLint("ResourceType")
     @Synchronized
@@ -135,26 +147,37 @@ private val assFontTag = Regex("""\\fn([^\\(){}]*)""")
 private fun useMiSansInAss(script: String): String {
     var section = ""
     var fontColumn = 1
-    return script.lineSequence().mapNotNull { line ->
+    val out = StringBuilder(script.length)
+    var first = true
+    for (line in script.lineSequence()) {
         val trimmed = line.trim()
         if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
             section = trimmed.lowercase()
             fontColumn = 1
         }
-        if (section == "[fonts]") return@mapNotNull null
-        if (section == "[v4+ styles]" || section == "[v4 styles]" || section == "[v4++ styles]") {
-            val key = trimmed.substringBefore(':')
-            val values = trimmed.substringAfter(':').split(',')
-            if (key.equals("Format", ignoreCase = true)) {
-                fontColumn = values.indexOfFirst { it.trim().equals("Fontname", ignoreCase = true) }
-            } else if (key.equals("Style", ignoreCase = true) && fontColumn in values.indices) {
-                return@mapNotNull "$key:" + values.mapIndexed { i, value ->
-                    if (i == fontColumn) miSansFamily(value) else value
-                }.joinToString(",")
+        if (section == "[fonts]") continue
+        val rewritten = when {
+            section == "[v4+ styles]" || section == "[v4 styles]" || section == "[v4++ styles]" -> {
+                val key = trimmed.substringBefore(':')
+                val values = trimmed.substringAfter(':').split(',')
+                if (key.equals("Format", ignoreCase = true)) {
+                    fontColumn = values.indexOfFirst { it.trim().equals("Fontname", ignoreCase = true) }
+                    line
+                } else if (key.equals("Style", ignoreCase = true) && fontColumn in values.indices) {
+                    "$key:" + values.mapIndexed { i, value ->
+                        if (i == fontColumn) miSansFamily(value) else value
+                    }.joinToString(",")
+                } else {
+                    line
+                }
             }
+            section == "[events]" && trimmed.startsWith("Dialogue:", ignoreCase = true) -> useMiSansInAssDialogue(line)
+            else -> line
         }
-        if (section == "[events]" && trimmed.startsWith("Dialogue:", ignoreCase = true)) useMiSansInAssDialogue(line) else line
-    }.joinToString("\n")
+        if (!first) out.append('\n') else first = false
+        out.append(rewritten)
+    }
+    return out.toString()
 }
 
 private fun miSansFamily(font: String) = if (font.trimStart().startsWith('@')) "@MiSans" else "MiSans"
@@ -168,7 +191,7 @@ private fun useMiSansInAssDialogue(dialogue: String): String {
 
 @UnstableApi
 internal fun AssSubtitles.extractorsFactory(): ExtractorsFactory {
-    val default = DefaultExtractorsFactory()
+    val default = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
     val defaultSubtitles = DefaultSubtitleParserFactory()
     val allButStyledAss = object : SubtitleParser.Factory by defaultSubtitles {
         override fun supportsFormat(format: Format): Boolean =
@@ -215,6 +238,9 @@ private class AssTrackOutput(
     private var fallback: TrackOutput = output
     private var sample: String? = null
     private val encoder = CueEncoder()
+    private val reusableCueBytes = ParsableByteArray()
+    private var lastCueDurationMs = -1L
+    private var lastEmptyCue: ByteArray? = null
 
     override fun format(format: Format) {
         if (format.sampleMimeType != MimeTypes.TEXT_SSA) {
@@ -255,8 +281,17 @@ private class AssTrackOutput(
         val durationMs = assDurationMs(fields[1]) ?: return
         track.readChunk(timeUs / 1000, durationMs, useMiSansInAssDialogue(fields[2]).encodeToByteArray())
         subtitles.sampleRevision.incrementAndGet()
-        val emptyCue = encoder.encode(emptyList(), durationMs * 1000)
-        output.sampleData(ParsableByteArray(emptyCue), emptyCue.size)
+        subtitles.onSampleUpdated?.invoke()
+        val emptyCue = if (durationMs == lastCueDurationMs && lastEmptyCue != null) {
+            checkNotNull(lastEmptyCue)
+        } else {
+            encoder.encode(emptyList(), durationMs * 1000).also {
+                lastCueDurationMs = durationMs
+                lastEmptyCue = it
+            }
+        }
+        reusableCueBytes.reset(emptyCue, emptyCue.size)
+        output.sampleData(reusableCueBytes, emptyCue.size)
         output.sampleMetadata(timeUs, flags, emptyCue.size, 0, null)
     }
 }
@@ -279,11 +314,25 @@ internal fun AssSubtitleLayer(
         val render = handler.render ?: return@LaunchedEffect
         if (size.width > 0 && size.height > 0) render.setStorageSize(size.width, size.height)
         render.setTrack(track)
-        var lastPosition = -1L
-        var lastRevision = -1
-        while (true) {
-            if (!player.isPlaying && lastPosition >= 0) delay(50)
-            withFrameNanos {
+        val wakeups = Channel<Unit>(Channel.CONFLATED)
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    )
+                ) {
+                    wakeups.trySend(Unit)
+                }
+            }
+        }
+        player.addListener(listener)
+        subtitles.onSampleUpdated = { wakeups.trySend(Unit) }
+        try {
+            var lastPosition = -1L
+            var lastRevision = -1
+            while (true) {
                 val position = player.currentPosition
                 val revision = subtitles.sampleRevision.get()
                 val draw = handler.videoTimeCallback
@@ -292,7 +341,15 @@ internal fun AssSubtitleLayer(
                     lastPosition = position
                     lastRevision = revision
                 }
+                if (player.isPlaying || draw == null) {
+                    withFrameNanos {}
+                } else {
+                    wakeups.receive()
+                }
             }
+        } finally {
+            subtitles.onSampleUpdated = null
+            player.removeListener(listener)
         }
     }
     val density = LocalDensity.current.density

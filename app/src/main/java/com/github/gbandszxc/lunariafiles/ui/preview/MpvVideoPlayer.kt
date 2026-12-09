@@ -20,6 +20,7 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import com.github.gbandszxc.lunariafiles.R
+import com.github.gbandszxc.lunariafiles.domain.SharedMediaReader
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.openFileDescriptor
 import com.google.common.util.concurrent.Futures
@@ -29,6 +30,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -38,6 +40,7 @@ internal class MpvVideoPlayer(
     private val stream: StreamingMedia,
     private var useExternalSubtitles: Boolean,
     private val externalAudio: StreamingMedia? = null,
+    private val sharedReader: SharedMediaReader? = null,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     private val mediaItem = MediaItem.fromUri(stream.uri)
     private val handler = Handler(Looper.getMainLooper())
@@ -64,17 +67,17 @@ internal class MpvVideoPlayer(
     private var notifyFirstFrame = false
 
     private var pendingSeek: Long? = null
-    private var lastTimePosMs = 0L
-    private var lastTimePosUptimeMs = 0L
+    @Volatile private var lastTimePosMs = 0L
+    @Volatile private var lastTimePosUptimeMs = 0L
     private var durationMs = C.TIME_UNSET
-    private var bufferedPositionMs = 0L
+    @Volatile private var bufferedPositionMs = 0L
 
     private var videoWidth = 0
     private var videoHeight = 0
     private var videoPixelRatio = 1f
-    private var videoBitrateBps: Double? = null
-    private var audioBitrateBps: Double? = null
-    private var containerFps: Double? = null
+    @Volatile private var videoBitrateBps: Double? = null
+    @Volatile private var audioBitrateBps: Double? = null
+    @Volatile private var containerFps: Double? = null
 
     private var parsedTracks: List<MpvTrack> = emptyList()
     private var preferredAudioId: Int? = null
@@ -219,15 +222,31 @@ internal class MpvVideoPlayer(
 
     override fun handlePrepare() = Futures.immediateVoidFuture().also {
         if (released) return@also
+        val cachedFontDir = MpvFontCache.peekFontDir(context)
+        if (cachedFontDir != null) {
+            prepareNative(cachedFontDir)
+        } else {
+            state = Player.STATE_BUFFERING
+            invalidateState()
+            mpvIoExecutor.execute {
+                val fontDir = MpvFontCache.ensureFontDir(context)
+                handler.post {
+                    if (!released) prepareNative(fontDir)
+                }
+            }
+        }
+    }
+
+    private fun prepareNative(fontDir: File?) {
+        if (released || mpv != null) return
         try {
-            val fileDescriptor = stream.openFileDescriptor(context)
+            val fileDescriptor = stream.openFileDescriptor(context, sharedReader)
             descriptor = fileDescriptor
             val native = checkNotNull(MPVLib.create(context.applicationContext)) { "无法初始化 libmpv 实例" }
             mpv = native
 
             native.requestLogMessages("warn")
             val mpvCacheDir = File(context.cacheDir, "mpv").apply { mkdirs() }
-            val fontDir = MpvFontCache.ensureFontDir(context)
 
             native.setOptionString("config", "no")
             native.setOptionString("gpu-shader-cache-dir", mpvCacheDir.path)
@@ -238,6 +257,7 @@ internal class MpvVideoPlayer(
             native.setOptionString("opengl-es", "yes")
             native.setOptionString("ao", "aaudio,audiotrack,opensles")
             native.setOptionString("hwdec", "no")
+            native.setOptionString("vd-lavc-threads", "0")
             native.setOptionString("hdr-compute-peak", "no")
             native.setOptionString("tone-mapping", "bt.2390")
             native.setOptionString("force-window", "no")
@@ -247,6 +267,8 @@ internal class MpvVideoPlayer(
             native.setOptionString("osd-level", "0")
             native.setOptionString("audio-set-media-role", "yes")
             native.setOptionString("cache", "yes")
+            native.setOptionString("cache-pause-wait", "0.5")
+            native.setOptionString("demuxer-readahead-secs", "20")
             native.setOptionString("demuxer-max-bytes", "48MiB")
             native.setOptionString("demuxer-max-back-bytes", "16MiB")
             native.setOptionString("sub-scale-with-window", "yes")
@@ -290,6 +312,22 @@ internal class MpvVideoPlayer(
         }
     }
 
+    fun seekScrub(positionMs: Long) {
+        if (released) return
+        val target = if (positionMs == C.TIME_UNSET) 0L else positionMs.coerceAtLeast(0L)
+        pendingSeek = target
+        if (fileLoaded && seekable && (externalAudio == null || externalAudioSelected)) {
+            val native = mpv ?: return
+            pendingSeek = null
+            eofReached = false
+            lastTimePosMs = target
+            lastTimePosUptimeMs = SystemClock.uptimeMillis()
+            native.command(arrayOf("seek", formatSeconds(target), "absolute+keyframes"))
+            syncPlaybackAndVolume(native)
+            invalidateState()
+        }
+    }
+
     override fun handleSetPlayWhenReady(playWhenReady: Boolean) = Futures.immediateVoidFuture().also {
         shouldPlay = playWhenReady
         val native = mpv ?: return@also
@@ -325,16 +363,20 @@ internal class MpvVideoPlayer(
         unbindSurface()
         val native = mpv
         mpv = null
-        try {
-            native?.removeObserver(mpvObserver)
-            native?.destroy()
-        } finally {
+        val audioFd = audioDescriptor
+        audioDescriptor = null
+        val mainFd = descriptor
+        descriptor = null
+        native?.removeObserver(mpvObserver)
+        mpvDestroyExecutor.execute {
             try {
-                audioDescriptor?.let { runCatching { it.close() } }
-                audioDescriptor = null
+                native?.destroy()
             } finally {
-                descriptor?.let { runCatching { it.close() } }
-                descriptor = null
+                try {
+                    audioFd?.let { runCatching { it.close() } }
+                } finally {
+                    mainFd?.let { runCatching { it.close() } }
+                }
             }
         }
     }
@@ -468,33 +510,37 @@ internal class MpvVideoPlayer(
         }
 
         override fun eventProperty(property: String, value: Double) {
-            handler.post {
-                if (released || mpv == null) return@post
-                when (property) {
-                    "time-pos" -> {
-                        lastTimePosMs = (value * 1000.0).roundToLong().coerceAtLeast(0L)
-                        lastTimePosUptimeMs = SystemClock.uptimeMillis()
-                    }
-                    "duration" -> {
-                        val ms = (value * 1000.0).roundToLong()
-                        if (ms > 0 && ms != durationMs) {
-                            durationMs = ms
-                            invalidateState()
+            when (property) {
+                "time-pos" -> {
+                    lastTimePosMs = (value * 1000.0).roundToLong().coerceAtLeast(0L)
+                    lastTimePosUptimeMs = SystemClock.uptimeMillis()
+                }
+                "demuxer-cache-time" -> {
+                    bufferedPositionMs = (value * 1000.0).roundToLong().coerceAtLeast(0L)
+                }
+                "video-bitrate" -> videoBitrateBps = value
+                "audio-bitrate" -> audioBitrateBps = value
+                "container-fps" -> containerFps = value
+                "duration" -> {
+                    val ms = (value * 1000.0).roundToLong()
+                    if (ms > 0 && ms != durationMs) {
+                        handler.post {
+                            if (released || mpv == null) return@post
+                            if (ms != durationMs) {
+                                durationMs = ms
+                                invalidateState()
+                            }
                         }
                     }
-                    "demuxer-cache-time" -> {
-                        bufferedPositionMs = (value * 1000.0).roundToLong().coerceAtLeast(0L)
-                    }
-                    "video-params/par" -> {
-                        if (value.isFinite() && value > 0.0) {
+                }
+                "video-params/par" -> {
+                    if (value.isFinite() && value > 0.0) {
+                        handler.post {
+                            if (released || mpv == null) return@post
                             videoPixelRatio = value.toFloat()
                             invalidateState()
                         }
                     }
-                    "video-bitrate" -> videoBitrateBps = value
-                    "audio-bitrate" -> audioBitrateBps = value
-                    "container-fps" -> containerFps = value
-                    else -> return@post
                 }
             }
         }
@@ -715,6 +761,13 @@ internal class MpvVideoPlayer(
     }
 
     private companion object {
+        val mpvIoExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "MpvIoPrep").apply { isDaemon = true }
+        }
+        val mpvDestroyExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "MpvDestroy").apply { isDaemon = true }
+        }
+
         val COMMANDS = Player.Commands.Builder().addAll(
             Player.COMMAND_PLAY_PAUSE,
             Player.COMMAND_PREPARE,
@@ -762,6 +815,18 @@ private object MpvFontCache {
         "misans_bold.otf" to R.font.misans_bold,
     )
     private val expectedSizes = mutableMapOf<String, Long>()
+
+    @Synchronized
+    fun peekFontDir(context: Context): File? {
+        val dir = File(context.cacheDir, "mpv/fonts")
+        for ((name, _) in fonts) {
+            val target = File(dir, name)
+            val knownSize = expectedSizes[name]
+            val valid = target.isFile && if (knownSize != null) target.length() == knownSize else target.length() > 0L
+            if (!valid) return null
+        }
+        return dir
+    }
 
     @Synchronized
     fun ensureFontDir(context: Context): File? = try {

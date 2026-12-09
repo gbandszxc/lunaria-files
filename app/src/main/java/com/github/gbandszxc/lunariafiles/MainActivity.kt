@@ -16,7 +16,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.OptIn
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.net.toUri
@@ -131,6 +135,7 @@ class MainActivity : ComponentActivity() {
             runCatching { ResourcesCompat.getFont(applicationContext, R.font.misans_regular) }
             runCatching { ResourcesCompat.getFont(applicationContext, R.font.misans_semibold) }
             runCatching { ResourcesCompat.getFont(applicationContext, R.font.misans_bold) }
+            warmUpVideoCodecs()
         }
         lifecycleScope.launch { cleanInterruptedPackageDownload(applicationContext) }
         val appName = getString(R.string.app_name)
@@ -398,6 +403,21 @@ class MainActivity : ComponentActivity() {
         val granted = grantedMediaPermissions()
         if (lastGrantedMediaPermissions?.let { it != granted } == true) viewModel.onMediaPermissionsChanged()
         lastGrantedMediaPermissions = granted
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun warmUpVideoCodecs() {
+        val selector = MediaCodecSelector.DEFAULT
+        val mimes = arrayOf(
+            MimeTypes.VIDEO_H264,
+            MimeTypes.VIDEO_H265,
+            MimeTypes.VIDEO_AV1,
+            MimeTypes.VIDEO_VP9,
+            MimeTypes.AUDIO_AAC,
+        )
+        for (mime in mimes) {
+            runCatching { selector.getDecoderInfos(mime, false, false) }
+        }
     }
 
     private fun withLocalAccess(required: Boolean, action: () -> Unit) {
