@@ -4,11 +4,17 @@ import android.annotation.SuppressLint
 import android.content.res.Resources
 import android.net.Uri
 import android.util.Log
+import android.view.TextureView
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +46,6 @@ import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.AssHandlerConfig
 import io.github.peerless2012.ass.media.type.AssRenderType
 import io.github.peerless2012.ass.media.widget.AssSubtitleView
-import kotlinx.coroutines.channels.Channel
 import java.lang.ref.SoftReference
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -310,46 +315,40 @@ internal fun AssSubtitleLayer(
     onView: (android.view.View?) -> Unit,
 ) {
     val handler = subtitles.handler
-    LaunchedEffect(handler, track, player, size) {
+    var assChild by remember(handler) { mutableStateOf<android.view.View?>(null) }
+    val wakeups = rememberPlayerWakeupChannel(player, handler, track, size)
+    DisposableEffect(subtitles, wakeups) {
+        subtitles.onSampleUpdated = { wakeups.trySend(Unit) }
+        onDispose { subtitles.onSampleUpdated = null }
+    }
+    LaunchedEffect(handler, track, player, size, wakeups) {
         val render = handler.render ?: return@LaunchedEffect
         if (size.width > 0 && size.height > 0) render.setStorageSize(size.width, size.height)
         render.setTrack(track)
-        val wakeups = Channel<Unit>(Channel.CONFLATED)
-        val listener = object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                if (events.containsAny(
-                        Player.EVENT_IS_PLAYING_CHANGED,
-                        Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_PLAYBACK_STATE_CHANGED,
-                    )
-                ) {
-                    wakeups.trySend(Unit)
-                }
+        var lastPosition = -1L
+        var lastRevision = -1
+        while (true) {
+            val (position, isPlaying, surfaceReady) = onPlayerMainThread {
+                val child = assChild
+                val ready = (child as? TextureView)?.isAvailable ?: (child != null)
+                Triple(player.currentPosition, player.isPlaying, ready)
             }
-        }
-        player.addListener(listener)
-        subtitles.onSampleUpdated = { wakeups.trySend(Unit) }
-        try {
-            var lastPosition = -1L
-            var lastRevision = -1
-            while (true) {
-                val position = player.currentPosition
-                val revision = subtitles.sampleRevision.get()
-                val draw = handler.videoTimeCallback
-                if ((position != lastPosition || revision != lastRevision) && draw != null) {
-                    draw(position * 1000)
-                    lastPosition = position
-                    lastRevision = revision
-                }
-                if (player.isPlaying || draw == null) {
-                    withFrameNanos {}
-                } else {
-                    wakeups.receive()
-                }
+            val revision = subtitles.sampleRevision.get()
+            val draw = handler.videoTimeCallback
+            if (!surfaceReady) {
+                lastPosition = -1L
+                lastRevision = -1
+            } else if (draw != null && (position != lastPosition || revision != lastRevision)) {
+                // Pass >= 1us so AssRenderThread.sizeChangedInternal (which checks != 0L) also redraws at 0ms.
+                draw((position * 1000L).coerceAtLeast(1L))
+                lastPosition = position
+                lastRevision = revision
             }
-        } finally {
-            subtitles.onSampleUpdated = null
-            player.removeListener(listener)
+            if (isPlaying || draw == null || !surfaceReady) {
+                withFrameNanos {}
+            } else {
+                wakeups.receive()
+            }
         }
     }
     val density = LocalDensity.current.density
@@ -367,8 +366,15 @@ internal fun AssSubtitleLayer(
         AndroidView(
             factory = { AssSubtitleView(it, handler) },
             modifier = Modifier.requiredSize(width, height),
-            update = { onView(it.getChildAt(0)) },
-            onRelease = { onView(null) },
+            update = {
+                val child = it.getChildAt(0)
+                assChild = child
+                onView(child)
+            },
+            onRelease = {
+                assChild = null
+                onView(null)
+            },
         )
     }
 }

@@ -4,12 +4,20 @@ import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.FileDataSource
@@ -245,4 +253,48 @@ internal fun ExoPlayer.canRetryVideoWithAnotherDecoder(error: PlaybackException)
         ExoPlaybackException.TYPE_UNEXPECTED -> true
         else -> false
     }
+}
+
+/**
+ * Ensures [Player] state queries inside coroutine effects execute on the Android main thread,
+ * avoiding `IllegalStateException` when Compose test dispatchers resume on an instrumentation thread.
+ */
+internal suspend inline fun <T> onPlayerMainThread(crossinline block: () -> T): T =
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+        block()
+    } else {
+        withContext(Dispatchers.Main.immediate) { block() }
+    }
+
+/**
+ * Binds [Player.Listener] inside [DisposableEffect] so listener registration and removal stay on
+ * the main thread even when the consuming `LaunchedEffect` is driven by a test dispatcher.
+ */
+@Composable
+internal fun rememberPlayerWakeupChannel(
+    player: Player?,
+    key1: Any? = Unit,
+    key2: Any? = Unit,
+    key3: Any? = Unit,
+): Channel<Unit> {
+    val wakeups = remember(player, key1, key2, key3) { Channel<Unit>(Channel.CONFLATED) }
+    DisposableEffect(player, key1, key2, key3) {
+        if (player == null) return@DisposableEffect onDispose {}
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    )
+                ) {
+                    wakeups.trySend(Unit)
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    return wakeups
 }

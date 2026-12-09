@@ -192,7 +192,6 @@ import io.github.peerless2012.ass.AssTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -1465,7 +1464,7 @@ private fun VideoPlayer(
         if (onSavePosition == null) return@LaunchedEffect
         while (true) {
             delay(5_000)
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) savePosition()
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) onPlayerMainThread { savePosition() }
         }
     }
 
@@ -1645,18 +1644,22 @@ private fun VideoPlayer(
     }
     val actualAudioId = if (externalAudio != null) null else if (player is MpvVideoPlayer) mpvSelectedAudioId else playbackAudioTrack?.id
     LaunchedEffect(player, requestedSystemAudio, requestedAudioId) {
-        when (player) {
-            is MpvVideoPlayer -> player.selectAudioTrack(requestedAudioId)
-            is ExoPlayer -> player.selectVideoTrack(C.TRACK_TYPE_AUDIO, requestedSystemAudio)
+        onPlayerMainThread {
+            when (player) {
+                is MpvVideoPlayer -> player.selectAudioTrack(requestedAudioId)
+                is ExoPlayer -> player.selectVideoTrack(C.TRACK_TYPE_AUDIO, requestedSystemAudio)
+            }
         }
     }
     LaunchedEffect(player, externalAudioSelected) {
         if (externalAudio == null) return@LaunchedEffect
         if (externalAudioSelected) {
-            if (player is ExoPlayer) player.volume = 1f
+            onPlayerMainThread {
+                if (player is ExoPlayer) player.volume = 1f
+            }
         } else {
             delay(12_000)
-            retryOrShowError("外挂音轨无法播放")
+            onPlayerMainThread { retryOrShowError("外挂音轨无法播放") }
         }
     }
     val hasExternalSubtitle = plainCues.isNotEmpty() || (styledScript != null && sidecarTrack != null)
@@ -1705,42 +1708,36 @@ private fun VideoPlayer(
     val actualEmbeddedId = if (hasExternalSubtitle) null else if (useMpvSubtitles) mpvSelectedId else currentTextTrack?.id
     LaunchedEffect(textPlayer, requestedTextTrack) {
         if (textPlayer == null) return@LaunchedEffect
-        val switchingTrack = requestedTextTrack != null && !requestedTextTrack.selected
-        if (switchingTrack) embeddedCues = CueGroup.EMPTY_TIME_ZERO
-        textPlayer.selectVideoTrack(C.TRACK_TYPE_TEXT, requestedTextTrack)
-        // Re-render the current cue even when the playback clock is paused.
-        if (subtitleReader == null && switchingTrack && requestedTextTrack.format.codecs != MimeTypes.TEXT_SSA &&
-            !player.playWhenReady && textPlayer.isCurrentMediaItemSeekable
-        ) {
-            textPlayer.seekTo(player.currentPosition)
+        onPlayerMainThread {
+            val switchingTrack = requestedTextTrack != null && !requestedTextTrack.selected
+            if (switchingTrack) embeddedCues = CueGroup.EMPTY_TIME_ZERO
+            textPlayer.selectVideoTrack(C.TRACK_TYPE_TEXT, requestedTextTrack)
+            // Re-render the current cue even when the playback clock is paused.
+            if (subtitleReader == null && switchingTrack && requestedTextTrack.format.codecs != MimeTypes.TEXT_SSA &&
+                !player.playWhenReady && textPlayer.isCurrentMediaItemSeekable
+            ) {
+                textPlayer.seekTo(player.currentPosition)
+            }
         }
     }
     if (player is MpvVideoPlayer) {
         LaunchedEffect(player, useMpvSubtitles, hasExternalSubtitle, requestedEmbeddedId) {
-            player.selectSubtitleTrack(requestedEmbeddedId, enabled = useMpvSubtitles && !hasExternalSubtitle)
-        }
-    }
-    LaunchedEffect(player, subtitleReader, readerFailed, readerReady) {
-        if (subtitleReader == null || readerFailed) return@LaunchedEffect
-        val wakeups = Channel<Unit>(Channel.CONFLATED)
-        val listener = object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                if (events.containsAny(
-                        Player.EVENT_IS_PLAYING_CHANGED,
-                        Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
-                        Player.EVENT_PLAYBACK_STATE_CHANGED,
-                    )
-                ) {
-                    wakeups.trySend(Unit)
-                }
+            onPlayerMainThread {
+                player.selectSubtitleTrack(requestedEmbeddedId, enabled = useMpvSubtitles && !hasExternalSubtitle)
             }
         }
-        player.addListener(listener)
-        try {
-            var lastSpeed = Float.NaN
-            var lastPlaying: Boolean? = null
-            while (true) {
+    }
+    val subtitleReaderWakeups = rememberPlayerWakeupChannel(
+        player = player.takeIf { subtitleReader != null && !readerFailed },
+        key1 = subtitleReader,
+        key2 = readerFailed,
+    )
+    LaunchedEffect(player, subtitleReader, readerFailed, readerReady, subtitleReaderWakeups) {
+        if (subtitleReader == null || readerFailed) return@LaunchedEffect
+        var lastSpeed = Float.NaN
+        var lastPlaying: Boolean? = null
+        while (true) {
+            val isPlaying = onPlayerMainThread {
                 val clock = player.currentPosition
                 if (subtitleReader.isCurrentMediaItemSeekable &&
                     kotlin.math.abs(subtitleReader.currentPosition - clock) > 500
@@ -1752,26 +1749,27 @@ private fun VideoPlayer(
                     subtitleReader.setPlaybackSpeed(currentSpeed)
                     lastSpeed = currentSpeed
                 }
-                val isPlaying = player.isPlaying
-                if (isPlaying != lastPlaying) {
-                    subtitleReader.playWhenReady = isPlaying
-                    lastPlaying = isPlaying
+                val playing = player.isPlaying
+                if (playing != lastPlaying) {
+                    subtitleReader.playWhenReady = playing
+                    lastPlaying = playing
                 }
-                if (isPlaying) {
-                    withTimeoutOrNull(250L) { wakeups.receive() }
-                } else {
-                    wakeups.receive()
-                }
+                playing
             }
-        } finally {
-            player.removeListener(listener)
+            if (isPlaying) {
+                withTimeoutOrNull(250L) { subtitleReaderWakeups.receive() }
+            } else {
+                subtitleReaderWakeups.receive()
+            }
         }
     }
     LaunchedEffect(player, ready, renderedFrame, error) {
         if (ready && !renderedFrame && error == null) {
             delay(8_000)
-            if (!renderedFrame && player.playbackState == Player.STATE_READY) {
-                retryOrShowError("未能显示视频画面")
+            onPlayerMainThread {
+                if (!renderedFrame && player.playbackState == Player.STATE_READY) {
+                    retryOrShowError("未能显示视频画面")
+                }
             }
         }
     }
@@ -2376,48 +2374,36 @@ private fun PlainSubtitleOverlay(
     DisposableEffect(cues) {
         onDispose { latestOnActiveChanged(false) }
     }
-    LaunchedEffect(player, cues) {
-        val wakeups = Channel<Unit>(Channel.CONFLATED)
-        val listener = object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                if (events.containsAny(
-                        Player.EVENT_IS_PLAYING_CHANGED,
-                        Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
-                        Player.EVENT_PLAYBACK_STATE_CHANGED,
-                    )
-                ) {
-                    wakeups.trySend(Unit)
-                }
+    val wakeups = rememberPlayerWakeupChannel(player, cues)
+    LaunchedEffect(player, cues, wakeups) {
+        while (true) {
+            val (pos, isPlaying, speed) = onPlayerMainThread {
+                Triple(
+                    player.currentPosition.coerceAtLeast(0L),
+                    player.isPlaying,
+                    player.playbackParameters.speed,
+                )
             }
-        }
-        player.addListener(listener)
-        try {
-            while (true) {
-                val pos = player.currentPosition.coerceAtLeast(0L)
-                val idx = findActiveSubtitleCueIndex(cues, pos)
-                if (idx != activeIndex) {
-                    activeIndex = idx
-                    latestOnActiveChanged(idx >= 0)
-                }
-                if (player.isPlaying) {
-                    val delayMs = nextSubtitleWakeupDelayMs(
-                        cues = cues,
-                        activeIndex = idx,
-                        positionMs = pos,
-                        speed = player.playbackParameters.speed,
-                    )
-                    if (delayMs == Long.MAX_VALUE) {
-                        wakeups.receive()
-                    } else {
-                        withTimeoutOrNull(delayMs.coerceAtMost(2_000L)) { wakeups.receive() }
-                    }
-                } else {
+            val idx = findActiveSubtitleCueIndex(cues, pos)
+            if (idx != activeIndex) {
+                activeIndex = idx
+                latestOnActiveChanged(idx >= 0)
+            }
+            if (isPlaying) {
+                val delayMs = nextSubtitleWakeupDelayMs(
+                    cues = cues,
+                    activeIndex = idx,
+                    positionMs = pos,
+                    speed = speed,
+                )
+                if (delayMs == Long.MAX_VALUE) {
                     wakeups.receive()
+                } else {
+                    withTimeoutOrNull(delayMs.coerceAtMost(2_000L)) { wakeups.receive() }
                 }
+            } else {
+                wakeups.receive()
             }
-        } finally {
-            player.removeListener(listener)
         }
     }
     val text = if (activeIndex in cues.indices) cues[activeIndex].text else null
@@ -2734,34 +2720,23 @@ private fun VideoProgressSection(
     var scrubbingPreviewMs by remember(player, playbackKey) { mutableStateOf<Long?>(null) }
     var lastDragSeekAtMs by remember(player, playbackKey) { mutableLongStateOf(0L) }
 
-    LaunchedEffect(player, playbackKey) {
-        val wakeups = Channel<Unit>(Channel.CONFLATED)
-        val listener = object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                if (events.containsAny(
-                        Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_IS_PLAYING_CHANGED,
-                        Player.EVENT_PLAYBACK_STATE_CHANGED,
-                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
-                    )
-                ) {
-                    wakeups.trySend(Unit)
-                }
+    val wakeups = rememberPlayerWakeupChannel(player, playbackKey)
+    LaunchedEffect(player, playbackKey, wakeups) {
+        while (true) {
+            val (pos, buffered, isPlaying) = onPlayerMainThread {
+                Triple(
+                    player.currentPosition.coerceAtLeast(0L),
+                    player.bufferedPosition.coerceAtLeast(0L),
+                    player.isPlaying,
+                )
             }
-        }
-        player.addListener(listener)
-        try {
-            while (true) {
-                sampledPositionMs = player.currentPosition.coerceAtLeast(0L)
-                sampledBufferedMs = player.bufferedPosition.coerceAtLeast(0L)
-                if (player.isPlaying) {
-                    withTimeoutOrNull(250L) { wakeups.receive() }
-                } else {
-                    wakeups.receive()
-                }
+            sampledPositionMs = pos
+            sampledBufferedMs = buffered
+            if (isPlaying) {
+                withTimeoutOrNull(250L) { wakeups.receive() }
+            } else {
+                wakeups.receive()
             }
-        } finally {
-            player.removeListener(listener)
         }
     }
 
