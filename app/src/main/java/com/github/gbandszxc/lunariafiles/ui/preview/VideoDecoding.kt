@@ -3,6 +3,7 @@ package com.github.gbandszxc.lunariafiles.ui.preview
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -138,7 +139,11 @@ internal fun createVideoExoPlayer(
         .build()
     val renderers = DefaultRenderersFactory(context)
         .setEnableDecoderFallback(true)
-        .experimentalSetEnableMediaCodecBufferDecodeOnlyFlag(true)
+        .apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                experimentalSetEnableMediaCodecBufferDecodeOnlyFlag(true)
+            }
+        }
         .setEnableAudioOutputPlaybackParameters(true)
         .setMediaCodecSelector { mimeType, secure, tunneling ->
             val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
