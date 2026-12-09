@@ -31,21 +31,38 @@ internal class DanmakuOptions(values: Map<String, String> = emptyMap()) {
 
 internal fun filterComments(comments: List<Comment>, options: DanmakuOptions): List<Comment> {
     val terms = options.keywords.split(',', '，', '\n').map(String::trim).filter(String::isNotEmpty)
-    val recent = HashSet<String>()
-    val window = ArrayDeque<Comment>()
-    return comments.filter { cue ->
-        if ((options.blockScroll && cue.mode == 1) || (options.blockBottom && cue.mode == 4) ||
-            (options.blockTop && cue.mode == 5) || (options.blockColor && cue.rgb != 0xffffff) ||
-            terms.any { cue.text.contains(it, ignoreCase = true) }) return@filter false
-        if (!options.deduplicate) return@filter true
-        while (window.isNotEmpty() && window.first.time <= cue.time - 10_000) {
-            recent.remove(window.removeFirst().text)
+    val hasTerms = terms.isNotEmpty()
+    val recent = if (options.deduplicate) HashSet<String>() else null
+    val window = if (options.deduplicate) ArrayDeque<Comment>() else null
+    val result = ArrayList<Comment>(comments.size)
+    for (i in 0 until comments.size) {
+        val cue = comments[i]
+        if ((options.blockScroll && cue.mode == 1) ||
+            (options.blockBottom && cue.mode == 4) ||
+            (options.blockTop && cue.mode == 5) ||
+            (options.blockColor && cue.rgb != 0xffffff)
+        ) continue
+        if (hasTerms) {
+            var blocked = false
+            for (t in 0 until terms.size) {
+                if (cue.text.contains(terms[t], ignoreCase = true)) {
+                    blocked = true
+                    break
+                }
+            }
+            if (blocked) continue
         }
-        if (!recent.add(cue.text)) false else {
+        if (recent != null && window != null) {
+            val cutoff = cue.time - 10_000
+            while (!window.isEmpty() && window.first.time <= cutoff) {
+                recent.remove(window.removeFirst().text)
+            }
+            if (!recent.add(cue.text)) continue
             window.addLast(cue)
-            true
         }
+        result.add(cue)
     }
+    return result
 }
 
 internal fun parseDanmaku(input: InputStream, xml: Boolean, relayEnvelope: Boolean = false): List<Comment> {

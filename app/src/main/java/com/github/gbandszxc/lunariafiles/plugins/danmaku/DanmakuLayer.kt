@@ -41,8 +41,23 @@ internal fun layoutComments(cues: List<Comment>, options: DanmakuOptions, size: 
     for (cue in filterComments(cues, options)) {
         val scrolling = cue.mode == 1
         val times = if (scrolling) enter else clear
-        val lanes = if (cue.mode == 4) lines - 1 downTo 0 else 0 until lines
-        val lane = lanes.firstOrNull { times[it] <= cue.time } ?: continue
+        var lane = -1
+        if (cue.mode == 4) {
+            for (l in lines - 1 downTo 0) {
+                if (times[l] <= cue.time) {
+                    lane = l
+                    break
+                }
+            }
+        } else {
+            for (l in 0 until lines) {
+                if (times[l] <= cue.time) {
+                    lane = l
+                    break
+                }
+            }
+        }
+        if (lane < 0) continue
         val width = paint.measureText(cue.text)
         val duration = if (scrolling) ceil((size.width + width + gap) / speed).toLong() else 400_000L / options.speed
         val end = cue.time + duration
@@ -162,7 +177,12 @@ private class DanmakuView(context: Context, font: Typeface?) : View(context), Pl
         }
         for (i in active.lastIndex downTo 0) {
             val placed = active[i]
-            if (placed.end <= t) { active.removeAt(i); continue }
+            if (placed.end <= t) {
+                val last = active.lastIndex
+                if (i != last) active[i] = active[last]
+                active.removeAt(last)
+                continue
+            }
             val cue = placed.cue
             val x = if (cue.mode == 1) width - (t - cue.time) * timeline.pixelsPerMs else (width - placed.width) / 2f
             paint.color = opacity shl 24

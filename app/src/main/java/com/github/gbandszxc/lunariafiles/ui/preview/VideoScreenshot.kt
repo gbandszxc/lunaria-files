@@ -61,8 +61,10 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvThumbShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 internal const val SCREENSHOT_TOAST_DURATION_MS = 2_500L
@@ -260,54 +262,69 @@ internal suspend fun captureVideoScreenshot(
     }
     video.offset(-viewport.left, -viewport.top)
     if (overlays.isEmpty() && subtitle == null && video == Rect(0, 0, frame.width, frame.height)) return frame
+
+    val textureOverlays = ArrayList<Pair<Bitmap, Rect>>()
+    val canvasOverlays = ArrayList<Pair<View, Rect>>()
+    var subtitleImage: Bitmap? = null
     try {
-        val result = Bitmap.createBitmap(viewport.width(), viewport.height(), Bitmap.Config.ARGB_8888)
-        try {
-            val canvas = Canvas(result)
-            canvas.drawColor(Color.BLACK)
-            canvas.drawBitmap(frame, null, video, Paint(Paint.FILTER_BITMAP_FLAG))
-            for (overlay in overlays) {
-                if (!overlay.isAttachedToWindow || overlay.width <= 0 || overlay.height <= 0) continue
-                val bounds = overlay.boundsInWindow()
-                bounds.offset(-viewport.left, -viewport.top)
-                if (overlay is TextureView) {
-                    if (!overlay.isAvailable) continue
-                    overlay.getBitmap(minOf(bounds.width(), viewport.width()), minOf(bounds.height(), viewport.height()))?.let {
-                        try {
-                            canvas.drawBitmap(it, null, bounds, null)
-                        } finally {
-                            it.recycle()
-                        }
-                    }
-                } else {
-                    val count = canvas.save()
-                    canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
-                    overlay.draw(canvas)
-                    canvas.restoreToCount(count)
+        for (overlay in overlays) {
+            if (!overlay.isAttachedToWindow || overlay.width <= 0 || overlay.height <= 0) continue
+            val bounds = overlay.boundsInWindow()
+            bounds.offset(-viewport.left, -viewport.top)
+            if (overlay is TextureView) {
+                if (!overlay.isAvailable) continue
+                overlay.getBitmap(minOf(bounds.width(), viewport.width()), minOf(bounds.height(), viewport.height()))?.let {
+                    textureOverlays += it to bounds
                 }
+            } else {
+                canvasOverlays += overlay to bounds
             }
-            if (subtitle != null) {
-                val image = subtitle.toImageBitmap().asAndroidBitmap()
-                val bitmap = if (image.config == Bitmap.Config.HARDWARE) {
-                    try {
-                        checkNotNull(image.copy(Bitmap.Config.ARGB_8888, false))
-                    } finally {
-                        image.recycle()
-                    }
-                } else image
-                try {
-                    canvas.drawBitmap(bitmap, subtitlePosition.x - viewport.left, subtitlePosition.y - viewport.top, null)
-                } finally {
-                    bitmap.recycle()
-                }
-            }
-            return result
-        } catch (failure: Throwable) {
-            result.recycle()
-            throw failure
         }
+        if (subtitle != null) {
+            subtitleImage = subtitle.toImageBitmap().asAndroidBitmap()
+        }
+
+        val result = withContext(Dispatchers.Default) {
+            val out = Bitmap.createBitmap(viewport.width(), viewport.height(), Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(out)
+                canvas.drawColor(Color.BLACK)
+                canvas.drawBitmap(frame, null, video, Paint(Paint.FILTER_BITMAP_FLAG))
+                for ((overlayBitmap, bounds) in textureOverlays) {
+                    canvas.drawBitmap(overlayBitmap, null, bounds, null)
+                }
+                subtitleImage?.let { image ->
+                    val software = if (image.config == Bitmap.Config.HARDWARE) {
+                        checkNotNull(image.copy(Bitmap.Config.ARGB_8888, false))
+                    } else {
+                        image
+                    }
+                    try {
+                        canvas.drawBitmap(software, subtitlePosition.x - viewport.left, subtitlePosition.y - viewport.top, null)
+                    } finally {
+                        if (software !== image) software.recycle()
+                    }
+                }
+                out
+            } catch (failure: Throwable) {
+                out.recycle()
+                throw failure
+            }
+        }
+        if (canvasOverlays.isNotEmpty()) {
+            val canvas = Canvas(result)
+            for ((overlay, bounds) in canvasOverlays) {
+                val count = canvas.save()
+                canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+                overlay.draw(canvas)
+                canvas.restoreToCount(count)
+            }
+        }
+        return result
     } finally {
         frame.recycle()
+        textureOverlays.forEach { (bmp, _) -> bmp.recycle() }
+        subtitleImage?.recycle()
     }
 }
 

@@ -102,10 +102,18 @@ internal fun enabledPlugins(surface: PluginSurface): List<PluginDescriptor> {
     val context = LocalContext.current
     val repo = remember(context) { PluginRepository(context) }
     val installed by repo.installed.collectAsStateWithLifecycle(initialValue = emptyList())
-    val enabled = installed.filter { it.enabled }
-    if (enabled.isEmpty()) return emptyList()
-    val available = if (enabled.all { it.id == danmakuPlugin.id }) listOf(danmakuPlugin) else rememberPluginCatalog()
-    return available.filter { plugin -> surface in plugin.surfaces && enabled.any { it.id == plugin.id } }
+    val enabledIds = remember(installed) {
+        installed.asSequence().filter { it.enabled }.map { it.id }.toSet()
+    }
+    if (enabledIds.isEmpty()) return emptyList()
+    val available = if (enabledIds.size == 1 && danmakuPlugin.id in enabledIds) {
+        listOf(danmakuPlugin)
+    } else {
+        rememberPluginCatalog()
+    }
+    return remember(available, enabledIds, surface) {
+        available.filter { plugin -> surface in plugin.surfaces && plugin.id in enabledIds }
+    }
 }
 
 internal fun launchPlugin(

@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import com.github.gbandszxc.lunariafiles.R
+import com.github.gbandszxc.lunariafiles.data.FileSource
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.SmbFileSource
 import com.github.gbandszxc.lunariafiles.data.WritableFileSource
@@ -36,6 +37,7 @@ internal suspend fun saveVideoScreenshot(
     bitmap: Bitmap,
     directory: ScreenshotDirectory?,
     format: ScreenshotFormat,
+    activeSource: FileSource? = null,
 ): SavedVideoScreenshot = withContext(Dispatchers.IO) {
     val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
     val name = "Screenshot-$stamp-${UUID.randomUUID().toString().take(8)}.${format.extension}"
@@ -69,7 +71,12 @@ internal suspend fun saveVideoScreenshot(
         else -> {
             val id = directory.sourceKey.removePrefix("smb:")
             val connection = checkNotNull(SmbConnectionRepository(context).all.first().firstOrNull { it.id == id })
-            SmbFileSource(connection).use { saveToSource(it, directory.path, name, write) }
+            val reusable = (activeSource as? WritableFileSource)?.takeIf { it.key == directory.sourceKey }
+            if (reusable != null) {
+                saveToSource(reusable, directory.path, name, write)
+            } else {
+                SmbFileSource(connection).use { saveToSource(it, directory.path, name, write) }
+            }
             if (directory.path.isEmpty()) connection.name else "${connection.name} / ${directory.path}"
         }
     }

@@ -59,10 +59,31 @@ fun TvSeekBar(
     bufferedMs: Long = 0,
     showThumb: Boolean = true,
 ) {
+    TvSeekBar(
+        positionProvider = { positionMs },
+        bufferedProvider = { bufferedMs },
+        durationMs = durationMs,
+        onSeek = onSeek,
+        modifier = modifier,
+        showThumb = showThumb,
+    )
+}
+
+@Composable
+fun TvSeekBar(
+    positionProvider: () -> Long,
+    bufferedProvider: () -> Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    showThumb: Boolean = true,
+    onScrubStateChanged: ((Boolean) -> Unit)? = null,
+    onScrubPreview: ((Long) -> Unit)? = null,
+) {
     val motionEnabled = LocalTvMotionEnabled.current
     var focused by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
-    var previewMs by remember { mutableLongStateOf(positionMs) }
+    var previewMs by remember { mutableLongStateOf(positionProvider()) }
 
     val trackHeight by animateDpAsState(
         targetValue = if (focused) SeekBarTrackFocusedHeight else SeekBarTrackIdleHeight,
@@ -85,10 +106,6 @@ fun TvSeekBar(
         label = "seek-thumb-glow",
     )
 
-    val displayPosition = if (dragging) previewMs else positionMs
-    val progressFraction = if (durationMs <= 0) 0f else (displayPosition.toFloat() / durationMs).coerceIn(0f, 1f)
-    val bufferedFraction = if (durationMs <= 0) 0f else (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f)
-
     Box(
         modifier = modifier
             .height(TvSizes.action)
@@ -108,27 +125,37 @@ fun TvSeekBar(
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         dragging = true
-                        previewMs = seekPosition(durationMs, offset.x, size.width, horizontalPadding)
+                        onScrubStateChanged?.invoke(true)
+                        val target = seekPosition(durationMs, offset.x, size.width, horizontalPadding)
+                        previewMs = target
+                        onScrubPreview?.invoke(target)
                     },
                     onDragEnd = {
                         onSeek(previewMs)
                         dragging = false
+                        onScrubStateChanged?.invoke(false)
                     },
-                    onDragCancel = { dragging = false },
+                    onDragCancel = {
+                        dragging = false
+                        onScrubStateChanged?.invoke(false)
+                    },
                 ) { change, _ ->
                     change.consume()
-                    previewMs = seekPosition(durationMs, change.position.x, size.width, horizontalPadding)
+                    val target = seekPosition(durationMs, change.position.x, size.width, horizontalPadding)
+                    previewMs = target
+                    onScrubPreview?.invoke(target)
                 }
             }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown || durationMs <= 0) return@onPreviewKeyEvent false
+                val current = positionProvider()
                 when (event.key) {
                     Key.DirectionLeft -> {
-                        onSeek((positionMs - SEEK_STEP_MS).coerceAtLeast(0L))
+                        onSeek((current - SEEK_STEP_MS).coerceAtLeast(0L))
                         true
                     }
                     Key.DirectionRight -> {
-                        onSeek((positionMs + SEEK_STEP_MS).coerceAtMost(durationMs))
+                        onSeek((current + SEEK_STEP_MS).coerceAtMost(durationMs))
                         true
                     }
                     else -> false
@@ -140,6 +167,10 @@ fun TvSeekBar(
             val tHeight = trackHeight.toPx()
             val trackWidth = (size.width - inset * 2f).coerceAtLeast(0f)
             if (trackWidth <= 0f) return@Canvas
+            val displayPosition = if (dragging) previewMs else positionProvider()
+            val bufferedMs = bufferedProvider()
+            val progressFraction = if (durationMs <= 0) 0f else (displayPosition.toFloat() / durationMs).coerceIn(0f, 1f)
+            val bufferedFraction = if (durationMs <= 0) 0f else (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f)
             val trackTop = (size.height - tHeight) / 2f
             val cornerRadius = CornerRadius(tHeight / 2f, tHeight / 2f)
 

@@ -359,6 +359,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val history = FileOpenHistoryRepository(app)
     private val videoPositions = VideoPlaybackPositionRepository(app)
     private val videoPositionMutex = Mutex()
+    private val videoPositionCache = ConcurrentHashMap<String, CachedVideoPosition>()
     private val thumbnails = ThumbnailRepository(app)
     private val previewMetadata = PreviewMetadataRepository()
     private val audioLyrics = AudioLyricsRepository()
@@ -433,6 +434,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 browserCache.clear()
                 synchronized(previewMetadataCache) { previewMetadataCache.clear() }
+                videoPositionCache.keys.removeIf { it.startsWith("smb:") }
                 val oldSources = sources.values.filterIsInstance<SmbFileSource>()
                 val oldThumbnailSources = thumbnailSources.values.filterIsInstance<SmbFileSource>()
                 sources.keys.filter { it.startsWith("smb:") }.forEach { sources.remove(it) }
@@ -950,9 +952,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveVideoPosition(item: FileItem, positionMs: Long) {
         if (!_state.value.rememberVideoPosition) return
-        _state.update { state ->
-            if (state.preview.media?.item == item) state.copy(preview = state.preview.copy(videoPositionMs = positionMs))
-            else state
+        val key = thumbKey(item)
+        videoPositionCache[key] = CachedVideoPosition(item.size, item.modifiedAtMillis, positionMs)
+        if (positionMs == 0L) {
+            _state.update { state ->
+                if (state.preview.media?.item == item && state.preview.videoPositionMs != 0L) {
+                    state.copy(preview = state.preview.copy(videoPositionMs = 0L))
+                } else {
+                    state
+                }
+            }
         }
         viewModelScope.launch {
             try {
@@ -1153,6 +1162,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             prepareAudio(source, item, items)
             return
         }
+        cancelThumbnailRequests()
+        browserMetadataJob?.cancel()
+        searchJob?.cancel()
         recordFileOpen(item, source.title)
         val screen: Screen = Screen.VideoPreview(item.handle.sourceKey, item.handle.path, item.name)
         viewModelScope.launch {
@@ -1169,37 +1181,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val immediateSubMatches = if (inBrowserDir) matchVideoSubtitles(item, browserItems) else emptyList()
         val immediateAudioMatches = if (inBrowserDir) matchVideoAudio(item, browserItems) else emptyList()
         val auxSource = thumbnailSources[item.handle.sourceKey] ?: source
-        previewJob?.cancel()
-        _state.update {
-            it.copy(
-                screen = screen,
-                previewItems = items,
-                preview = PreviewState(loading = true),
-            )
+        val rememberPosition = _state.value.rememberVideoPosition
+        val positionKey = thumbKey(item)
+        val cachedPositionMs = if (!rememberPosition) {
+            0L
+        } else {
+            videoPositionCache[positionKey]
+                ?.takeIf { it.size == item.size && it.modifiedAtMillis == item.modifiedAtMillis }
+                ?.positionMs
         }
-        previewJob = viewModelScope.launch {
-            val positionMs = try {
-                videoPositionMutex.withLock {
-                    if (_state.value.rememberVideoPosition) videoPositions.positionFor(item) else 0L
-                }
-            } catch (error: SQLiteException) {
-                Log.w("MainViewModel", "无法读取视频播放位置", error)
-                0L
-            }
+        val wasInVideoPreview = _state.value.screen is Screen.VideoPreview
+        previewJob?.cancel()
+        if (cachedPositionMs != null) {
             _state.update {
-                if (it.screen != screen) it else it.copy(
+                it.copy(
+                    screen = screen,
+                    previewItems = items,
                     preview = PreviewState(
                         media = media,
                         videoSubtitleMatches = immediateSubMatches,
                         videoAudioMatches = immediateAudioMatches,
-                        videoPositionMs = if (it.rememberVideoPosition) positionMs else 0L,
+                        videoPositionMs = cachedPositionMs,
                     ),
                 )
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    screen = screen,
+                    previewItems = items,
+                    preview = if (wasInVideoPreview) it.preview else PreviewState(loading = true),
+                )
+            }
+        }
+        previewJob = viewModelScope.launch {
+            if (cachedPositionMs == null) {
+                if (source is SmbFileSource) {
+                    launch { source.warmUp(item.handle.path) }
+                }
+                val positionMs = try {
+                    videoPositionMutex.withLock {
+                        if (_state.value.rememberVideoPosition) videoPositions.positionFor(item) else 0L
+                    }
+                } catch (error: SQLiteException) {
+                    Log.w("MainViewModel", "无法读取视频播放位置", error)
+                    0L
+                }
+                videoPositionCache[positionKey] = CachedVideoPosition(item.size, item.modifiedAtMillis, positionMs)
+                _state.update {
+                    if (it.screen != screen) it else it.copy(
+                        preview = PreviewState(
+                            media = media,
+                            videoSubtitleMatches = immediateSubMatches,
+                            videoAudioMatches = immediateAudioMatches,
+                            videoPositionMs = if (it.rememberVideoPosition) positionMs else 0L,
+                        ),
+                    )
+                }
             }
             val siblings = mediaDirectoryItems(auxSource, item, browserItems, items)
             val subMatches = if (inBrowserDir) immediateSubMatches else matchVideoSubtitles(item, siblings)
             val audioMatches = if (inBrowserDir) immediateAudioMatches else matchVideoAudio(item, siblings)
-            if (_state.value.screen == screen) {
+            if (_state.value.screen == screen && (!inBrowserDir || subMatches != immediateSubMatches || audioMatches != immediateAudioMatches)) {
                 _state.update {
                     it.copy(
                         previewItems = if (inBrowserDir) it.previewItems else previewItems(siblings, it.browserSort, item),
@@ -1348,6 +1391,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private data class CachedPreviewMetadata(
         val metadata: PreviewMetadata,
         val textSnippet: String?,
+    )
+
+    private data class CachedVideoPosition(
+        val size: Long?,
+        val modifiedAtMillis: Long?,
+        val positionMs: Long,
     )
 
     companion object {

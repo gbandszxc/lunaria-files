@@ -6,6 +6,7 @@ import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
 import com.github.gbandszxc.lunariafiles.plugins.VideoPluginSession
 
 import android.Manifest
+import android.content.Context
 import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
@@ -52,6 +53,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -78,6 +80,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -113,6 +116,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
@@ -133,6 +137,7 @@ import com.github.gbandszxc.lunariafiles.isExitConfirmed
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
@@ -145,7 +150,9 @@ import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.SavedVideoScreenshot
+import com.github.gbandszxc.lunariafiles.domain.SharedMediaReader
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
+import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
 import com.github.gbandszxc.lunariafiles.domain.VideoSidecarMatch
 import com.github.gbandszxc.lunariafiles.domain.mediaTrackLanguage
 import com.github.gbandszxc.lunariafiles.domain.saveVideoScreenshot
@@ -184,14 +191,17 @@ import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
 import io.github.peerless2012.ass.AssTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 private const val PreviewControlsFadeMs = 200
@@ -1191,6 +1201,57 @@ private data class VideoAttempt(
     val previousAudioFile: FileItem? = null,
 )
 
+@OptIn(UnstableApi::class)
+private class VideoExoPlayerPool(private val context: Context) {
+    private var key: Pair<Boolean, VideoDecoder>? = null
+    private var player: ExoPlayer? = null
+    private val pendingResources = mutableListOf<AutoCloseable>()
+
+    fun acquire(isLocal: Boolean, decoder: VideoDecoder): ExoPlayer {
+        val targetKey = isLocal to decoder
+        player?.takeIf { key == targetKey }?.let { return it }
+        val created = createVideoExoPlayer(context, isLocal, decoder)
+        key = targetKey
+        player = created
+        return created
+    }
+
+    fun detach() {
+        key = null
+        player = null
+    }
+
+    fun current(): ExoPlayer? = player
+
+    fun deferRelease(resources: List<AutoCloseable>) {
+        if (resources.isNotEmpty()) pendingResources += resources
+    }
+
+    fun flushPendingResources(activePlayer: ExoPlayer) {
+        if (pendingResources.isEmpty()) return
+        val toClose = pendingResources.toList()
+        pendingResources.clear()
+        activePlayer.createMessage { _, _ ->
+            toClose.forEach { runCatching { it.close() } }
+        }.setLooper(activePlayer.playbackLooper).send()
+    }
+
+    fun drainPendingResourcesNow() {
+        if (pendingResources.isEmpty()) return
+        val toClose = pendingResources.toList()
+        pendingResources.clear()
+        toClose.forEach { runCatching { it.close() } }
+    }
+
+    fun release() {
+        val existing = player
+        key = null
+        player = null
+        existing?.release()
+        drainPendingResourcesNow()
+    }
+}
+
 @Composable
 @OptIn(UnstableApi::class)
 private fun VideoPlayer(
@@ -1219,6 +1280,24 @@ private fun VideoPlayer(
     DisposableEffect(blurController) {
         blurController?.suspendBlur = true
         onDispose { blurController?.suspendBlur = false }
+    }
+
+    val sharedMediaReader = remember(media) {
+        if (media.source is LocalFileSource) null else SharedMediaReader(media)
+    }
+    DisposableEffect(sharedMediaReader) {
+        onDispose { sharedMediaReader?.closeAsync() }
+    }
+
+    val mayUseAss = remember(media, subtitleMatches) {
+        media.item.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in setOf("mkv", "webm") ||
+            subtitleMatches.any {
+                val ext = it.file.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                ext == "ass" || ext == "ssa"
+            }
+    }
+    LaunchedEffect(mayUseAss) {
+        if (mayUseAss) withContext(Dispatchers.IO) { AssFontCache.warmUp(context.resources) }
     }
 
     var selectedSubtitle by remember(media) { mutableStateOf<LoadedVideoSubtitle?>(null) }
@@ -1254,43 +1333,89 @@ private fun VideoPlayer(
     val trackBitrates = remember(media, decoderPreference, attempt) { VideoTrackBitrates() }
     val readMpvSubtitles = decoder == VideoDecoder.Mpv &&
         media.item.name.substringAfterLast('.').lowercase(Locale.ROOT) in setOf("mkv", "webm")
+    val isLocal = media.source is LocalFileSource
+    val exoPool = remember(context) { VideoExoPlayerPool(context) }
+    DisposableEffect(exoPool) {
+        onDispose { exoPool.release() }
+    }
     val playerResources = remember(media, decoderPreference, attempt) { mutableListOf<AutoCloseable>() }
     val player: Player = remember(media, decoderPreference, attempt) {
         when (decoder) {
-            VideoDecoder.Mpv -> MpvVideoPlayer(context, media, subtitle != null || readMpvSubtitles, externalAudio)
-            else -> createMediaCodecVideoPlayer(context, media, decoder, assSubtitles, externalAudio, trackBitrates, playerResources)
+            VideoDecoder.Mpv -> {
+                exoPool.detach()
+                MpvVideoPlayer(
+                    context = context,
+                    stream = media,
+                    useExternalSubtitles = subtitle != null || readMpvSubtitles,
+                    externalAudio = externalAudio,
+                    sharedReader = sharedMediaReader,
+                )
+            }
+            else -> exoPool.acquire(isLocal, decoder)
         }
     }
-    var playing by remember { mutableStateOf(false) }
-    var keepScreenOn by remember(player) { mutableStateOf(false) }
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
+    var playing by remember(player, media, attempt) { mutableStateOf(false) }
+    var keepScreenOn by remember(player, media, attempt) { mutableStateOf(false) }
+    var duration by remember(player, media, attempt) { mutableLongStateOf(0L) }
     var speed by remember { mutableFloatStateOf(1f) }
     var error by remember(media, decoderPreference) { mutableStateOf<String?>(null) }
-    var ready by remember(player) { mutableStateOf(false) }
-    var renderedFrame by remember(player) { mutableStateOf(false) }
+    var ready by remember(player, media, attempt) { mutableStateOf(false) }
+    var renderedFrame by remember(player, media, attempt) { mutableStateOf(false) }
     val savePositionCallback by rememberUpdatedState(onSavePosition)
     var lastSavedPositionMs by remember(media) { mutableLongStateOf(initialPositionMs) }
     var resumePromptDismissed by remember(media) { mutableStateOf(false) }
-    val subtitleResources = remember(player) { mutableListOf<AutoCloseable>() }
-    val subtitleReader = remember(player) {
-        if (readMpvSubtitles) createVideoSubtitleReader(context, media, assSubtitles, subtitleResources) else null
+    val subtitleResources = remember(player, media, attempt) { mutableListOf<AutoCloseable>() }
+    val subtitleReader = remember(player, media, attempt) {
+        if (readMpvSubtitles) {
+            createVideoSubtitleReader(context, media, assSubtitles, subtitleResources, sharedMediaReader)
+        } else null
     }
     val textPlayer = subtitleReader ?: player as? ExoPlayer
-    var textTracks by remember(textPlayer) { mutableStateOf(Tracks.EMPTY) }
-    var embeddedCues by remember(textPlayer) { mutableStateOf(CueGroup.EMPTY_TIME_ZERO) }
+    var textTracks by remember(textPlayer, media, attempt) { mutableStateOf(Tracks.EMPTY) }
+    var embeddedCues by remember(textPlayer, media, attempt) { mutableStateOf(CueGroup.EMPTY_TIME_ZERO) }
     var readerFailed by remember(subtitleReader) { mutableStateOf(false) }
     var readerReady by remember(subtitleReader) { mutableStateOf(false) }
-    var mediaTracks by remember(player) { mutableStateOf(Tracks.EMPTY) }
+    var mediaTracks by remember(player, media, attempt) { mutableStateOf(Tracks.EMPTY) }
     var mpvTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoTrack>()) }
     var mpvSelectedId by remember(player) { mutableStateOf<String?>(null) }
     var mpvAudioTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoTrack>()) }
     var mpvSelectedAudioId by remember(player) { mutableStateOf<String?>(null) }
     var mpvExternalAudioSelected by remember(player) { mutableStateOf(false) }
-    var videoSize by remember { mutableStateOf(VideoSize.UNKNOWN) }
+    var videoSize by remember(player, media, attempt) { mutableStateOf(VideoSize.UNKNOWN) }
     var controlsVisible by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
-    var isEnded by remember { mutableStateOf(false) }
+    var isEnded by remember(player, media, attempt) { mutableStateOf(false) }
+    val seekScope = rememberCoroutineScope()
+    val seekCoordinator = remember(player, seekScope) {
+        VideoSeekCoordinator(
+            backend = object : SeekBackend {
+                override val currentPositionMs: Long
+                    get() = player.currentPosition.coerceAtLeast(0L)
+                override val durationMs: Long
+                    get() = player.duration.takeIf { it > 0L } ?: 0L
+                override val isSeekable: Boolean
+                    get() = player.isCurrentMediaItemSeekable
+
+                override fun seekTo(positionMs: Long) {
+                    player.seekTo(positionMs)
+                }
+
+                override fun scrubTo(positionMs: Long) {
+                    if (player is MpvVideoPlayer) player.seekScrub(positionMs) else player.seekTo(positionMs)
+                }
+
+                override fun setScrubbing(enabled: Boolean) {
+                    if (player is ExoPlayer && player.isScrubbingModeEnabled != enabled) {
+                        player.isScrubbingModeEnabled = enabled
+                    }
+                }
+            },
+            scope = seekScope,
+        )
+    }
+    DisposableEffect(seekCoordinator, media, attempt) {
+        onDispose { seekCoordinator.reset() }
+    }
     var scaleMode by remember { mutableStateOf(VideoScaleMode.Fit) }
     val playerFocus = remember { FocusRequester() }
     val restartFocus = remember { FocusRequester() }
@@ -1336,7 +1461,7 @@ private fun VideoPlayer(
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { savePosition() }
-    LaunchedEffect(player, onSavePosition != null) {
+    LaunchedEffect(player, media, attempt, onSavePosition != null) {
         if (onSavePosition == null) return@LaunchedEffect
         while (true) {
             delay(5_000)
@@ -1344,9 +1469,9 @@ private fun VideoPlayer(
         }
     }
 
-    fun retryOrShowError(message: String) {
+    fun retryOrShowError(message: String, playbackError: PlaybackException? = null) {
         if (currentAttempt != attempt) return
-        val next = attempt.index + 1
+        val next = nextDecoderIndexAfterError(decoders, attempt.index, playbackError)
         val resumePlaying = player.playWhenReady
         val resumePosition = if (!resumePlaying && externalAudio != null && player is MpvVideoPlayer && !player.externalAudioSelected) {
             attempt.positionMs
@@ -1384,7 +1509,7 @@ private fun VideoPlayer(
         }
     }
 
-    DisposableEffect(player) {
+    DisposableEffect(player, media, attempt) {
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(newVideoSize: VideoSize) {
                 videoSize = newVideoSize
@@ -1408,16 +1533,27 @@ private fun VideoPlayer(
             override fun onPlayerError(playbackError: PlaybackException) {
                 if (currentAttempt != attempt) return
                 when {
-                    externalAudio != null -> retryOrShowError("外挂音轨无法播放")
-                    player is MpvVideoPlayer -> retryOrShowError("无法播放此视频，请检查文件或网络连接")
+                    externalAudio != null -> retryOrShowError("外挂音轨无法播放", playbackError)
+                    player is MpvVideoPlayer -> retryOrShowError("无法播放此视频，请检查文件或网络连接", playbackError)
                     player is ExoPlayer && player.canRetryVideoWithAnotherDecoder(playbackError) ->
-                        retryOrShowError(playbackErrorMessage(playbackError))
+                        retryOrShowError(playbackErrorMessage(playbackError), playbackError)
                     else -> error = playbackErrorMessage(playbackError)
                 }
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+            }
+
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                val totalDur = player.duration.takeIf { it > 0 } ?: 0L
+                if (totalDur != duration) duration = totalDur
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 ready = playbackState == Player.STATE_READY
+                val totalDur = player.duration.takeIf { it > 0 } ?: 0L
+                if (totalDur != duration) duration = totalDur
                 val ended = playbackState == Player.STATE_ENDED
                 isEnded = ended
                 if (ended) {
@@ -1430,9 +1566,17 @@ private fun VideoPlayer(
             override fun onEvents(player: Player, events: Player.Events) {
                 keepScreenOn = player.isPlaying ||
                     (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+                playing = player.isPlaying
             }
         }
         videoSize = VideoSize.UNKNOWN
+        ready = false
+        renderedFrame = false
+        isEnded = false
+        playing = false
+        duration = 0L
+        keepScreenOn = false
+        mediaTracks = Tracks.EMPTY
         player.addListener(listener)
         if (player is MpvVideoPlayer) {
             player.onMediaTracksChanged = {
@@ -1443,17 +1587,49 @@ private fun VideoPlayer(
                 mpvExternalAudioSelected = player.externalAudioSelected
             }
             player.selectAudioTrack(requestedAudioId)
+            player.playWhenReady = attempt.playWhenReady
+            player.setPlaybackSpeed(speed)
+            if (attempt.positionMs > 0) player.seekTo(attempt.positionMs)
+            player.prepare()
+        } else if (player is ExoPlayer) {
+            player.isScrubbingModeEnabled = false
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
+            player.volume = if (externalAudio != null) 0f else 1f
+            val mediaSource = createVideoMediaSource(
+                media = media,
+                assSubtitles = assSubtitles,
+                externalAudio = externalAudio,
+                trackBitrates = trackBitrates,
+                sharedReader = sharedMediaReader,
+                resources = playerResources,
+            )
+            player.setMediaSource(mediaSource, attempt.positionMs.coerceAtLeast(0L))
+            exoPool.flushPendingResources(player)
+            player.playWhenReady = attempt.playWhenReady
+            player.setPlaybackSpeed(speed)
+            player.prepare()
         }
-        if (player is ExoPlayer && externalAudio != null) player.volume = 0f
-        player.playWhenReady = attempt.playWhenReady
-        player.setPlaybackSpeed(speed)
-        if (attempt.positionMs > 0) player.seekTo(attempt.positionMs)
-        player.prepare()
         onDispose {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) savePosition()
             player.removeListener(listener)
-            player.release()
-            playerResources.forEach { runCatching { it.close() } }
+            if (player is MpvVideoPlayer) {
+                player.release()
+                playerResources.forEach { runCatching { it.close() } }
+            } else if (player is ExoPlayer) {
+                if (exoPool.current() === player) {
+                    exoPool.deferRelease(playerResources)
+                } else {
+                    player.release()
+                    exoPool.drainPendingResourcesNow()
+                    playerResources.forEach { runCatching { it.close() } }
+                }
+            } else {
+                player.release()
+                playerResources.forEach { runCatching { it.close() } }
+            }
         }
     }
 
@@ -1484,7 +1660,7 @@ private fun VideoPlayer(
         }
     }
     val hasExternalSubtitle = plainCues.isNotEmpty() || (styledScript != null && sidecarTrack != null)
-    DisposableEffect(textPlayer) {
+    DisposableEffect(textPlayer, media, attempt) {
         val listener = object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
                 textTracks = tracks
@@ -1503,8 +1679,8 @@ private fun VideoPlayer(
             }
         }
         if (textPlayer != null) {
-            textTracks = textPlayer.currentTracks
-            embeddedCues = textPlayer.currentCues
+            textTracks = if (subtitleReader == null && textPlayer === player) Tracks.EMPTY else textPlayer.currentTracks
+            embeddedCues = if (subtitleReader == null && textPlayer === player) CueGroup.EMPTY_TIME_ZERO else textPlayer.currentCues
             textPlayer.addListener(listener)
         }
         subtitleReader?.seekTo(attempt.positionMs)
@@ -1544,16 +1720,51 @@ private fun VideoPlayer(
             player.selectSubtitleTrack(requestedEmbeddedId, enabled = useMpvSubtitles && !hasExternalSubtitle)
         }
     }
-    LaunchedEffect(player, subtitleReader, readerFailed) {
+    LaunchedEffect(player, subtitleReader, readerFailed, readerReady) {
         if (subtitleReader == null || readerFailed) return@LaunchedEffect
-        while (true) {
-            val clock = player.currentPosition
-            if (subtitleReader.isCurrentMediaItemSeekable &&
-                kotlin.math.abs(subtitleReader.currentPosition - clock) > 500
-            ) subtitleReader.seekTo(clock)
-            subtitleReader.setPlaybackSpeed(player.playbackParameters.speed)
-            subtitleReader.playWhenReady = player.isPlaying
-            delay(100)
+        val wakeups = Channel<Unit>(Channel.CONFLATED)
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    )
+                ) {
+                    wakeups.trySend(Unit)
+                }
+            }
+        }
+        player.addListener(listener)
+        try {
+            var lastSpeed = Float.NaN
+            var lastPlaying: Boolean? = null
+            while (true) {
+                val clock = player.currentPosition
+                if (subtitleReader.isCurrentMediaItemSeekable &&
+                    kotlin.math.abs(subtitleReader.currentPosition - clock) > 500
+                ) {
+                    subtitleReader.seekTo(clock)
+                }
+                val currentSpeed = player.playbackParameters.speed
+                if (currentSpeed != lastSpeed) {
+                    subtitleReader.setPlaybackSpeed(currentSpeed)
+                    lastSpeed = currentSpeed
+                }
+                val isPlaying = player.isPlaying
+                if (isPlaying != lastPlaying) {
+                    subtitleReader.playWhenReady = isPlaying
+                    lastPlaying = isPlaying
+                }
+                if (isPlaying) {
+                    withTimeoutOrNull(250L) { wakeups.receive() }
+                } else {
+                    wakeups.receive()
+                }
+            }
+        } finally {
+            player.removeListener(listener)
         }
     }
     LaunchedEffect(player, ready, renderedFrame, error) {
@@ -1572,7 +1783,7 @@ private fun VideoPlayer(
             resumePromptDismissed = true
         }
     }
-    LaunchedEffect(player, controlsVisible, isEnded, showResumePrompt) {
+    LaunchedEffect(player, media, attempt, controlsVisible, isEnded, showResumePrompt) {
         if (isEnded) {
             controlsVisible = true
             playFocus.requestFocus()
@@ -1583,29 +1794,13 @@ private fun VideoPlayer(
         } else {
             playerFocus.requestFocus()
         }
-        while (true) {
-            val curPos = player.currentPosition.coerceAtLeast(0)
-            val totalDur = player.duration.takeIf { it > 0 } ?: 0L
-            position = curPos
-            duration = totalDur
-            playing = player.isPlaying
-            val ended = player.playbackState == Player.STATE_ENDED || (totalDur > 0 && curPos >= totalDur)
-            if (ended != isEnded) {
-                isEnded = ended
-                if (ended) {
-                    controlsVisible = true
-                    runCatching { playFocus.requestFocus() }
-                }
-            }
-            delay(250)
-        }
     }
     val embeddedTrackIsCurrent = currentTextTrack != null &&
         (requestedTextTrack == null || requestedTextTrack.id == currentTextTrack.id)
     val assTrack = if (hasExternalSubtitle) sidecarTrack else if (embeddedTrackIsCurrent) {
         assSubtitles.selectEmbedded(currentTextTrack.format, mergedText)
     } else null
-    val subtitleText = plainCues.lastOrNull { position >= it.startMs && position < it.endMs }?.text
+    var plainSubtitleVisible by remember(media) { mutableStateOf(false) }
     val effectiveScaleMode = effectiveVideoScaleMode(scaleMode, videoSize)
     val screenshotSettings by remember(context) { PlaybackSettingsRepository(context).videoScreenshot }
         .collectAsStateWithLifecycle(initialValue = null)
@@ -1641,7 +1836,7 @@ private fun VideoPlayer(
         }
         val overlays = sessions.mapNotNull(VideoPluginSession::screenshotOverlay) +
             listOfNotNull(assView.takeIf { settings.includeExternalSubtitles && hasExternalSubtitle && assTrack != null })
-        val textLayer = subtitleLayer.takeIf { settings.includeExternalSubtitles && subtitleText != null }
+        val textLayer = subtitleLayer.takeIf { settings.includeExternalSubtitles && plainSubtitleVisible }
         val captureSubtitlePosition = if (controlsVisible && textLayer != null) {
             val offsetPx = with(density) { (148.dp - TvSpacing.xxl).toPx() }
             subtitlePosition.copy(y = subtitlePosition.y + offsetPx)
@@ -1655,10 +1850,22 @@ private fun VideoPlayer(
                 val bitmap = captureVideoScreenshot(surface, viewport, overlays, textLayer, captureSubtitlePosition)
                 val (saved, preview) = try {
                     captured = true
-                    val result = saveScreenshot?.invoke(context, bitmap, settings)
-                        ?: saveVideoScreenshot(context, bitmap, settings.directory, settings.format)
-                    val thumb = withContext(Dispatchers.Default) { createScreenshotPreview(bitmap) }
-                    result to thumb
+                    coroutineScope {
+                        val saveDeferred = async(Dispatchers.IO) {
+                            saveScreenshot?.invoke(context, bitmap, settings)
+                                ?: saveVideoScreenshot(
+                                    context = context,
+                                    bitmap = bitmap,
+                                    directory = settings.directory,
+                                    format = settings.format,
+                                    activeSource = media.source,
+                                )
+                        }
+                        val thumbDeferred = async(Dispatchers.Default) {
+                            createScreenshotPreview(bitmap)
+                        }
+                        saveDeferred.await() to thumbDeferred.await()
+                    }
                 } finally {
                     bitmap.recycle()
                 }
@@ -1718,6 +1925,7 @@ private fun VideoPlayer(
                     isOk && showResumePrompt -> false
                     event.type == KeyEventType.KeyUp && isOk && !controlsVisible -> {
                         if (isEnded) {
+                            seekCoordinator.reset()
                             player.seekTo(0)
                             player.play()
                         } else {
@@ -1726,7 +1934,7 @@ private fun VideoPlayer(
                         true
                     }
                     event.type == KeyEventType.KeyDown && isOk && !controlsVisible -> true
-                    !controlsVisible -> player.handleVideoSeekKey(event, seekStepSeconds, shortcuts).also {
+                    !controlsVisible -> seekCoordinator.handleSeekKey(event, seekStepSeconds, shortcuts).also {
                         if (it) resumePromptDismissed = true
                     }
                     else -> false
@@ -1734,7 +1942,7 @@ private fun VideoPlayer(
             }
             .focusable(),
     ) {
-        key(player) {
+        key(if (player is MpvVideoPlayer) player else "exo") {
             VideoSurface(player, effectiveScaleMode, videoSize, density.density) { screenshotSurface = it }
         }
         sessions.forEach { it.Overlay(player) }
@@ -1783,7 +1991,7 @@ private fun VideoPlayer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
             ) {
-                Text("已从 ${format(initialPositionMs)} 继续", color = TvColors.TextPrimary, style = TvType.body)
+                Text("已从 ${formatVideoTime(initialPositionMs)} 继续", color = TvColors.TextPrimary, style = TvType.body)
                 TvActionButton(
                     icon = TvIcons.RotateCcw,
                     label = "从头播放",
@@ -1794,6 +2002,7 @@ private fun VideoPlayer(
                     },
                     onClick = {
                         resumePromptDismissed = true
+                        seekCoordinator.reset()
                         player.seekTo(0)
                         player.play()
                         reportPosition(0L)
@@ -1801,24 +2010,25 @@ private fun VideoPlayer(
                 )
             }
         }
-        subtitleText?.let {
-            Text(
-                it,
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(horizontal = TvSpacing.xxxl, vertical = if (controlsVisible) 148.dp else TvSpacing.xxl)
-                    .then(if (screenshotSettings?.includeExternalSubtitles == true) Modifier
-                        .onGloballyPositioned { subtitlePosition = it.positionInWindow() }
-                        .drawWithContent {
-                            subtitleLayer.record { this@drawWithContent.drawContent() }
-                            drawLayer(subtitleLayer)
-                        } else Modifier)
-                    .background(Color.Black.copy(alpha = 0.72f), TvPanelShape)
-                    .padding(horizontal = TvSpacing.md, vertical = TvSpacing.xs),
-                color = TvColors.TextPrimary,
-                fontSize = 24.sp,
-                lineHeight = 32.sp,
+        if (plainCues.isNotEmpty()) {
+            PlainSubtitleOverlay(
+                player = player,
+                cues = plainCues,
+                controlsVisible = controlsVisible,
+                recordForScreenshot = screenshotSettings?.includeExternalSubtitles == true,
+                subtitleLayer = subtitleLayer,
+                onSubtitlePosition = { subtitlePosition = it },
+                onActiveChanged = { plainSubtitleVisible = it },
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+        VideoSeekHudOverlay(
+            seekCoordinator = seekCoordinator,
+            visible = !controlsVisible && error == null,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = TvSpacing.xxl),
+        )
         val notice = error ?: when {
             audioSwitchFailed -> "外挂音轨无法播放，已恢复视频播放"
             isEnded -> "播放结束，按确认键重播"
@@ -1966,11 +2176,12 @@ private fun VideoPlayer(
                 Spacer(Modifier.weight(1f))
                 MediaControls(
                     player = player,
+                    playbackKey = media to attempt,
                     playing = playing,
                     isEnded = isEnded,
                     seekStepSeconds = seekStepSeconds,
-                    position = position,
                     duration = duration,
+                    seekCoordinator = seekCoordinator,
                     speed = speed,
                     onSpeed = {
                         speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2f; else -> 1f }
@@ -2066,14 +2277,13 @@ private fun VideoPlayer(
             else -> null
         }
         val selectedVideo = mediaTracks.videoTracks(C.TRACK_TYPE_VIDEO, mergedAudio).firstOrNull { it.selected }
-        val currentPosition by rememberUpdatedState(position)
-        val measuredRates by produceState<Pair<Long?, Long?>>(null to null, trackBitrates, selectedVideo, playbackAudioTrack) {
+        val measuredRates by produceState<Pair<Long?, Long?>>(null to null, player, trackBitrates, selectedVideo, playbackAudioTrack) {
             if (selectedVideo == null && playbackAudioTrack == null) {
                 value = null to null
                 return@produceState
             }
             while (true) {
-                val positionMs = currentPosition
+                val positionMs = player.currentPosition.coerceAtLeast(0L)
                 val video = selectedVideo?.let { trackBitrates.estimate(0, C.TRACK_TYPE_VIDEO, it.sourceFormatId, positionMs) }
                 val audio = playbackAudioTrack?.let {
                     trackBitrates.estimate(if (it.isSidecar) 1 else 0, C.TRACK_TYPE_AUDIO, it.sourceFormatId, positionMs)
@@ -2119,7 +2329,7 @@ private fun VideoPlayer(
                 add(FileProperty("分辨率", "${videoSize.width} × ${videoSize.height}"))
             }
             if (duration > 0) {
-                add(FileProperty("时长", format(duration)))
+                add(FileProperty("时长", formatVideoTime(duration)))
             }
             videoFormat?.sampleMimeType?.let { mime ->
                 val codec = mime.substringAfterLast('/').uppercase(Locale.ROOT)
@@ -2147,6 +2357,135 @@ private fun VideoPlayer(
             onDismissRequest = { showInfoDialog = false },
             currentProperties = currentProps,
         )
+    }
+}
+
+@Composable
+private fun PlainSubtitleOverlay(
+    player: Player,
+    cues: List<TimedTextCue>,
+    controlsVisible: Boolean,
+    recordForScreenshot: Boolean,
+    subtitleLayer: GraphicsLayer,
+    onSubtitlePosition: (Offset) -> Unit,
+    onActiveChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var activeIndex by remember(cues) { mutableIntStateOf(-1) }
+    val latestOnActiveChanged by rememberUpdatedState(onActiveChanged)
+    DisposableEffect(cues) {
+        onDispose { latestOnActiveChanged(false) }
+    }
+    LaunchedEffect(player, cues) {
+        val wakeups = Channel<Unit>(Channel.CONFLATED)
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    )
+                ) {
+                    wakeups.trySend(Unit)
+                }
+            }
+        }
+        player.addListener(listener)
+        try {
+            while (true) {
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                val idx = findActiveSubtitleCueIndex(cues, pos)
+                if (idx != activeIndex) {
+                    activeIndex = idx
+                    latestOnActiveChanged(idx >= 0)
+                }
+                if (player.isPlaying) {
+                    val delayMs = nextSubtitleWakeupDelayMs(
+                        cues = cues,
+                        activeIndex = idx,
+                        positionMs = pos,
+                        speed = player.playbackParameters.speed,
+                    )
+                    if (delayMs == Long.MAX_VALUE) {
+                        wakeups.receive()
+                    } else {
+                        withTimeoutOrNull(delayMs.coerceAtMost(2_000L)) { wakeups.receive() }
+                    }
+                } else {
+                    wakeups.receive()
+                }
+            }
+        } finally {
+            player.removeListener(listener)
+        }
+    }
+    val text = if (activeIndex in cues.indices) cues[activeIndex].text else null
+    if (text != null) {
+        Text(
+            text = text,
+            modifier = modifier
+                .padding(horizontal = TvSpacing.xxxl, vertical = if (controlsVisible) 148.dp else TvSpacing.xxl)
+                .then(
+                    if (recordForScreenshot) {
+                        Modifier
+                            .onGloballyPositioned { onSubtitlePosition(it.positionInWindow()) }
+                            .drawWithContent {
+                                subtitleLayer.record { this@drawWithContent.drawContent() }
+                                drawLayer(subtitleLayer)
+                            }
+                    } else {
+                        Modifier
+                    },
+                )
+                .background(Color.Black.copy(alpha = 0.72f), TvPanelShape)
+                .padding(horizontal = TvSpacing.md, vertical = TvSpacing.xs),
+            color = TvColors.TextPrimary,
+            fontSize = 24.sp,
+            lineHeight = 32.sp,
+        )
+    }
+}
+
+@Composable
+private fun VideoSeekHudOverlay(
+    seekCoordinator: VideoSeekCoordinator,
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val hud = if (visible) seekCoordinator.hudState else null
+    val motionEnabled = LocalTvMotionEnabled.current
+    AnimatedVisibility(
+        visible = hud != null,
+        enter = fadeIn(animationSpec = TvMotion.colorSpec(motionEnabled)),
+        exit = fadeOut(animationSpec = TvMotion.colorSpec(motionEnabled)),
+        modifier = modifier,
+    ) {
+        val state = hud ?: return@AnimatedVisibility
+        val deltaSec = state.deltaMs / 1_000L
+        val deltaLabel = when {
+            deltaSec > 0 -> "+${deltaSec}s"
+            deltaSec < 0 -> "${deltaSec}s"
+            else -> "0s"
+        }
+        Row(
+            modifier = Modifier
+                .tvLiquidGlass(TvPillShape, TvColors.GlassOverlay, elevationShadow = true)
+                .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+        ) {
+            Text(
+                text = deltaLabel,
+                color = TvColors.Accent,
+                style = TvType.label,
+            )
+            Text(
+                text = "${formatVideoTime(state.targetMs)} / ${formatVideoTime(state.durationMs)}",
+                color = TvColors.TextPrimary,
+                style = TvType.meta,
+            )
+        }
     }
 }
 
@@ -2204,8 +2543,8 @@ private fun VideoSurface(
                 }
             },
             update = { view ->
-                view.player = player
-                view.resizeMode = mode.resizeMode
+                if (view.player !== player) view.player = player
+                if (view.resizeMode != mode.resizeMode) view.resizeMode = mode.resizeMode
                 onView(view.videoSurfaceView)
             },
             modifier = modifier,
@@ -2217,13 +2556,15 @@ private fun VideoSurface(
  * 底部电影级渐隐暗幕：移除巨型白框，只留居中轻盈按钮组与通栏无框细进度轨。
  */
 @Composable
+@OptIn(UnstableApi::class)
 private fun MediaControls(
     player: Player,
+    playbackKey: Any,
     playing: Boolean,
     isEnded: Boolean,
     seekStepSeconds: Int,
-    position: Long,
     duration: Long,
+    seekCoordinator: VideoSeekCoordinator,
     modifier: Modifier = Modifier,
     speed: Float,
     onSpeed: () -> Unit,
@@ -2242,10 +2583,10 @@ private fun MediaControls(
     backFocus: FocusRequester,
     lastControlsButton: MutableState<FocusRequester>,
 ) {
-    val stepMs = seekStepSeconds * 1000L
+    val stepMs = seekStepSeconds * 1_000L
     val shortcuts = LocalAppShortcuts.current
-    val rewind = { player.seekVideoBy(-stepMs) }
-    val forward = { player.seekVideoBy(stepMs) }
+    val rewind = { seekCoordinator.stepSeek(-stepMs) }
+    val forward = { seekCoordinator.stepSeek(stepMs) }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -2295,6 +2636,7 @@ private fun MediaControls(
                 tone = TvActionTone.Primary,
                 onClick = {
                     if (isEnded) {
+                        seekCoordinator.reset()
                         player.seekTo(0)
                         player.play()
                     } else if (player.isPlaying) {
@@ -2358,66 +2700,124 @@ private fun MediaControls(
             )
         }
         Spacer(Modifier.height(TvSpacing.sm))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(format(position), color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1)
-            Spacer(Modifier.width(TvSpacing.sm))
-            TvSeekBar(
-                positionMs = position,
-                durationMs = duration,
-                onSeek = { player.seekTo(it) },
-                bufferedMs = player.bufferedPosition,
-                modifier = Modifier.weight(1f).focusRequester(seekFocus)
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        VideoProgressSection(
+            player = player,
+            playbackKey = playbackKey,
+            duration = duration,
+            seekCoordinator = seekCoordinator,
+            seekStepSeconds = seekStepSeconds,
+            seekFocus = seekFocus,
+            lastControlsButton = lastControlsButton,
+            shortcuts = shortcuts,
+        )
+    }
+}
+
+@Composable
+@OptIn(UnstableApi::class)
+private fun VideoProgressSection(
+    player: Player,
+    playbackKey: Any,
+    duration: Long,
+    seekCoordinator: VideoSeekCoordinator,
+    seekStepSeconds: Int,
+    seekFocus: FocusRequester,
+    lastControlsButton: MutableState<FocusRequester>,
+    shortcuts: ShortcutBindings,
+) {
+    var sampledPositionMs by remember(player, playbackKey) {
+        mutableLongStateOf(player.currentPosition.coerceAtLeast(0L))
+    }
+    var sampledBufferedMs by remember(player, playbackKey) {
+        mutableLongStateOf(player.bufferedPosition.coerceAtLeast(0L))
+    }
+    var scrubbingPreviewMs by remember(player, playbackKey) { mutableStateOf<Long?>(null) }
+    var lastDragSeekAtMs by remember(player, playbackKey) { mutableLongStateOf(0L) }
+
+    LaunchedEffect(player, playbackKey) {
+        val wakeups = Channel<Unit>(Channel.CONFLATED)
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
+                    )
+                ) {
+                    wakeups.trySend(Unit)
+                }
+            }
+        }
+        player.addListener(listener)
+        try {
+            while (true) {
+                sampledPositionMs = player.currentPosition.coerceAtLeast(0L)
+                sampledBufferedMs = player.bufferedPosition.coerceAtLeast(0L)
+                if (player.isPlaying) {
+                    withTimeoutOrNull(250L) { wakeups.receive() }
+                } else {
+                    wakeups.receive()
+                }
+            }
+        } finally {
+            player.removeListener(listener)
+        }
+    }
+
+    val displayPositionProvider = remember(player, playbackKey, seekCoordinator) {
+        { scrubbingPreviewMs ?: seekCoordinator.activeTargetOr(sampledPositionMs) }
+    }
+    val bufferedProvider = remember(player, playbackKey) { { sampledBufferedMs } }
+    val displaySecond by remember(player, playbackKey, seekCoordinator) {
+        derivedStateOf {
+            (scrubbingPreviewMs ?: seekCoordinator.activeTargetOr(sampledPositionMs)) / 1_000L
+        }
+    }
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(formatVideoTime(displaySecond * 1_000L), color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1)
+        Spacer(Modifier.width(TvSpacing.sm))
+        TvSeekBar(
+            positionProvider = displayPositionProvider,
+            bufferedProvider = bufferedProvider,
+            durationMs = duration,
+            onSeek = { target ->
+                scrubbingPreviewMs = null
+                seekCoordinator.reset()
+                player.seekTo(target)
+            },
+            onScrubStateChanged = { scrubbing ->
+                if (player is ExoPlayer && player.isScrubbingModeEnabled != scrubbing) {
+                    player.isScrubbingModeEnabled = scrubbing
+                }
+                if (!scrubbing) scrubbingPreviewMs = null
+            },
+            onScrubPreview = { previewTarget ->
+                scrubbingPreviewMs = previewTarget
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastDragSeekAtMs >= 150L) {
+                    lastDragSeekAtMs = now
+                    if (player is MpvVideoPlayer) player.seekScrub(previewTarget) else player.seekTo(previewTarget)
+                }
+            },
+            modifier = Modifier.weight(1f).focusRequester(seekFocus)
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown) {
                         when (event.key) {
                             Key.DirectionUp -> {
                                 lastControlsButton.value.requestFocus()
-                                true
+                                return@onPreviewKeyEvent true
                             }
-                            Key.DirectionDown -> true
-                            else -> player.handleVideoSeekKey(event, seekStepSeconds, shortcuts)
+                            Key.DirectionDown -> return@onPreviewKeyEvent true
                         }
-                    },
-            )
-            Spacer(Modifier.width(TvSpacing.sm))
-            Text(format(duration), color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1)
-        }
+                    }
+                    seekCoordinator.handleSeekKey(event, seekStepSeconds, shortcuts)
+                },
+        )
+        Spacer(Modifier.width(TvSpacing.sm))
+        Text(formatVideoTime(duration), color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1)
     }
-}
-
-private fun Player.handleVideoSeekKey(
-    event: KeyEvent,
-    stepSeconds: Int,
-    shortcuts: ShortcutBindings,
-): Boolean {
-    if (event.type != KeyEventType.KeyDown) return false
-    val keyCode = event.nativeKeyEvent.keyCode
-    val direction = when {
-        shortcuts.matches(ShortcutAction.VideoRewind, keyCode) -> -1
-        shortcuts.matches(ShortcutAction.VideoFastForward, keyCode) -> 1
-        else -> return false
-    }
-    val nativeEvent = event.nativeKeyEvent
-    val heldMs = nativeEvent.eventTime - nativeEvent.downTime
-    val stepMs = stepSeconds * 1_000L
-    val delta = when {
-        nativeEvent.repeatCount == 0 || heldMs < 800L -> stepMs
-        heldMs < 2_000L -> (stepMs * 2).coerceAtLeast(20_000L)
-        heldMs < 4_000L -> 60_000L
-        else -> 120_000L
-    }
-    seekVideoBy(direction * delta)
-    return true
-}
-
-private fun Player.seekVideoBy(delta: Long) {
-    val total = duration
-    if (total > 0 && isCurrentMediaItemSeekable) seekTo((currentPosition + delta).coerceIn(0L, total))
-}
-
-private fun format(ms: Long): String {
-    val total = TimeUnit.MILLISECONDS.toSeconds(ms)
-    return "%02d:%02d".format(total / 60, total % 60)
 }
 
 private fun playbackErrorMessage(error: PlaybackException): String = when {
