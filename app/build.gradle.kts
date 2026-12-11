@@ -218,9 +218,10 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
-    implementation("androidx.media3:media3-exoplayer:1.9.0")
-    implementation("androidx.media3:media3-ui:1.9.0")
-    implementation("androidx.media3:media3-effect:1.9.0")
+    val media3Version = "1.9.3"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-ui:$media3Version")
+    implementation("androidx.media3:media3-effect:$media3Version")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     implementation("dev.jdtech.mpv:libmpv:1.1.0")
     libmpvAar("dev.jdtech.mpv:libmpv:1.1.0@aar")
