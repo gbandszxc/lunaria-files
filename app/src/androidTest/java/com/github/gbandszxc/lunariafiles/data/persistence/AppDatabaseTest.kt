@@ -51,15 +51,19 @@ class AppDatabaseTest {
     }
 
     @Test
-    fun video_decoder_preference_defaults_to_hardware_and_persists_software() = runBlocking {
+    fun video_decoder_preference_defaults_to_smart_and_preserves_explicit_choices() = runBlocking {
         val repository = PlaybackSettingsRepository(database)
-        assertEquals(VideoDecoderPreference.HardwareFirst, repository.videoDecoderPreference.first())
+        assertEquals(VideoDecoderPreference.Smart, repository.videoDecoderPreference.first())
 
-        repository.setVideoDecoderPreference(VideoDecoderPreference.SoftwareFirst)
-        assertEquals(VideoDecoderPreference.SoftwareFirst, PlaybackSettingsRepository(database).videoDecoderPreference.first())
+        for ((stored, expected) in listOf("hardware" to VideoDecoderPreference.HardwareFirst, "software" to VideoDecoderPreference.SoftwareFirst)) {
+            database.appPreferenceDao().put(AppPreferenceEntity(PlaybackSettingsRepository.VIDEO_DECODER_KEY, stored))
+            assertEquals(expected, AppPreferencesSnapshotRepository(database).startupPreferences.first().videoDecoderPreference)
+        }
+        repository.setVideoDecoderPreference(VideoDecoderPreference.Smart)
+        assertEquals("smart", database.appPreferenceDao().observeValue(PlaybackSettingsRepository.VIDEO_DECODER_KEY).first())
 
         database.appPreferenceDao().put(AppPreferenceEntity(PlaybackSettingsRepository.VIDEO_DECODER_KEY, "unknown"))
-        assertEquals(VideoDecoderPreference.HardwareFirst, repository.videoDecoderPreference.first())
+        assertEquals(VideoDecoderPreference.Smart, repository.videoDecoderPreference.first())
     }
 
     @Test

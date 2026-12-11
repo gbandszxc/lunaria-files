@@ -121,6 +121,8 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -912,7 +914,7 @@ fun VideoPreview(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     seekStepSeconds: Int = 10,
-    decoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
+    decoderPreference: VideoDecoderPreference = VideoDecoderPreference.Smart,
     onSavePosition: ((FileItem, Long) -> Unit)? = null,
     playMode: VideoPlayMode = VideoPlayMode.Off,
     onPlayModeChange: (VideoPlayMode) -> Unit = {},
@@ -947,7 +949,7 @@ internal fun VideoPreviewHost(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     seekStepSeconds: Int = 10,
-    decoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
+    decoderPreference: VideoDecoderPreference = VideoDecoderPreference.Smart,
     onSavePosition: ((FileItem, Long) -> Unit)? = null,
     playMode: VideoPlayMode = VideoPlayMode.Off,
     onPlayModeChange: (VideoPlayMode) -> Unit = {},
@@ -1211,24 +1213,25 @@ internal fun effectiveVideoScaleMode(mode: VideoScaleMode, size: VideoSize): Vid
     if (mode == VideoScaleMode.Original && (size.width <= 0 || size.height <= 0)) VideoScaleMode.Fit else mode
 
 private data class VideoAttempt(
-    val index: Int = 0,
+    val route: DecoderRoute = DecoderRoute(),
     val positionMs: Long = 0,
     val playWhenReady: Boolean = true,
     val audioFile: FileItem? = null,
-    val originalDecoderIndex: Int = 0,
+    val originalRoute: DecoderRoute = route,
     val previousAudioFile: FileItem? = null,
+    val rememberRoute: Boolean = false,
 )
 
 @OptIn(UnstableApi::class)
 private class VideoExoPlayerPool(private val context: Context) {
-    private var key: Pair<Boolean, VideoDecoder>? = null
+    private var key: Triple<Boolean, VideoDecoder, Boolean>? = null
     private var player: ExoPlayer? = null
     private val pendingResources = mutableListOf<AutoCloseable>()
 
-    fun acquire(isLocal: Boolean, decoder: VideoDecoder): ExoPlayer {
-        val targetKey = isLocal to decoder
+    fun acquire(isLocal: Boolean, decoder: VideoDecoder, preferFfmpegAudio: Boolean): ExoPlayer {
+        val targetKey = Triple(isLocal, decoder, preferFfmpegAudio)
         player?.takeIf { key == targetKey }?.let { return it }
-        val created = createVideoExoPlayer(context, isLocal, decoder)
+        val created = createVideoExoPlayer(context, isLocal, decoder, preferFfmpegAudio)
         key = targetKey
         player = created
         return created
@@ -1332,6 +1335,7 @@ private fun VideoPlayer(
     var requestedEmbeddedId by remember(media) { mutableStateOf<String?>(null) }
     var trackPicker by remember(media) { mutableStateOf<VideoTrackKind?>(null) }
     var requestedAudioId by remember(media) { mutableStateOf<String?>(null) }
+    var requestedAudioIndex by remember(media) { mutableStateOf<Int?>(null) }
     var manualAudioMatches by remember(media) { mutableStateOf(emptyList<VideoSidecarMatch>()) }
     val availableAudioFiles = audioMatches + manualAudioMatches
     var audioSwitchFailed by remember(media) { mutableStateOf(false) }
@@ -1353,10 +1357,10 @@ private fun VideoPlayer(
     val decoders = remember(media, decoderPreference) { decoderPreference.decoderOrder(media) }
     val initialPositionMs = remember(media) { startPositionMs }
     var currentAttempt by remember(media, decoderPreference) {
-        mutableStateOf(VideoAttempt(positionMs = initialPositionMs))
+        mutableStateOf(VideoAttempt(route = SmartPlaybackHints.initial(media.item, decoders), positionMs = initialPositionMs))
     }
     val attempt = currentAttempt
-    val decoder = decoders[attempt.index]
+    val decoder = decoders[attempt.route.index]
     val externalAudio = remember(media, attempt.audioFile) { attempt.audioFile?.let { StreamingMedia(media.source, it) } }
     val trackBitrates = remember(media, decoderPreference, attempt) { VideoTrackBitrates() }
     val readMpvSubtitles = decoder == VideoDecoder.Mpv &&
@@ -1377,9 +1381,18 @@ private fun VideoPlayer(
                     useExternalSubtitles = subtitle != null || readMpvSubtitles,
                     externalAudio = externalAudio,
                     sharedReader = sharedMediaReader,
+                    tryHardware = attempt.route.mpvHardware,
+                    knownEightBit = attempt.route.knownEightBit,
                 )
             }
-            else -> exoPool.acquire(isLocal, decoder)
+            else -> exoPool.acquire(isLocal, decoder, attempt.route.preferFfmpegAudio)
+        }
+    }
+    val stats = remember(player) { (player as? ExoPlayer)?.let(::VideoPlaybackStats) }
+    DisposableEffect(player) {
+        if (player is ExoPlayer && stats != null) player.addAnalyticsListener(stats)
+        onDispose {
+            if (player is ExoPlayer && stats != null) player.removeAnalyticsListener(stats)
         }
     }
     var playing by remember(player, media, attempt) { mutableStateOf(false) }
@@ -1499,35 +1512,50 @@ private fun VideoPlayer(
         }
     }
 
-    fun retryOrShowError(message: String, playbackError: PlaybackException? = null) {
+    fun retryOrShowError(message: String, failure: PlaybackFailure, failedFormat: Format? = null) {
         if (currentAttempt != attempt) return
-        val next = nextDecoderIndexAfterError(decoders, attempt.index, playbackError)
+        val exo = player as? ExoPlayer
+        val video = exo?.videoFormat ?: mediaTracks.videoTracks(C.TRACK_TYPE_VIDEO, externalAudio != null)
+            .firstOrNull { it.selected }?.format
+        val next = attempt.route.next(
+            decoders, failure,
+            allowMpvHardware = video?.isHighBitDepthOrHdr() != true,
+            knownEightBit = video?.colorInfo?.lumaBitdepth == 8,
+            canRetryAudio = failure == PlaybackFailure.Audio && stats?.usingFfmpeg != true &&
+                (failedFormat ?: exo?.audioFormat)?.sampleMimeType?.let(FfmpegLibrary::supportsFormat) == true,
+            videoAlreadySoftware = stats?.lastVideoHardware == false,
+        )
+        playbackDebug("failure=$failure current=$decoder next=$next")
         val resumePlaying = player.playWhenReady
         val resumePosition = if (!resumePlaying && externalAudio != null && player is MpvVideoPlayer && !player.externalAudioSelected) {
             attempt.positionMs
         } else player.currentPosition
-        if (next in decoders.indices) {
-            currentAttempt = attempt.copy(index = next, positionMs = resumePosition, playWhenReady = resumePlaying)
+        if (next != null) {
+            val rememberRoute = decoder == VideoDecoder.Smart && externalAudio == null &&
+                (failure == PlaybackFailure.NoVideoDecoder || failure == PlaybackFailure.Container)
+            currentAttempt = attempt.copy(
+                route = next, positionMs = resumePosition, playWhenReady = resumePlaying, rememberRoute = rememberRoute,
+            )
             player.pause()
         } else if (attempt.audioFile != null) {
             currentAttempt = VideoAttempt(
-                index = attempt.originalDecoderIndex,
+                route = attempt.originalRoute,
                 positionMs = resumePosition,
                 playWhenReady = resumePlaying,
                 audioFile = attempt.previousAudioFile,
-                originalDecoderIndex = attempt.originalDecoderIndex,
             )
             audioSwitchFailed = true
             player.pause()
         } else {
+            if (decoderPreference == VideoDecoderPreference.Smart) SmartPlaybackHints.forget(media.item)
             error = message
             player.stop()
         }
     }
 
     fun switchExternalAudio(file: FileItem?, previousFile: FileItem? = null) {
-        val originalDecoder = if (attempt.audioFile == null) attempt.index else attempt.originalDecoderIndex
-        currentAttempt = VideoAttempt(attempt.index, player.currentPosition, player.playWhenReady, file, originalDecoder, previousFile)
+        val original = if (attempt.audioFile == null) attempt.route else attempt.originalRoute
+        currentAttempt = VideoAttempt(attempt.route, player.currentPosition, player.playWhenReady, file, original, previousFile)
         audioSwitchFailed = false
         player.pause()
     }
@@ -1553,6 +1581,8 @@ private fun VideoPlayer(
     }
 
     DisposableEffect(player, media, attempt) {
+        val startedAt = SystemClock.elapsedRealtime()
+        playbackDebug("start local=$isLocal decoder=$decoder route=${attempt.route}")
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(newVideoSize: VideoSize) {
                 videoSize = newVideoSize
@@ -1560,28 +1590,39 @@ private fun VideoPlayer(
 
             override fun onTracksChanged(tracks: Tracks) {
                 mediaTracks = tracks
+                if (player !is ExoPlayer || currentAttempt != attempt) return
                 if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
-                    retryOrShowError("当前设备无法解码此视频")
+                    retryOrShowError("当前设备无法解码此视频", PlaybackFailure.NoVideoDecoder)
                 } else if (externalAudio != null && tracks.containsType(C.TRACK_TYPE_VIDEO) &&
                     tracks.videoTracks(C.TRACK_TYPE_AUDIO, merged = true).none { it.isSidecar }
                 ) {
-                    retryOrShowError("外挂音轨无法播放")
+                    retryOrShowError("外挂音轨无法播放", PlaybackFailure.NoAudioDecoder)
+                } else if (externalAudio == null && tracks.isTypeSelected(C.TRACK_TYPE_VIDEO) &&
+                    tracks.containsType(C.TRACK_TYPE_AUDIO) && !tracks.isTypeSupported(C.TRACK_TYPE_AUDIO) &&
+                    !tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+                ) {
+                    retryOrShowError("当前设备无法解码音轨", PlaybackFailure.NoAudioDecoder)
                 }
             }
 
             override fun onRenderedFirstFrame() {
+                if (currentAttempt != attempt) return
+                if (!renderedFrame && attempt.rememberRoute && player is MpvVideoPlayer) {
+                    SmartPlaybackHints.remember(media.item, attempt.route)
+                }
+                if (!renderedFrame) playbackDebug("firstFrameMs=${SystemClock.elapsedRealtime() - startedAt} decoder=$decoder")
                 renderedFrame = true
             }
 
             override fun onPlayerError(playbackError: PlaybackException) {
                 if (currentAttempt != attempt) return
-                when {
-                    externalAudio != null -> retryOrShowError("外挂音轨无法播放", playbackError)
-                    player is MpvVideoPlayer -> retryOrShowError("无法播放此视频，请检查文件或网络连接", playbackError)
-                    player is ExoPlayer && player.canRetryVideoWithAnotherDecoder(playbackError) ->
-                        retryOrShowError(playbackErrorMessage(playbackError), playbackError)
-                    else -> error = playbackErrorMessage(playbackError)
+                val failure = if (player is ExoPlayer) player.classifyFailure(playbackError) else PlaybackFailure.Engine
+                val message = when {
+                    externalAudio != null -> "外挂音轨无法播放"
+                    player is MpvVideoPlayer -> "无法播放此视频，请检查文件或网络连接"
+                    else -> playbackErrorMessage(playbackError)
                 }
+                retryOrShowError(message, failure, (playbackError as? ExoPlaybackException)?.rendererFormat)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1689,10 +1730,35 @@ private fun VideoPlayer(
             .mapIndexed { index, track -> track.choice(index + 1, "音轨") }
     }
     val actualAudioId = if (externalAudio != null) null else if (player is MpvVideoPlayer) mpvSelectedAudioId else playbackAudioTrack?.id
-    LaunchedEffect(player, requestedSystemAudio, requestedAudioId) {
+    // FFmpeg 遇到无效音频包可能只跳过数据而不抛异常。确认有足够输入且持续零输出，不能用缓冲时长推断。
+    LaunchedEffect(player, attempt, actualAudioId, renderedFrame, ready, stats?.usingFfmpeg) {
+        if (player !is ExoPlayer || stats?.usingFfmpeg != true || !renderedFrame || ready) return@LaunchedEffect
+        var noOutput = false
+        while (true) {
+            delay(800)
+            val done = onPlayerMainThread {
+                val counters = player.audioDecoderCounters ?: return@onPlayerMainThread true
+                counters.ensureUpdated()
+                if (counters.renderedOutputBufferCount > 0 || currentAttempt != attempt ||
+                    player.playbackState != Player.STATE_BUFFERING
+                ) return@onPlayerMainThread true
+                val stalled = player.playWhenReady && !player.isScrubbingModeEnabled &&
+                    counters.queuedInputBufferCount >= 32
+                if (stalled && noOutput) {
+                    retryOrShowError("音轨解码没有输出", PlaybackFailure.NoAudioDecoder)
+                    return@onPlayerMainThread true
+                }
+                noOutput = stalled
+                false
+            }
+            if (done) break
+        }
+    }
+    val mpvAudioId = requestedAudioIndex?.let { mpvAudioTracks.getOrNull(it)?.id } ?: requestedAudioId
+    LaunchedEffect(player, requestedSystemAudio, requestedAudioId, mpvAudioId) {
         onPlayerMainThread {
             when (player) {
-                is MpvVideoPlayer -> player.selectAudioTrack(requestedAudioId)
+                is MpvVideoPlayer -> player.selectAudioTrack(mpvAudioId)
                 is ExoPlayer -> player.selectVideoTrack(C.TRACK_TYPE_AUDIO, requestedSystemAudio)
             }
         }
@@ -1705,7 +1771,7 @@ private fun VideoPlayer(
             }
         } else {
             delay(12_000)
-            onPlayerMainThread { retryOrShowError("外挂音轨无法播放") }
+            onPlayerMainThread { retryOrShowError("外挂音轨无法播放", PlaybackFailure.NoAudioDecoder) }
         }
     }
     val hasExternalSubtitle = plainCues.isNotEmpty() || (styledScript != null && sidecarTrack != null)
@@ -1814,7 +1880,7 @@ private fun VideoPlayer(
             delay(8_000)
             onPlayerMainThread {
                 if (!renderedFrame && player.playbackState == Player.STATE_READY) {
-                    retryOrShowError("未能显示视频画面")
+                    retryOrShowError("未能显示视频画面", PlaybackFailure.Video)
                 }
             }
         }
@@ -2280,6 +2346,7 @@ private fun VideoPlayer(
             activeEmbeddedId = actualAudioId,
             onSelectEmbedded = { id ->
                 requestedAudioId = id
+                requestedAudioIndex = mediaTracks.embeddedAudioIndex(id, mergedAudio)
                 if (externalAudio != null) switchExternalAudio(null)
                 trackPicker = null
             },
@@ -2364,7 +2431,29 @@ private fun VideoPlayer(
             else -> "无字幕"
         }
         val currentProps = buildList {
-            if (renderedFrame) add(FileProperty("解码方式", decoder.label))
+            add(FileProperty("播放模式", decoderPreference.label))
+            add(FileProperty("播放引擎", if (player is MpvVideoPlayer) "libmpv" else "Media3"))
+            if (renderedFrame) {
+                val videoLabel = if (player is MpvVideoPlayer) {
+                    when (player.activeHwdec) {
+                        "no" -> "FFmpeg 软解"
+                        "mediacodec" -> "硬解 · MediaCodec"
+                        else -> "未报告"
+                    }
+                } else when (stats?.videoHardware) {
+                    true -> "系统硬解"
+                    false -> "系统软解"
+                    null -> "未报告"
+                }
+                add(FileProperty("视频解码", videoLabel))
+                val audioLabel = when {
+                    audioFormat == null && playbackAudioTrack == null -> audioStatus
+                    player is MpvVideoPlayer -> "FFmpeg 软解"
+                    audioFormat?.sampleMimeType == MimeTypes.AUDIO_RAW -> "PCM"
+                    else -> stats?.audioLabel ?: "未报告"
+                }
+                add(FileProperty("音频解码", audioLabel))
+            }
             add(FileProperty("视频码率", formatBitrateInfo(measuredRates.first, selectedVideo?.format ?: videoFormat)))
             add(FileProperty("音频码率", formatBitrateInfo(measuredRates.second, playbackAudioTrack?.format ?: audioFormat)))
             add(FileProperty("音轨", audioStatus))

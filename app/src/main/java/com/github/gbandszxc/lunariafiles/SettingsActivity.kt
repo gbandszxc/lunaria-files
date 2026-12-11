@@ -148,7 +148,7 @@ class SettingsActivity : ComponentActivity() {
             TvTheme {
                 val fontScale: Float? by displaySettings.fontScale.collectAsState(initial = null)
                 val seekStepSeconds by playbackSettings.seekStepSeconds.collectAsState(initial = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS)
-                val videoDecoderPreference by playbackSettings.videoDecoderPreference.collectAsState(initial = VideoDecoderPreference.HardwareFirst)
+                val videoDecoderPreference by playbackSettings.videoDecoderPreference.collectAsState(initial = VideoDecoderPreference.Smart)
                 val rememberVideoPosition by playbackSettings.rememberVideoPosition.collectAsState(initial = true)
                 val shortcuts by shortcutSettings.bindings.collectAsState(initial = ShortcutBindings.Default)
                 val recycleSettings by recycleBin.settings.collectAsState(initial = RecycleSettings())
@@ -748,22 +748,22 @@ private fun PlaybackSettingsContent(
 
     SettingsGroup {
         PlaybackSettingOptions(
-            title = "解码优先级",
-            description = "首选方式不可用或播放失败时，自动尝试另一种。",
+            title = "解码模式",
+            description = "智能硬解+ 优先硬解视频，按需软解音频，遇到不兼容的封装时切换引擎。",
         ) {
-            VideoDecoderPreference.entries.forEach { preference ->
-                val hardware = preference == VideoDecoderPreference.HardwareFirst
+            VideoDecoderPreference.entries.forEachIndexed { index, preference ->
                 val isSelected = preference == videoDecoderPreference
                 TvActionButton(
-                    icon = if (isSelected) TvIcons.Check else if (hardware) TvIcons.Monitor else TvIcons.Film,
-                    label = if (hardware) "优先硬解" else "优先软解",
+                    icon = if (isSelected) TvIcons.Check else if (preference == VideoDecoderPreference.SoftwareFirst) TvIcons.Film else TvIcons.Monitor,
+                    label = preference.label,
                     onClick = { onVideoDecoderChange(preference) },
                     selected = isSelected,
                     labelMode = TvLabelMode.Always,
                     modifier = Modifier
                         .then(if (isSelected) Modifier.focusRequester(firstActionFocus) else Modifier)
                         .focusProperties {
-                            if (hardware) left = menuFocus else right = FocusRequester.Cancel
+                            if (index == 0) left = menuFocus
+                            if (index == VideoDecoderPreference.entries.lastIndex) right = FocusRequester.Cancel
                             up = FocusRequester.Cancel
                             down = seekFocus
                         }
@@ -1087,7 +1087,7 @@ private val thirdPartyCredits = listOf(
         "https://github.com/jellyfin/jellyfin-androidx-media/tree/v1.9.0%2B1", "查看源码",
     ),
     ThirdPartyCredit(
-        "libmpv-android", "mpv、FFmpeg 与 libmpv-android 贡献者 · 视频软解回退 · GPL 3.0",
+        "libmpv-android", "mpv、FFmpeg 与 libmpv-android 贡献者 · 视频兼容播放 · GPL 3.0",
         "https://www.gnu.org/licenses/gpl-3.0.html",
     ),
     ThirdPartyCredit(

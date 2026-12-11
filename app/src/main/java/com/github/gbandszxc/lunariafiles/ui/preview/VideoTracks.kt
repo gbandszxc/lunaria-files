@@ -36,6 +36,22 @@ internal fun Tracks.videoTracks(type: Int, merged: Boolean): List<Media3VideoTra
     else (0 until group.length).filter { group.isTrackSupported(it) }.map { Media3VideoTrack(group, it, merged) }
 }
 
+/** Media3 和 mpv 的轨道 ID 互不通用，跨引擎时用源音轨序号（包含平台不支持的轨道）。 */
+@UnstableApi
+internal fun Tracks.embeddedAudioIndex(id: String, merged: Boolean): Int? {
+    var ordinal = 0
+    for (group in groups) {
+        if (group.type != C.TRACK_TYPE_AUDIO) continue
+        for (index in 0 until group.length) {
+            val track = Media3VideoTrack(group, index, merged)
+            if (track.isSidecar) continue
+            if (track.id == id) return ordinal
+            ordinal++
+        }
+    }
+    return null
+}
+
 @UnstableApi
 internal fun Player.selectVideoTrack(type: Int, track: Media3VideoTrack?) {
     trackSelectionParameters = trackSelectionParameters.buildUpon()

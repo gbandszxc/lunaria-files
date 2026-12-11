@@ -146,7 +146,7 @@ data class MainUiState(
     // null 表示尚未从 Room 读到持久化比例，首页据此门控首帧，避免先按 100% 组合。
     val fontScale: Float? = null,
     val seekStepSeconds: Int = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS,
-    val videoDecoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
+    val videoDecoderPreference: VideoDecoderPreference = VideoDecoderPreference.Smart,
     val videoPlayMode: VideoPlayMode = VideoPlayMode.Off,
     val rememberVideoPosition: Boolean = true,
     val shortcuts: ShortcutBindings = ShortcutBindings.Default,

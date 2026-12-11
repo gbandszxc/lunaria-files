@@ -302,7 +302,7 @@ class PlaybackSettingsRepository internal constructor(private val database: AppD
             value?.toIntOrNull()?.takeIf { it in SUPPORTED_SEEK_STEPS } ?: DEFAULT_SEEK_STEP_SECONDS
 
         internal fun parseVideoDecoderPreference(value: String?): VideoDecoderPreference =
-            VideoDecoderPreference.entries.firstOrNull { it.storageValue == value } ?: VideoDecoderPreference.HardwareFirst
+            VideoDecoderPreference.entries.firstOrNull { it.storageValue == value } ?: VideoDecoderPreference.Smart
     }
 }
 

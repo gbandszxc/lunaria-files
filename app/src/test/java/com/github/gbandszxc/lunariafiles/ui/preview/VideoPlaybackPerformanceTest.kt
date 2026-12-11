@@ -133,6 +133,29 @@ class VideoPlaybackPerformanceTest {
         assertEquals(mp4Order.size, nextDecoderIndexAfterError(mp4Order, mp4Order.lastIndex, isContainerParseError = true))
     }
 
+    @Test
+    fun `smart playback retries only the broken stage and terminates without reusing a failed video path`() {
+        val order = VideoDecoderPreference.Smart.decoderOrder(streamingMedia("movie.mkv"))
+        val start = DecoderRoute()
+        val audio = requireNotNull(start.next(order, PlaybackFailure.Audio, canRetryAudio = true))
+        assertEquals(start.copy(preferFfmpegAudio = true), audio)
+        val mpv = requireNotNull(audio.next(order, PlaybackFailure.Audio, canRetryAudio = true))
+        assertEquals(VideoDecoder.Mpv, order[mpv.index])
+        assertEquals(true, mpv.mpvHardware)
+        assertEquals(null, mpv.next(order, PlaybackFailure.Engine))
+        assertEquals(mpv, start.next(order, PlaybackFailure.Container))
+        assertEquals(mpv.copy(mpvHardware = false), start.next(order, PlaybackFailure.Container, allowMpvHardware = false))
+        assertEquals(mpv.copy(mpvHardware = false), start.next(order, PlaybackFailure.NoVideoDecoder))
+        assertEquals(null, start.next(order, PlaybackFailure.Source))
+
+        val software = requireNotNull(audio.next(order, PlaybackFailure.Video))
+        assertEquals(VideoDecoder.SystemSoftware, order[software.index])
+        assertEquals(true, software.preferFfmpegAudio)
+        assertEquals(mpv.copy(mpvHardware = false), software.next(order, PlaybackFailure.NoAudioDecoder))
+        assertEquals(mpv.copy(mpvHardware = false), start.next(order, PlaybackFailure.Video, videoAlreadySoftware = true))
+        assertEquals(null, start.next(order - VideoDecoder.Mpv, PlaybackFailure.Container))
+    }
+
     private fun streamingMedia(name: String): StreamingMedia {
         val source = object : FileSource {
             override val key = "smb:nas"
