@@ -193,13 +193,15 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 - 默认「智能硬解+」在一次 Media3 准备中按设备能力选轨，优先硬件，初始化失败时继续尝试可用解码器。超出系统能力的片源交给 libmpv；硬解运行出错先尝试系统软解，已经使用系统软解时直接转 libmpv。手动「优先硬解」「优先软解」保留原有视频顺序。`.rmvb` / `.rm` 仍优先 libmpv。文件与 SMB 读取错误不触发 Media3 解码轮换。
 - 按故障原因选择下一条路径。容器无法识别时跳过同引擎重试。平台音频渲染失败且 FFmpeg 支持该格式时可优先用 FFmpeg 重试一次。所有内嵌音轨均不支持，或 FFmpeg 已收到足量数据却持续没有输出时尝试 libmpv。无音轨视频正常播放。切换沿用进度、播放状态、倍速，显式选择的内嵌音轨跨引擎时按源音轨序号匹配。
 - libmpv 的 Android ImageReader 在首帧取图报错或 3 秒内重复报错时切回软件解码，避免已解码却没有画面。仅在当前播放实例内生效。
-- 同进程暂存最多 32 个已验证能显示首帧的封装或视频能力回退结果，按来源、文件路径、大小和修改时间等匹配。外部音轨与网络波动不参与，回退失败时清除。运行时信息来自 Media3 解码器初始化、AudioTrack 输出配置与 mpv 的 `hwdec-current`。Debug 的 `VideoPlayback` 日志记录各次准备到首帧耗时、解码器、回退原因和 Media3 丢帧事件，不记录媒体路径或凭据。
+- 同进程暂存最多 32 个已验证能显示首帧的封装或视频能力回退结果，按来源、文件路径、大小和修改时间等匹配。仅随回退结果保留片源 MIME、尺寸和色彩信息，直接重播时无需为显示规格额外读取 SMB 文件头。外部音轨与网络波动不参与，回退失败时清除。运行时信息来自 Media3 解码器初始化、AudioTrack 输出配置与 mpv 的 `hwdec-current`。Debug 的 `VideoPlayback` 日志记录各次准备到首帧耗时、解码器、回退原因和 Media3 丢帧事件，不记录媒体路径或凭据。
 - libmpv 通过 `SurfaceView` + `vo=gpu`（OpenGL ES，`hdr-compute-peak=no`、`tone-mapping=bt.2390`）输出。智能模式因封装或音频换引擎时，先绑定有效 Surface 再启用 `hwdec=mediacodec`，允许 mpv 自动软解回退。已知 HDR、10 位及以上、杜比视界和视频解码失败走软件路径；位深未知时仅允许 H.264、MPEG-2、MPEG-4、VP8 尝试硬解，确认 8 位时还可尝试 HEVC、VP9、AV1。不启用帧回拷。输入使用本机只读文件描述符或复用 `SharedMediaReader` 的 SMB 代理文件描述符；高频时间属性直接无消息更新，首次字体解压与原生销毁在后台线程池执行，拖拽快进使用关键帧快速定位。
 - libmpv 1.1.0（`dev.jdtech.mpv:libmpv:1.1.0`，`minSdk = 26`）随 APK 打包，因内含 GPL-3.0 FFmpeg 原生组件，成品 APK 适用 GPL-3.0-or-later，授权文本位于 `assets/licenses/libmpv-gpl-3.0.txt`；7-Zip 适用的 LGPL 2.1 原文位于 `assets/licenses/lgpl-2.1.txt`。源码与构建来源参见 [libmpv-android](https://github.com/jarnedemeulemeester/libmpv-android/tree/v1.1.0)。
 - Matroska 解复用保留 ASS/SSA 轨的样式和时间戳，并交给 libass 生成独立字幕层。通过 Media3 的轨道选择接口切换内封字幕，菜单与同名外挂共用。视频回退到 libmpv 时，独立读取器提供 Matroska 字幕轨并跟随视频时钟。读取器没有可用轨道时使用 libmpv 的原生字幕轨（以缓存中的 MiSans 字体作为兜底字体）。外挂 ASS/SSA 直接交给同一渲染层。样式字体与行内 `\fn` 统一为 APK 内嵌 MiSans，渲染分辨率上限为 1080p。渲染器来源为 [libass-android 0.5.1](https://github.com/peerless2012/libass-android/tree/v0.5.1)，原生依赖及授权见 `assets/licenses/ass-third-party.txt`。
 - 音轨复用字幕选择器和同名匹配规则。内嵌音轨直接通过当前引擎切换。选择外挂音轨时，Media3 合并独立音频源并选择其中的音轨，libmpv 通过 `audio-add` 挂载流式文件描述符音频并在引擎内同步。切换外挂音轨时沿用播放位置、播放状态和字幕选择。挂载失败时回退到可用音轨。
 - 视频播放的 Media3 音频渲染器优先使用平台支持的输出（包括直通），其次使用 [Jellyfin 打包的 FFmpeg 音频扩展](https://github.com/jellyfin/jellyfin-androidx-media/tree/v1.9.0%2B1)（`org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1`，GPL 3.0）。只注册 `FfmpegAudioRenderer`，共用同一个 AudioSink 和播放时钟，不注册实验性视频渲染器。扩展的 `libffmpegJNI.so` 与 libmpv 自带的 FFmpeg 分开，升级时核对 Media3 版本和四种 ABI。
 - 编码支持弹窗查询与 Media3 播放器相同的系统解码器列表，分别回显硬解、软解的设备报告。
+- 本机和 SMB 共用 Media3 的 SurfaceView 输出。保留系统支持的 4K、HDR 与杜比视界路径，兼容层选择交给 Media3。每个播放器独立记录创建成功的 MediaCodec，依据解码器 MIME 区分杜比视界与兼容层。片源规格取自视频轨，单视频轨在引擎回退时保留容器信息。解码信号来自 Media3 帧回调中的输出格式或 libmpv 的视频属性，位深本身不能证明 HDR，解码信号也不能证明电视最终点亮 HDR。
+- Media3 原生音频输出提供器继续负责格式协商、直通和设备变化。播放器以弱引用关联 AudioTrack 和对应配置，按实际路由、编码及卸载标志展示音频输出。libmpv 只显示已报告的音频格式。仅在信息面板打开时每秒从播放视图所在 Display 和 AudioManager 读取显示模式与 HDMI 设备能力。Android 14 起使用当前模式的 HDR 类型，旧系统读取显示器整体能力。接收端公布的编码独立展示，不用于推断实际路由或强制开启直通。
 - 视频截图复制视频渲染表面并异步合成选中外挂字幕与插件图层，并行生成小窗预览与文件编码落盘（同源 SMB 目录直接复用活跃连接）。Android 10 及以上的默认位置通过 MediaStore 发布对应 MIME 类型，自选本机或 SMB 目录复用文件来源的临时文件与重命名写入。
 
 ### 音频播放

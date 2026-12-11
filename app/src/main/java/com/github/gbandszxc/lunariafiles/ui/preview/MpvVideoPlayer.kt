@@ -68,6 +68,10 @@ internal class MpvVideoPlayer(
     private var hardwareOutputDisabled = false
     var activeHwdec by mutableStateOf<String?>(null)
         private set
+    var decodedColor by mutableStateOf(MpvDecodedColor())
+        private set
+    var audioOutputFormat by mutableStateOf<String?>(null)
+        private set
     private var seekable = false
     private var pausedForCache = false
     private var eofReached = false
@@ -567,6 +571,9 @@ internal class MpvVideoPlayer(
                 "video-bitrate" -> videoBitrateBps = value
                 "audio-bitrate" -> audioBitrateBps = value
                 "container-fps" -> containerFps = value
+                "video-params/max-cll" -> handler.post {
+                    if (!released) decodedColor = decodedColor.copy(hasContentLightLevel = value > 0)
+                }
                 "duration" -> {
                     val ms = (value * 1000.0).roundToLong()
                     if (ms > 0 && ms != durationMs) {
@@ -630,6 +637,12 @@ internal class MpvVideoPlayer(
                 if (property == "hwdec-current") {
                     activeHwdec = value.takeIf { it.isNotEmpty() }
                     playbackDebug("mpv hwdec=$activeHwdec")
+                } else if (property == "video-params/gamma") {
+                    decodedColor = decodedColor.copy(gamma = value)
+                } else if (property == "video-params/pixelformat") {
+                    decodedColor = decodedColor.copy(pixelFormat = value)
+                } else if (property == "audio-out-params/format") {
+                    audioOutputFormat = value
                 } else if (property == "track-list") {
                     parsedTracks = parseTrackList(value)
                     applySubtitleSelection(native)
@@ -831,6 +844,10 @@ internal class MpvVideoPlayer(
 
         val OBSERVED_PROPERTIES = arrayOf(
             "hwdec-current" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
+            "video-params/gamma" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
+            "video-params/pixelformat" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
+            "video-params/max-cll" to MPVLib.MpvFormat.MPV_FORMAT_DOUBLE,
+            "audio-out-params/format" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
             "track-list" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
             "time-pos" to MPVLib.MpvFormat.MPV_FORMAT_DOUBLE,
             "duration" to MPVLib.MpvFormat.MPV_FORMAT_DOUBLE,

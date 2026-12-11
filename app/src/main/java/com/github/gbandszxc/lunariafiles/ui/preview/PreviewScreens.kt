@@ -1224,6 +1224,8 @@ private data class VideoAttempt(
 
 @OptIn(UnstableApi::class)
 private class VideoExoPlayerPool(private val context: Context) {
+    var stats = VideoPlaybackStats()
+        private set
     private var key: Triple<Boolean, VideoDecoder, Boolean>? = null
     private var player: ExoPlayer? = null
     private val pendingResources = mutableListOf<AutoCloseable>()
@@ -1231,7 +1233,8 @@ private class VideoExoPlayerPool(private val context: Context) {
     fun acquire(isLocal: Boolean, decoder: VideoDecoder, preferFfmpegAudio: Boolean): ExoPlayer {
         val targetKey = Triple(isLocal, decoder, preferFfmpegAudio)
         player?.takeIf { key == targetKey }?.let { return it }
-        val created = createVideoExoPlayer(context, isLocal, decoder, preferFfmpegAudio)
+        stats = VideoPlaybackStats()
+        val created = createVideoExoPlayer(context, isLocal, decoder, preferFfmpegAudio, stats)
         key = targetKey
         player = created
         return created
@@ -1356,8 +1359,9 @@ private fun VideoPlayer(
     }
     val decoders = remember(media, decoderPreference) { decoderPreference.decoderOrder(media) }
     val initialPositionMs = remember(media) { startPositionMs }
+    val playbackHint = remember(media, decoderPreference) { SmartPlaybackHints.initial(media.item, decoders) }
     var currentAttempt by remember(media, decoderPreference) {
-        mutableStateOf(VideoAttempt(route = SmartPlaybackHints.initial(media.item, decoders), positionMs = initialPositionMs))
+        mutableStateOf(VideoAttempt(route = playbackHint.route, positionMs = initialPositionMs))
     }
     val attempt = currentAttempt
     val decoder = decoders[attempt.route.index]
@@ -1388,13 +1392,7 @@ private fun VideoPlayer(
             else -> exoPool.acquire(isLocal, decoder, attempt.route.preferFfmpegAudio)
         }
     }
-    val stats = remember(player) { (player as? ExoPlayer)?.let(::VideoPlaybackStats) }
-    DisposableEffect(player) {
-        if (player is ExoPlayer && stats != null) player.addAnalyticsListener(stats)
-        onDispose {
-            if (player is ExoPlayer && stats != null) player.removeAnalyticsListener(stats)
-        }
-    }
+    val stats = if (player is ExoPlayer) exoPool.stats else null
     var playing by remember(player, media, attempt) { mutableStateOf(false) }
     var keepScreenOn by remember(player, media, attempt) { mutableStateOf(false) }
     var duration by remember(player, media, attempt) { mutableLongStateOf(0L) }
@@ -1417,6 +1415,8 @@ private fun VideoPlayer(
     var readerFailed by remember(subtitleReader) { mutableStateOf(false) }
     var readerReady by remember(subtitleReader) { mutableStateOf(false) }
     var mediaTracks by remember(player, media, attempt) { mutableStateOf(Tracks.EMPTY) }
+    // 单视频轨即使超出平台能力，回退 libmpv 时也能保留容器报告的色彩信息。
+    var sourceVideo by remember(media) { mutableStateOf(playbackHint.video) }
     var mpvTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoTrack>()) }
     var mpvSelectedId by remember(player) { mutableStateOf<String?>(null) }
     var mpvAudioTracks by remember(player) { mutableStateOf(emptyList<EmbeddedVideoTrack>()) }
@@ -1591,6 +1591,8 @@ private fun VideoPlayer(
             override fun onTracksChanged(tracks: Tracks) {
                 mediaTracks = tracks
                 if (player !is ExoPlayer || currentAttempt != attempt) return
+                tracks.groups.singleOrNull { it.type == C.TRACK_TYPE_VIDEO }?.takeIf { it.length == 1 }
+                    ?.let { sourceVideo = it.getTrackFormat(0) }
                 if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
                     retryOrShowError("当前设备无法解码此视频", PlaybackFailure.NoVideoDecoder)
                 } else if (externalAudio != null && tracks.containsType(C.TRACK_TYPE_VIDEO) &&
@@ -1608,7 +1610,7 @@ private fun VideoPlayer(
             override fun onRenderedFirstFrame() {
                 if (currentAttempt != attempt) return
                 if (!renderedFrame && attempt.rememberRoute && player is MpvVideoPlayer) {
-                    SmartPlaybackHints.remember(media.item, attempt.route)
+                    SmartPlaybackHints.remember(media.item, attempt.route, sourceVideo)
                 }
                 if (!renderedFrame) playbackDebug("firstFrameMs=${SystemClock.elapsedRealtime() - startedAt} decoder=$decoder")
                 renderedFrame = true
@@ -2397,6 +2399,15 @@ private fun VideoPlayer(
             else -> null
         }
         val selectedVideo = mediaTracks.videoTracks(C.TRACK_TYPE_VIDEO, mergedAudio).firstOrNull { it.selected }
+        val sourceFormat = selectedVideo?.format ?: sourceVideo ?: videoFormat
+        val mpv = player as? MpvVideoPlayer
+        val display = screenshotSurface?.display
+        val output by produceState(VideoOutputInfo(), player, display) {
+            while (true) {
+                value = withContext(Dispatchers.IO) { readVideoOutput(context, display, stats) }
+                delay(1_000)
+            }
+        }
         val measuredRates by produceState<Pair<Long?, Long?>>(null to null, player, trackBitrates, selectedVideo, playbackAudioTrack) {
             if (selectedVideo == null && playbackAudioTrack == null) {
                 value = null to null
@@ -2433,6 +2444,7 @@ private fun VideoPlayer(
         val currentProps = buildList {
             add(FileProperty("播放模式", decoderPreference.label))
             add(FileProperty("播放引擎", if (player is MpvVideoPlayer) "libmpv" else "Media3"))
+            add(FileProperty("片源规格", videoSourceLabel(sourceFormat, videoSize, mpv?.decodedColor)))
             if (renderedFrame) {
                 val videoLabel = if (player is MpvVideoPlayer) {
                     when (player.activeHwdec) {
@@ -2445,15 +2457,30 @@ private fun VideoPlayer(
                     false -> "系统软解"
                     null -> "未报告"
                 }
-                add(FileProperty("视频解码", videoLabel))
+                val vision = if (sourceFormat?.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION) {
+                    dolbyVisionDecoder(stats?.videoMime)
+                } else null
+                add(FileProperty("视频解码", listOfNotNull(videoLabel, vision).joinToString(" · ")))
+                val signal = if (mpv != null) mpv.decodedColor.signal else output.signal
+                add(FileProperty("解码信号", signal ?: "未报告"))
                 val audioLabel = when {
                     audioFormat == null && playbackAudioTrack == null -> audioStatus
                     player is MpvVideoPlayer -> "FFmpeg 软解"
                     audioFormat?.sampleMimeType == MimeTypes.AUDIO_RAW -> "PCM"
-                    else -> stats?.audioLabel ?: "未报告"
+                    else -> output.audio?.compressedMode ?: stats?.audioDecoder ?: "未报告"
                 }
                 add(FileProperty("音频解码", audioLabel))
+                val audioOutput = when {
+                    audioFormat == null && playbackAudioTrack == null -> audioStatus
+                    mpv != null -> mpv.audioOutputFormat?.let { "路由未报告 · PCM ($it)" }
+                    else -> output.audio?.label()
+                }
+                add(FileProperty("音频输出", audioOutput ?: "未报告"))
             }
+            add(FileProperty("显示模式", output.displayMode ?: "未报告"))
+            output.higherMode?.let { add(FileProperty("最高分辨率", it)) }
+            add(FileProperty("显示器 HDR", output.displayHdr ?: "未报告"))
+            add(FileProperty("HDMI 能力", output.hdmi ?: "未报告"))
             add(FileProperty("视频码率", formatBitrateInfo(measuredRates.first, selectedVideo?.format ?: videoFormat)))
             add(FileProperty("音频码率", formatBitrateInfo(measuredRates.second, playbackAudioTrack?.format ?: audioFormat)))
             add(FileProperty("音轨", audioStatus))

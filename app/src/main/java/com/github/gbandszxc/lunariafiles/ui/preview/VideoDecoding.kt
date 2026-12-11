@@ -30,8 +30,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.ScrubbingModeParameters
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.FilteringMediaSource
@@ -91,17 +95,25 @@ internal fun nextDecoderIndexAfterError(
 internal enum class PlaybackFailure { Container, NoVideoDecoder, Video, Audio, NoAudioDecoder, Engine, Source }
 
 /** 只在本进程复用已成功显示首帧的确定性回退。文件大小、修改时间或来源变化后重新探测。 */
+@OptIn(UnstableApi::class)
 internal object SmartPlaybackHints {
-    private val proven = LruCache<FileItem, DecoderRoute>(32)
+    data class Hint(val route: DecoderRoute = DecoderRoute(), val video: Format? = null)
+    private val proven = LruCache<FileItem, Hint>(32)
 
-    fun initial(item: FileItem, decoders: List<VideoDecoder>): DecoderRoute {
-        if (decoders.first() != VideoDecoder.Smart) return DecoderRoute()
-        val hint = proven.get(item) ?: return DecoderRoute()
-        return hint.takeIf { decoders.getOrNull(it.index) == VideoDecoder.Mpv } ?: DecoderRoute()
+    fun initial(item: FileItem, decoders: List<VideoDecoder>): Hint {
+        if (decoders.first() != VideoDecoder.Smart) return Hint()
+        val hint = proven.get(item) ?: return Hint()
+        return hint.takeIf { decoders.getOrNull(it.route.index) == VideoDecoder.Mpv } ?: Hint()
     }
 
-    fun remember(item: FileItem, route: DecoderRoute) {
-        if (item.modifiedAtMillis != null && item.size != null) proven.put(item, route)
+    fun remember(item: FileItem, route: DecoderRoute, video: Format?) {
+        if (item.modifiedAtMillis == null || item.size == null) return
+        // 命中后跳过 Media3 探测，保留片源规格即可，无需缓存轨道初始化数据或附件。
+        val source = video?.let {
+            Format.Builder().setSampleMimeType(it.sampleMimeType)
+                .setWidth(it.width).setHeight(it.height).setColorInfo(it.colorInfo).build()
+        }
+        proven.put(item, Hint(route, source))
     }
 
     fun forget(item: FileItem) {
@@ -195,8 +207,36 @@ private fun dataSourceFactoryFor(
 
 /** 只扩展音频。全局开启扩展还会注册实验性 FFmpeg 视频渲染器，绕过视频解码策略。 */
 @OptIn(UnstableApi::class)
-private class VideoRenderersFactory(context: Context, private val preferFfmpegAudio: Boolean) :
-    DefaultRenderersFactory(context) {
+private class VideoRenderersFactory(
+    context: Context,
+    private val preferFfmpegAudio: Boolean,
+    private val stats: VideoPlaybackStats,
+) : DefaultRenderersFactory(context) {
+    override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory {
+        val platform = super.getCodecAdapterFactory()
+        return MediaCodecAdapter.Factory { config ->
+            platform.createAdapter(config).also { stats.recordCodec(config.codecInfo) }
+        }
+    }
+
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioOutputPlaybackParameters: Boolean,
+    ): AudioSink {
+        // 保留 Media3 对直通、能力变化和缓冲的处理，只观察实际创建的 AudioTrack。
+        val platform = AudioTrackAudioOutputProvider.Builder(context).build()
+        val observed = object : AudioOutputProvider by platform {
+            override fun getAudioOutput(outputConfig: AudioOutputProvider.OutputConfig) =
+                platform.getAudioOutput(outputConfig).also { stats.recordAudioTrack(it.audioTrack, outputConfig) }
+        }
+        return DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+            .setAudioOutputProvider(observed)
+            .build()
+    }
+
     override fun buildAudioRenderers(
         context: Context,
         extensionRendererMode: Int,
@@ -224,6 +264,7 @@ internal fun createVideoExoPlayer(
     isLocal: Boolean,
     decoder: VideoDecoder,
     preferFfmpegAudio: Boolean = false,
+    stats: VideoPlaybackStats = VideoPlaybackStats(),
 ): ExoPlayer {
     val loadControl = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
@@ -236,7 +277,7 @@ internal fun createVideoExoPlayer(
         .setPrioritizeTimeOverSizeThresholds(false)
         .setTargetBufferBytes(videoTargetBufferBytes(context, isLocal))
         .build()
-    val renderers = VideoRenderersFactory(context, preferFfmpegAudio)
+    val renderers = VideoRenderersFactory(context, preferFfmpegAudio, stats)
         .setEnableDecoderFallback(true)
         .apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -246,7 +287,6 @@ internal fun createVideoExoPlayer(
         .setEnableAudioOutputPlaybackParameters(true)
         .setMediaCodecSelector { mimeType, secure, tunneling ->
             val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling)
-            CodecCapabilities.record(codecs)
             when {
                 !MimeTypes.isVideo(mimeType) -> codecs
                 // 在一个播放器内完成能力比较和初始化回退，避免为系统软解重读 SMB 文件头。
@@ -271,6 +311,10 @@ internal fun createVideoExoPlayer(
         .setSeekParameters(SeekParameters(0L, 500_000L))
         .setScrubbingModeParameters(ScrubbingModeParameters.DEFAULT)
         .build()
+        .apply {
+            addAnalyticsListener(stats)
+            setVideoFrameMetadataListener(stats)
+        }
 }
 
 @OptIn(UnstableApi::class)
