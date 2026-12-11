@@ -16,6 +16,7 @@ data class VideoPlaybackPositionEntity(
     val size: Long?,
     val modifiedAtMillis: Long?,
     val positionMs: Long,
+    val durationMs: Long? = null,
 )
 
 @Dao
@@ -43,7 +44,7 @@ internal class VideoPlaybackPositionRepository(private val database: AppDatabase
             ?.takeIf { it.size == item.size && it.modifiedAtMillis == item.modifiedAtMillis }
             ?.positionMs ?: 0L
 
-    suspend fun save(item: FileItem, positionMs: Long) {
+    suspend fun save(item: FileItem, positionMs: Long, durationMs: Long? = null) {
         val (sourceKey, _, path) = item.handle
         if (positionMs <= 0) {
             positions.delete(sourceKey, path)
@@ -55,7 +56,12 @@ internal class VideoPlaybackPositionRepository(private val database: AppDatabase
                 !database.smbConnectionDao().exists(sourceKey.removePrefix("smb:"))
             ) return@withTransaction
 
-            positions.upsert(VideoPlaybackPositionEntity(sourceKey, path, item.size, item.modifiedAtMillis, positionMs))
+            positions.upsert(
+                VideoPlaybackPositionEntity(
+                    sourceKey, path, item.size, item.modifiedAtMillis, positionMs,
+                    durationMs?.takeIf { it > 0L },
+                ),
+            )
         }
     }
 }

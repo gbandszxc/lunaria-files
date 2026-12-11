@@ -964,7 +964,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveVideoPosition(item: FileItem, positionMs: Long) {
+    fun saveVideoPosition(item: FileItem, positionMs: Long, durationMs: Long?) {
         if (!_state.value.rememberVideoPosition) return
         val key = thumbKey(item)
         videoPositionCache[key] = CachedVideoPosition(item.size, item.modifiedAtMillis, positionMs)
@@ -980,7 +980,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 videoPositionMutex.withLock {
-                    if (_state.value.rememberVideoPosition) videoPositions.save(item, positionMs)
+                    if (_state.value.rememberVideoPosition) videoPositions.save(item, positionMs, durationMs)
                 }
             } catch (error: SQLiteException) {
                 Log.w("MainViewModel", "无法保存视频播放位置", error)

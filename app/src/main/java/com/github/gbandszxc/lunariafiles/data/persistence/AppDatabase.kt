@@ -16,6 +16,7 @@ import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.migration.AutoMigrationSpec
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
@@ -132,18 +133,28 @@ interface BrowserNavigationDao {
         BrowserFocusAnchorEntity::class, FileOpenHistoryEntry::class, RecycledFile::class,
         PluginEntry::class, PluginOption::class, GitHubSessionEntity::class, VideoPlaybackPositionEntity::class,
     ],
-    version = 8,
+    version = 9,
     autoMigrations = [
         AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7, spec = AppDatabase.RemoveDanmakuSessions::class),
         AutoMigration(from = 7, to = 8),
+        AutoMigration(from = 8, to = 9, spec = AppDatabase.MergeHistory::class),
     ],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     @DeleteTable(tableName = "danmaku_sessions")
     class RemoveDanmakuSessions : AutoMigrationSpec
+
+    class MergeHistory : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "DELETE FROM file_open_history WHERE id NOT IN " +
+                    "(SELECT MAX(id) FROM file_open_history GROUP BY sourceKey, path)",
+            )
+        }
+    }
 
     abstract fun smbConnectionDao(): SmbConnectionDao
     abstract fun appPreferenceDao(): AppPreferenceDao

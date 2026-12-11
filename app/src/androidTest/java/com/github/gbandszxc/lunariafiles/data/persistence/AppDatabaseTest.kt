@@ -102,7 +102,7 @@ class AppDatabaseTest {
         history.record(smbFile, "NAS", 12L)
         positions.save(smbFile, 25_000L)
 
-        assertEquals(listOf("local"), history.entries.first().map { it.sourceKey })
+        assertEquals(listOf("local"), history.entries.first().map { it.entry.sourceKey })
         assertEquals(0L, positions.positionFor(smbFile))
         assertEquals(35_000L, positions.positionFor(localFile))
 
@@ -168,19 +168,30 @@ class AppDatabaseTest {
     }
 
     @Test
-    fun open_history_keeps_latest_200_events_and_can_be_cleared() = runBlocking {
+    fun open_history_keeps_200_distinct_paths_and_clears_independently_of_resume() = runBlocking {
         val repository = FileOpenHistoryRepository(database)
-        val item = FileItem("clip.mp4", FileHandle("local", SourceKind.Local, "clip.mp4"), FileKind.Video, null, null)
-
-        repeat(202) { repository.record(item, "Local", it.toLong()) }
-
-        val entries = repository.entries.first()
-        assertEquals((201L downTo 2L).toList(), entries.map { it.openedAtMillis })
-        assertTrue(entries.all { it.name == "clip.mp4" && it.kind == "Video" })
-
+        fun clip(folder: Int) = FileItem(
+            "clip.mp4", FileHandle("local", SourceKind.Local, "$folder/clip.mp4"), FileKind.Video, 500L, 42L,
+        )
+        repeat(201) { repository.record(clip(it), "Local", it.toLong()) }
+        repository.record(clip(1), "Local", 201L)
+        val positions = VideoPlaybackPositionRepository(database)
+        positions.save(clip(1), 15_000L, 60_000L)
+        val records = repository.entries.first()
+        assertEquals((201L downTo 2L).toList(), records.map { it.entry.openedAtMillis })
+        assertEquals(200, records.map { it.entry.path }.distinct().size)
+        assertEquals(15_000L, records.first().positionMs)
+        assertEquals(60_000L, records.first().durationMs)
+        assertTrue(records.drop(1).all { it.positionMs == null })
+        val settings = PlaybackSettingsRepository(database)
+        settings.setRememberVideoPosition(false)
+        assertNull(repository.entries.first().first().positionMs)
+        settings.setRememberVideoPosition(true)
+        repository.record(clip(1).copy(size = 501L), "Local", 202L)
+        assertNull(repository.entries.first().first().positionMs)
         repository.clear()
-
         assertTrue(repository.entries.first().isEmpty())
+        assertEquals(15_000L, positions.positionFor(clip(1)))
     }
 
     @Test

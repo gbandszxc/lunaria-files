@@ -915,7 +915,7 @@ fun VideoPreview(
     onRetry: () -> Unit,
     seekStepSeconds: Int = 10,
     decoderPreference: VideoDecoderPreference = VideoDecoderPreference.Smart,
-    onSavePosition: ((FileItem, Long) -> Unit)? = null,
+    onSavePosition: ((FileItem, Long, Long?) -> Unit)? = null,
     playMode: VideoPlayMode = VideoPlayMode.Off,
     onPlayModeChange: (VideoPlayMode) -> Unit = {},
 ) {
@@ -950,7 +950,7 @@ internal fun VideoPreviewHost(
     onRetry: () -> Unit,
     seekStepSeconds: Int = 10,
     decoderPreference: VideoDecoderPreference = VideoDecoderPreference.Smart,
-    onSavePosition: ((FileItem, Long) -> Unit)? = null,
+    onSavePosition: ((FileItem, Long, Long?) -> Unit)? = null,
     playMode: VideoPlayMode = VideoPlayMode.Off,
     onPlayModeChange: (VideoPlayMode) -> Unit = {},
     saveScreenshot: (suspend (android.content.Context, android.graphics.Bitmap, VideoScreenshotSettings) -> SavedVideoScreenshot)? = null,
@@ -1298,7 +1298,7 @@ private fun VideoPlayer(
     seekStepSeconds: Int,
     decoderPreference: VideoDecoderPreference,
     startPositionMs: Long,
-    onSavePosition: ((FileItem, Long) -> Unit)?,
+    onSavePosition: ((FileItem, Long, Long?) -> Unit)?,
     hint: TvHintState,
     saveScreenshot: (suspend (android.content.Context, android.graphics.Bitmap, VideoScreenshotSettings) -> SavedVideoScreenshot)? = null,
 ) {
@@ -1489,7 +1489,7 @@ private fun VideoPlayer(
     fun reportPosition(positionMs: Long) {
         val save = savePositionCallback ?: return
         if (lastSavedPositionMs != positionMs) {
-            save(media.item, positionMs)
+            save(media.item, positionMs, player.duration.takeIf { it > 0L })
             lastSavedPositionMs = positionMs
         }
     }

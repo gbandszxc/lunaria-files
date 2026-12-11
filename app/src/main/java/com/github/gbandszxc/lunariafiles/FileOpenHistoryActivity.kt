@@ -90,12 +90,12 @@ class FileOpenHistoryActivity : ComponentActivity() {
         setContent {
             TvTheme {
                 val scale: Float? by display.fontScale.collectAsState(initial = null)
-                val entries: List<FileOpenHistoryEntry>? by history.entries.collectAsState(initial = null)
+                val records by history.entries.collectAsState(initial = null)
                 val shortcuts by shortcutRepository.bindings.collectAsState(initial = ShortcutBindings.Default)
                 TvDisplayScale(fontScale = scale) {
                     CompositionLocalProvider(LocalAppShortcuts provides shortcuts) {
                         FileOpenHistoryScreen(
-                            entries = entries,
+                            entries = records?.map { it.entry },
                             onBack = ::finish,
                             onOpen = { finishWithSelection(HistoryAction.OpenFile, it) },
                             onOpenDirectory = { finishWithSelection(HistoryAction.OpenDirectory, it) },

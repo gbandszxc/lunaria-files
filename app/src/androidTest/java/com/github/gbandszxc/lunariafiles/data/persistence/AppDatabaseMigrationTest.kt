@@ -119,6 +119,33 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun upgradingV8MergesOnlyMatchingSourceAndPathAndKeepsLegacyResume() = runBlocking {
+        helper.createDatabase(databaseName, 8).use { old ->
+            listOf("local", "smb:nas", "local").forEachIndexed { index, source ->
+                old.execSQL(
+                    "INSERT INTO file_open_history (sourceKey,sourceTitle,path,name,kind,openedAtMillis) " +
+                        "VALUES (?,?,'Movies/a.mp4','a.mp4','Video',?)",
+                    arrayOf<Any>(source, source, index.toLong()),
+                )
+            }
+            old.execSQL(
+                "INSERT INTO video_playback_positions (sourceKey,path,size,modifiedAtMillis,positionMs) " +
+                    "VALUES ('local','Movies/a.mp4',8800,100,25000)",
+            )
+        }
+        helper.runMigrationsAndValidate(databaseName, 9, true).close()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
+        try {
+            val records = FileOpenHistoryRepository(db).entries.first()
+            assertEquals(listOf(2L, 1L), records.map { it.entry.openedAtMillis })
+            assertEquals(listOf(25_000L, null), records.map { it.positionMs })
+            assertTrue(records.all { it.durationMs == null })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun plaintext_credentials_are_migrated_and_old_bytes_are_removed() {
         val legacyPassword = "legacy-secret-旧密码-8472"
         helper.createDatabase(databaseName, 1).apply {
@@ -168,7 +195,7 @@ class AppDatabaseMigrationTest {
             assertTrue(database.recycledFileDao().entries().isEmpty())
             val item = FileItem("notes.txt", FileHandle("local", SourceKind.Local, "notes.txt"), FileKind.Text, null, null)
             history.record(item, "Local", 12L)
-            assertEquals("notes.txt", history.entries.first().single().name)
+            assertEquals("notes.txt", history.entries.first().single().entry.name)
         }
         database.close()
 
