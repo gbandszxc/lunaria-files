@@ -10,6 +10,9 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.annotation.OptIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -41,6 +44,8 @@ internal class MpvVideoPlayer(
     private var useExternalSubtitles: Boolean,
     private val externalAudio: StreamingMedia? = null,
     private val sharedReader: SharedMediaReader? = null,
+    private val tryHardware: Boolean = false,
+    private val knownEightBit: Boolean = false,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     private val mediaItem = MediaItem.fromUri(stream.uri)
     private val handler = Handler(Looper.getMainLooper())
@@ -58,6 +63,11 @@ internal class MpvVideoPlayer(
     private var failure: PlaybackException? = null
     private var released = false
     private var fileLoaded = false
+    private var loadRequested = false
+    private var lastImageReaderFailureMs: Long? = null
+    private var hardwareOutputDisabled = false
+    var activeHwdec by mutableStateOf<String?>(null)
+        private set
     private var seekable = false
     private var pausedForCache = false
     private var eofReached = false
@@ -256,7 +266,13 @@ internal class MpvVideoPlayer(
             native.setOptionString("gpu-context", "android")
             native.setOptionString("opengl-es", "yes")
             native.setOptionString("ao", "aaudio,audiotrack,opensles")
-            native.setOptionString("hwdec", "no")
+            native.setOptionString("hwdec", if (tryHardware) "mediacodec" else "no")
+            if (tryHardware) {
+                native.setOptionString("hwdec-software-fallback", "yes")
+                // 不走 mediacodec-copy。未知封装无法确认 HEVC / VP9 / AV1 位深，避免 10-bit 转 8-bit。
+                val codecs = if (knownEightBit) "h264,mpeg2video,mpeg4,vp8,hevc,vp9,av1" else "h264,mpeg2video,mpeg4,vp8"
+                native.setOptionString("hwdec-codecs", codecs)
+            }
             native.setOptionString("vd-lavc-threads", "0")
             native.setOptionString("hdr-compute-peak", "no")
             native.setOptionString("tone-mapping", "bt.2390")
@@ -291,8 +307,10 @@ internal class MpvVideoPlayer(
 
             native.init()
             native.addObserver(mpvObserver)
+            if (tryHardware) native.addLogObserver(outputObserver)
             OBSERVED_PROPERTIES.forEach { (name, format) -> native.observeProperty(name, format) }
 
+            state = Player.STATE_BUFFERING
             surfaceView?.let { view ->
                 val holder = view.holder
                 if (holder.surface.isValid) {
@@ -303,13 +321,19 @@ internal class MpvVideoPlayer(
                 }
             }
 
-            state = Player.STATE_BUFFERING
-            native.command(arrayOf("loadfile", "fd://${fileDescriptor.fd}"))
+            if (!tryHardware) loadFile(native)
         } catch (error: Exception) {
             fail(error)
         } catch (error: LinkageError) {
             fail(error)
         }
+    }
+
+    private fun loadFile(native: MPVLib) {
+        if (loadRequested || released) return
+        val fd = descriptor?.fd ?: return
+        loadRequested = true
+        native.command(arrayOf("loadfile", "fd://$fd"))
     }
 
     fun seekScrub(positionMs: Long) {
@@ -368,6 +392,7 @@ internal class MpvVideoPlayer(
         val mainFd = descriptor
         descriptor = null
         native?.removeObserver(mpvObserver)
+        if (tryHardware) native?.removeLogObserver(outputObserver)
         mpvDestroyExecutor.execute {
             try {
                 native?.destroy()
@@ -415,6 +440,8 @@ internal class MpvVideoPlayer(
         native.setOptionString("force-window", "yes")
         native.setPropertyString("vo", "gpu")
         applyScaleMode()
+        // 硬解需要有效的 Android Surface。vo=null 时提前打开文件会使首次播放落到软解。
+        if (tryHardware) loadFile(native)
     }
 
     private fun unbindSurface() {
@@ -466,6 +493,25 @@ internal class MpvVideoPlayer(
                 native.setOptionString("video-unscaled", "no")
                 native.setOptionString("panscan", "0.0")
                 native.setOptionString("video-aspect-override", "4:3")
+            }
+        }
+    }
+
+    // 解码成功但 Android 交不出图像时，mpv 的解码错误回退不会触发。仅检查模块和级别，不记录原始日志。
+    private val outputObserver = object : MPVLib.LogObserver {
+        override fun logMessage(prefix: String, level: Int, text: String) {
+            if (prefix != "vo/gpu/aimagereader" || level > MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) return
+            handler.post {
+                val native = mpv ?: return@post
+                if (released || !surfaceBoundToMpv || hardwareOutputDisabled) return@post
+                // 已有画面时容忍一次瞬时取帧失败。首帧失败或连续取帧失败时仅重置视频解码。
+                val now = SystemClock.elapsedRealtime()
+                val previous = lastImageReaderFailureMs
+                lastImageReaderFailureMs = now
+                if (renderedFrame && (previous == null || now - previous > 3_000)) return@post
+                hardwareOutputDisabled = true
+                playbackDebug("mpv ImageReader failed, switching to software")
+                native.setPropertyString("hwdec", "no")
             }
         }
     }
@@ -581,7 +627,10 @@ internal class MpvVideoPlayer(
             handler.post {
                 if (released || mpv == null) return@post
                 val native = mpv ?: return@post
-                if (property == "track-list") {
+                if (property == "hwdec-current") {
+                    activeHwdec = value.takeIf { it.isNotEmpty() }
+                    playbackDebug("mpv hwdec=$activeHwdec")
+                } else if (property == "track-list") {
                     parsedTracks = parseTrackList(value)
                     applySubtitleSelection(native)
                     applyAudioSelection(native)
@@ -604,6 +653,7 @@ internal class MpvVideoPlayer(
                 applyPendingSeek()
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                activeHwdec = native.getPropertyString("hwdec-current")
                 playbackRestarted = true
                 if (!eofReached && !pausedForCache) {
                     state = Player.STATE_READY
@@ -780,6 +830,7 @@ internal class MpvVideoPlayer(
         ).build()
 
         val OBSERVED_PROPERTIES = arrayOf(
+            "hwdec-current" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
             "track-list" to MPVLib.MpvFormat.MPV_FORMAT_STRING,
             "time-pos" to MPVLib.MpvFormat.MPV_FORMAT_DOUBLE,
             "duration" to MPVLib.MpvFormat.MPV_FORMAT_DOUBLE,
