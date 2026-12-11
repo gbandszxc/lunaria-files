@@ -36,10 +36,12 @@ import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.ForwardingTrackOutput
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.media3.extractor.text.CueEncoder
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.extractor.text.SubtitleTranscodingExtractorOutput
+import androidx.media3.extractor.ts.AdtsExtractor
 import com.github.gbandszxc.lunariafiles.R
 import io.github.peerless2012.ass.AssTrack
 import io.github.peerless2012.ass.media.AssHandler
@@ -202,8 +204,10 @@ internal fun AssSubtitles.extractorsFactory(): ExtractorsFactory {
         override fun supportsFormat(format: Format): Boolean =
             format.sampleMimeType != MimeTypes.TEXT_SSA && defaultSubtitles.supportsFormat(format)
     }
-    fun wrap(extractors: Array<Extractor>): Array<Extractor> = extractors.map { extractor ->
-        if (extractor !is MatroskaExtractor) return@map extractor
+    fun wrap(extractors: Array<Extractor>): Array<Extractor> = extractors.mapNotNull { extractor ->
+        // 仅主视频和字幕读取器使用此工厂。裸 MP3 / ADTS 不含视频，逐字节同步扫描会延误未知容器回退。
+        if (extractor is Mp3Extractor || extractor is AdtsExtractor) return@mapNotNull null
+        if (extractor !is MatroskaExtractor) return@mapNotNull extractor
         val matroska = MatroskaExtractor(allButStyledAss)
         object : Extractor by matroska {
             override fun init(output: ExtractorOutput) {
