@@ -1083,6 +1083,10 @@ private val thirdPartyCredits = listOf(
         "https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt",
     ),
     ThirdPartyCredit(
+        "Media3 FFmpeg 音频扩展", "Jellyfin、AndroidX 与 FFmpeg 贡献者 · 音频软解 · GPL 3.0",
+        "https://github.com/jellyfin/jellyfin-androidx-media/tree/v1.9.0%2B1", "查看源码",
+    ),
+    ThirdPartyCredit(
         "libmpv-android", "mpv、FFmpeg 与 libmpv-android 贡献者 · 视频软解回退 · GPL 3.0",
         "https://www.gnu.org/licenses/gpl-3.0.html",
     ),

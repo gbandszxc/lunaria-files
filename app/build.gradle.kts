@@ -221,6 +221,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.9.0")
     implementation("androidx.media3:media3-ui:1.9.0")
     implementation("androidx.media3:media3-effect:1.9.0")
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     implementation("dev.jdtech.mpv:libmpv:1.1.0")
     libmpvAar("dev.jdtech.mpv:libmpv:1.1.0@aar")
     implementation("io.github.peerless2012:ass-media:0.5.1")

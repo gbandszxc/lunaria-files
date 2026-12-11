@@ -194,6 +194,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 - libmpv 1.1.0（`dev.jdtech.mpv:libmpv:1.1.0`，`minSdk = 26`）随 APK 打包，因内含 GPL-3.0 FFmpeg 原生组件，成品 APK 适用 GPL-3.0-or-later，授权文本位于 `assets/licenses/libmpv-gpl-3.0.txt`；7-Zip 适用的 LGPL 2.1 原文位于 `assets/licenses/lgpl-2.1.txt`。源码与构建来源参见 [libmpv-android](https://github.com/jarnedemeulemeester/libmpv-android/tree/v1.1.0)。
 - Matroska 解复用保留 ASS/SSA 轨的样式和时间戳，并交给 libass 生成独立字幕层。通过 Media3 的轨道选择接口切换内封字幕，菜单与同名外挂共用。视频回退到 libmpv 时，独立读取器提供 Matroska 字幕轨并跟随视频时钟。读取器没有可用轨道时使用 libmpv 的原生字幕轨（以缓存中的 MiSans 字体作为兜底字体）。外挂 ASS/SSA 直接交给同一渲染层。样式字体与行内 `\fn` 统一为 APK 内嵌 MiSans，渲染分辨率上限为 1080p。渲染器来源为 [libass-android 0.5.1](https://github.com/peerless2012/libass-android/tree/v0.5.1)，原生依赖及授权见 `assets/licenses/ass-third-party.txt`。
 - 音轨复用字幕选择器和同名匹配规则。内嵌音轨直接通过当前引擎切换。选择外挂音轨时，Media3 合并独立音频源并选择其中的音轨，libmpv 通过 `audio-add` 挂载流式文件描述符音频并在引擎内同步。切换外挂音轨时沿用播放位置、播放状态和字幕选择。挂载失败时回退到可用音轨。
+- 视频播放的 Media3 音频渲染器优先使用平台支持的输出（包括直通），其次使用 [Jellyfin 打包的 FFmpeg 音频扩展](https://github.com/jellyfin/jellyfin-androidx-media/tree/v1.9.0%2B1)（`org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1`，GPL 3.0）。只注册 `FfmpegAudioRenderer`，共用同一个 AudioSink 和播放时钟，不注册实验性视频渲染器。扩展的 `libffmpegJNI.so` 与 libmpv 自带的 FFmpeg 分开，升级时核对 Media3 版本和四种 ABI。
 - 编码支持弹窗查询与 Media3 播放器相同的系统解码器列表，分别回显硬解、软解的设备报告。
 - 视频截图复制视频渲染表面并异步合成选中外挂字幕与插件图层，并行生成小窗预览与文件编码落盘（同源 SMB 目录直接复用活跃连接）。Android 10 及以上的默认位置通过 MediaStore 发布对应 MIME 类型，自选本机或 SMB 目录复用文件来源的临时文件与重命名写入。
 

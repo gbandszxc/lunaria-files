@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
@@ -19,14 +20,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.ScrubbingModeParameters
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.FilteringMediaSource
@@ -128,11 +133,36 @@ private fun dataSourceFactoryFor(
     return factory to MediaItem.fromUri(media.uri)
 }
 
+/** 只扩展音频。全局开启扩展还会注册实验性 FFmpeg 视频渲染器，绕过视频解码策略。 */
+@OptIn(UnstableApi::class)
+private class VideoRenderersFactory(context: Context, private val preferFfmpegAudio: Boolean) :
+    DefaultRenderersFactory(context) {
+    override fun buildAudioRenderers(
+        context: Context,
+        extensionRendererMode: Int,
+        mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        audioSink: AudioSink,
+        eventHandler: Handler,
+        eventListener: AudioRendererEventListener,
+        out: ArrayList<Renderer>,
+    ) {
+        val firstAudioIndex = out.size
+        super.buildAudioRenderers(
+            context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+            audioSink, eventHandler, eventListener, out,
+        )
+        // 保留平台直通和解码优先级，仅在音频渲染失败后优先尝试 FFmpeg。
+        out.add(if (preferFfmpegAudio) firstAudioIndex else out.size, FfmpegAudioRenderer(eventHandler, eventListener, audioSink))
+    }
+}
+
 @OptIn(UnstableApi::class)
 internal fun createVideoExoPlayer(
     context: Context,
     isLocal: Boolean,
     decoder: VideoDecoder,
+    preferFfmpegAudio: Boolean = false,
 ): ExoPlayer {
     val loadControl = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
@@ -145,7 +175,7 @@ internal fun createVideoExoPlayer(
         .setPrioritizeTimeOverSizeThresholds(false)
         .setTargetBufferBytes(videoTargetBufferBytes(context, isLocal))
         .build()
-    val renderers = DefaultRenderersFactory(context)
+    val renderers = VideoRenderersFactory(context, preferFfmpegAudio)
         .setEnableDecoderFallback(true)
         .apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
