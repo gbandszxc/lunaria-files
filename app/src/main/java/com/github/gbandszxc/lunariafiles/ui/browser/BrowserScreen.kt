@@ -60,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -125,6 +126,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvSizes
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvThumbShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
+import com.github.gbandszxc.lunariafiles.ui.theme.supportsNativeBackdropBlur
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLuminousFocus
 import com.github.gbandszxc.lunariafiles.viewmodel.BrowserPreviewMetadataState
@@ -1666,7 +1668,7 @@ private fun FocusPillRow(
 }
 
 @Composable
-private fun FocusPosterTile(
+internal fun FocusPosterTile(
     modifier: Modifier,
     initiallyFocused: Boolean,
     onInitialFocus: () -> Unit,
@@ -1828,7 +1830,7 @@ private fun PreviewPanel(
 }
 
 @Composable
-private fun MediaThumb(
+internal fun MediaThumb(
     item: FileItem,
     thumbnail: File?,
     modifier: Modifier,
@@ -1837,6 +1839,7 @@ private fun MediaThumb(
     onThumbnailHidden: (FileItem) -> Unit,
     focused: Boolean = false,
     compact: Boolean = false,
+    fitCover: Boolean = false,
 ) {
     DisposableEffect(item, thumbnail) {
         val requested = item.kind in THUMBNAIL_FILE_KINDS && thumbnail == null
@@ -1858,11 +1861,20 @@ private fun MediaThumb(
         contentAlignment = Alignment.Center,
     ) {
         if (model != null) {
+            if (fitCover && supportsNativeBackdropBlur()) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().blur(TvSpacing.lg),
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.55f,
+                )
+            }
             AsyncImage(
                 model = model,
                 contentDescription = item.name,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
+                contentScale = if (fitCover) ContentScale.Fit else ContentScale.Crop,
             )
         } else {
             val motionEnabled = LocalTvMotionEnabled.current

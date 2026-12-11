@@ -14,12 +14,14 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryEntry
+import com.github.gbandszxc.lunariafiles.data.persistence.HistoryRecord
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
@@ -64,7 +66,7 @@ class FileOpenHistoryScreenTest {
             TvTheme {
                 CompositionLocalProvider(LocalAppShortcuts provides shortcuts) {
                     FileOpenHistoryScreen(
-                        entries = listOf(videoEntry, imageEntry),
+                        entries = listOf(HistoryRecord(imageEntry), HistoryRecord(videoEntry, 23_000L, 60_000L)),
                         onBack = {},
                         onOpen = { opened = it },
                         onOpenDirectory = { openedDirectory = it },
@@ -73,10 +75,21 @@ class FileOpenHistoryScreenTest {
             }
         }
 
-        // 默认首焦点落在当前筛选分类「全部」，按 ↓ 进入首条记录。
+        // 续播项优先，底部目录随焦点变化，向上回到当前分类。
+        val firstRow = composeRule.onNode(hasText("movie.mkv") and hasClickAction())
+        firstRow.assertIsFocused()
+        composeRule.onNodeWithText("继续观看 · 00:23").assertExists()
+        composeRule.onNodeWithText("本地文件 / Movies").assertExists()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithText("NAS / Photos").assertExists()
+        pressKey(KeyEvent.KEYCODE_MENU)
+        composeRule.onNodeWithContentDescription("跳转到所在目录").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(imageEntry, openedDirectory) }
+        openedDirectory = null
+        pressKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.onNodeWithContentDescription("全部").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        val firstRow = composeRule.onNode(hasText("movie.mkv") and hasClickAction())
         firstRow.assertIsFocused()
 
         // 短按确认直接打开文件，不弹出操作菜单。
@@ -137,12 +150,12 @@ class FileOpenHistoryScreenTest {
         pressKey(KeyEvent.KEYCODE_BACK)
         firstRow.assertIsFocused()
 
-        // 非记录行持焦时按菜单键仍聚焦当前筛选分类；自定义快捷键同步生效。
+        // 标题栏按菜单键仍聚焦当前筛选分类，自定义快捷键同步生效。
         shortcuts = ShortcutBindings(mapOf(ShortcutAction.BrowserMenu to KeyEvent.KEYCODE_F2))
         composeRule.waitForIdle()
         pressKey(KeyEvent.KEYCODE_DPAD_UP)
         composeRule.onNodeWithContentDescription("全部").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_UP)
+        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.onNodeWithContentDescription("返回").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_F2)
         composeRule.onNodeWithContentDescription("全部").assertIsFocused()
@@ -163,6 +176,38 @@ class FileOpenHistoryScreenTest {
         secondRow.performTouchInput { longClick() }
         composeRule.onNodeWithContentDescription("跳转到所在目录").assertIsFocused()
         composeRule.runOnIdle { assertNull(opened) }
+    }
+
+    @Test
+    fun sameNamedFilesKeepTheirOwnDirectoryAcrossScrollAndEmptyFilter() {
+        val records = List(13) { index ->
+            HistoryRecord(videoEntry.copy(id = index + 1L, path = "Shows/Season $index/movie.mkv"))
+        }
+        var target: FileOpenHistoryEntry? = null
+        composeRule.setContent {
+            TvTheme {
+                FileOpenHistoryScreen(records, onBack = {}, onOpenDirectory = { target = it })
+            }
+        }
+        repeat(2) { pressKey(KeyEvent.KEYCODE_DPAD_DOWN) }
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithText("本地文件 / Shows / Season 9").assertExists()
+        pressKey(KeyEvent.KEYCODE_MENU)
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(records[9].entry, target) }
+        repeat(3) { pressKey(KeyEvent.KEYCODE_DPAD_UP) }
+        composeRule.onNodeWithContentDescription("全部").assertIsFocused()
+        repeat(2) { pressKey(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithText("此类别暂无打开历史").assertExists()
+        composeRule.onNodeWithContentDescription("音频").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithText("本地文件 / Shows / Season 0").assertExists()
+        pressKey(KeyEvent.KEYCODE_MENU)
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(records.first().entry, target) }
     }
 
     private fun pressKey(keyCode: Int) {
