@@ -313,6 +313,8 @@ class MainActivity : ComponentActivity() {
                                 onRetry = viewModel::retryPreview,
                                 seekStepSeconds = state.seekStepSeconds,
                                 decoderPreference = state.videoDecoderPreference,
+                                playMode = state.videoPlayMode,
+                                onPlayModeChange = viewModel::setVideoPlayMode,
                                 onSavePosition = if (state.rememberVideoPosition) viewModel::saveVideoPosition else null,
                             )
                         }

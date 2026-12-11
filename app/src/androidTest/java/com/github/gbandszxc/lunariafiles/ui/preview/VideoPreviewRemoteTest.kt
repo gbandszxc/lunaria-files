@@ -2,6 +2,9 @@ package com.github.gbandszxc.lunariafiles.ui.preview
 
 import android.graphics.Bitmap
 import android.view.KeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,6 +24,7 @@ import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.SavedVideoScreenshot
@@ -160,6 +164,75 @@ class VideoPreviewRemoteTest {
             composeRule.onNodeWithTag("video-screenshot-toast").assertDoesNotExist()
         } finally {
             composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun changingModeDuringPlaybackLoopsThenAdvancesOnceAndStopsAtListEnd() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val root = File(instrumentation.targetContext.cacheDir, "video-mode-${UUID.randomUUID()}")
+        try {
+            root.mkdirs()
+            val source = LocalFileSource(root)
+            val videos = listOf("B.mkv", "A.mkv").map { name ->
+                val file = File(root, name)
+                instrumentation.context.assets.open("video/hevc-main10.mkv").use { input ->
+                    file.outputStream().use { input.copyTo(it) }
+                }
+                FileItem(name, FileHandle(source.key, source.kind, name), FileKind.Video, file.length(), null)
+            }
+            var current by mutableStateOf(videos.first())
+            var mode by mutableStateOf(VideoPlayMode.Off)
+            val selections = mutableListOf<FileItem>()
+            composeRule.setContent {
+                TvTheme {
+                    VideoPreview(
+                        name = current.name,
+                        selectedPath = current.handle.path,
+                        state = PreviewState(media = StreamingMedia(source, current)),
+                        videos = videos,
+                        onPrevious = {},
+                        onNext = {},
+                        onSelect = {
+                            selections.add(it)
+                            current = it
+                        },
+                        onBack = {},
+                        onRetry = {},
+                        playMode = mode,
+                        onPlayModeChange = { mode = it },
+                    )
+                }
+            }
+            fun waitFor(label: String) = composeRule.waitUntil(20_000) {
+                composeRule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            }
+
+            waitFor("重播")
+            composeRule.runOnIdle { assertTrue(selections.isEmpty()) }
+            repeat(3) { pressKey(KeyEvent.KEYCODE_DPAD_RIGHT) }
+            composeRule.onNodeWithContentDescription("连播方式，不连播").assertIsFocused()
+            pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            composeRule.onNodeWithContentDescription("不连播").assertIsFocused().assertIsSelected()
+            pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            pressKey(KeyEvent.KEYCODE_BACK)
+            composeRule.onNodeWithContentDescription("连播方式，不连播").assertIsFocused()
+            pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
+            pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            composeRule.onNodeWithContentDescription("连播方式，单视频循环").assertIsFocused()
+            composeRule.onNodeWithContentDescription("重播").performClick()
+            waitFor("00:03")
+            waitFor("00:01")
+            composeRule.runOnIdle { assertTrue(selections.isEmpty()) }
+            composeRule.onNodeWithContentDescription("连播方式，单视频循环").performClick()
+            composeRule.onNodeWithContentDescription("列表连播").performClick()
+            waitFor(videos.last().name)
+            waitFor("重播")
+            composeRule.runOnIdle { assertEquals(listOf(videos.last()), selections) }
+        } finally {
+            root.deleteRecursively()
         }
     }
 

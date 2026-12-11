@@ -18,6 +18,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.AppPreferencesSnapshot
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavigationRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
+import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
@@ -146,6 +147,7 @@ data class MainUiState(
     val fontScale: Float? = null,
     val seekStepSeconds: Int = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS,
     val videoDecoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
+    val videoPlayMode: VideoPlayMode = VideoPlayMode.Off,
     val rememberVideoPosition: Boolean = true,
     val shortcuts: ShortcutBindings = ShortcutBindings.Default,
     val browserEntryNonce: Int = 0,
@@ -355,6 +357,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val connectionsStore = SmbConnectionRepository(app)
     private val displaySettings = DisplaySettingsRepository(app)
     private val preferencesSnapshot = AppPreferencesSnapshotRepository(app)
+    private val playbackSettings = PlaybackSettingsRepository(app)
     private val navigation = BrowserNavigationRepository(app)
     private val history = FileOpenHistoryRepository(app)
     private val videoPositions = VideoPlaybackPositionRepository(app)
@@ -459,6 +462,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         fontScale = settings.fontScale,
                         seekStepSeconds = settings.seekStepSeconds,
                         videoDecoderPreference = settings.videoDecoderPreference,
+                        videoPlayMode = settings.videoPlayMode,
                         rememberVideoPosition = settings.rememberVideoPosition,
                         shortcuts = settings.shortcuts,
                     )
@@ -948,6 +952,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val state = _state.value
         val path = (state.screen as? Screen.VideoPreview)?.path ?: return
         state.previewItems.firstOrNull { it.handle.path == path }?.let(::selectPreviewItem)
+    }
+
+    fun setVideoPlayMode(mode: VideoPlayMode) {
+        viewModelScope.launch {
+            try {
+                playbackSettings.setVideoPlayMode(mode)
+            } catch (error: SQLiteException) {
+                _uiMessages.tryEmit("无法保存连播方式")
+            }
+        }
     }
 
     fun saveVideoPosition(item: FileItem, positionMs: Long) {

@@ -18,6 +18,7 @@ import androidx.room.migration.AutoMigrationSpec
 import androidx.room.withTransaction
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
+import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -245,6 +246,10 @@ class PlaybackSettingsRepository internal constructor(private val database: AppD
         preferences.put(AppPreferenceEntity(VIDEO_DECODER_KEY, preference.storageValue))
     }
 
+    suspend fun setVideoPlayMode(mode: VideoPlayMode) {
+        preferences.put(AppPreferenceEntity(VIDEO_PLAY_MODE_KEY, mode.storageValue))
+    }
+
     val rememberVideoPosition: Flow<Boolean> =
         preferences.observeValue(REMEMBER_VIDEO_POSITION_KEY).map { it != "false" }
 
@@ -285,6 +290,7 @@ class PlaybackSettingsRepository internal constructor(private val database: AppD
     companion object {
         const val SEEK_STEP_KEY = "playback_seek_step_seconds"
         internal const val VIDEO_DECODER_KEY = "playback_video_decoder"
+        internal const val VIDEO_PLAY_MODE_KEY = "playback_video_play_mode"
         internal const val REMEMBER_VIDEO_POSITION_KEY = "playback_remember_video_position"
         internal const val SCREENSHOT_DIRECTORY_KEY = "playback_screenshot_directory"
         private const val SCREENSHOT_SUBTITLES_KEY = "playback_screenshot_subtitles"
@@ -304,6 +310,7 @@ internal data class StartupPreferencesSnapshot(
     val fontScale: Float,
     val seekStepSeconds: Int,
     val videoDecoderPreference: VideoDecoderPreference,
+    val videoPlayMode: VideoPlayMode,
     val rememberVideoPosition: Boolean,
     val shortcuts: ShortcutBindings = ShortcutBindings.Default,
 )
@@ -319,6 +326,9 @@ internal class AppPreferencesSnapshotRepository internal constructor(database: A
             fontScale = DisplaySettingsRepository.parseFontScale(values[DisplaySettingsRepository.FONT_SCALE_KEY]),
             seekStepSeconds = PlaybackSettingsRepository.parseSeekStepSeconds(values[PlaybackSettingsRepository.SEEK_STEP_KEY]),
             videoDecoderPreference = PlaybackSettingsRepository.parseVideoDecoderPreference(values[PlaybackSettingsRepository.VIDEO_DECODER_KEY]),
+            videoPlayMode = VideoPlayMode.entries.firstOrNull {
+                it.storageValue == values[PlaybackSettingsRepository.VIDEO_PLAY_MODE_KEY]
+            } ?: VideoPlayMode.Off,
             rememberVideoPosition = values[PlaybackSettingsRepository.REMEMBER_VIDEO_POSITION_KEY] != "false",
             shortcuts = ShortcutSettingsRepository.parseBindings(values),
         )

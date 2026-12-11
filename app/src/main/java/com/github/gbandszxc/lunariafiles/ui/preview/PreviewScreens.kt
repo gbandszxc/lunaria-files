@@ -140,6 +140,7 @@ import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
+import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.VideoScreenshotSettings
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
@@ -913,6 +914,8 @@ fun VideoPreview(
     seekStepSeconds: Int = 10,
     decoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
     onSavePosition: ((FileItem, Long) -> Unit)? = null,
+    playMode: VideoPlayMode = VideoPlayMode.Off,
+    onPlayModeChange: (VideoPlayMode) -> Unit = {},
 ) {
     VideoPreviewHost(
         name = name,
@@ -927,6 +930,8 @@ fun VideoPreview(
         seekStepSeconds = seekStepSeconds,
         decoderPreference = decoderPreference,
         onSavePosition = onSavePosition,
+        playMode = playMode,
+        onPlayModeChange = onPlayModeChange,
     )
 }
 
@@ -944,6 +949,8 @@ internal fun VideoPreviewHost(
     seekStepSeconds: Int = 10,
     decoderPreference: VideoDecoderPreference = VideoDecoderPreference.HardwareFirst,
     onSavePosition: ((FileItem, Long) -> Unit)? = null,
+    playMode: VideoPlayMode = VideoPlayMode.Off,
+    onPlayModeChange: (VideoPlayMode) -> Unit = {},
     saveScreenshot: (suspend (android.content.Context, android.graphics.Bitmap, VideoScreenshotSettings) -> SavedVideoScreenshot)? = null,
 ) {
     var lastBackAt by remember(selectedPath) { mutableLongStateOf(0L) }
@@ -970,6 +977,14 @@ internal fun VideoPreviewHost(
         lastBackAt = 0L
         hint.clear()
         showEpisodes = true
+    }
+
+    fun playNextEpisode(): Boolean {
+        val current = videos.indexOfFirst { it.handle.path == selectedPath }
+        if (current < 0) return false
+        val next = videos.getOrNull(current + 1) ?: return false
+        onSelect(next)
+        return true
     }
 
     val shortcuts = LocalAppShortcuts.current
@@ -999,6 +1014,10 @@ internal fun VideoPreviewHost(
                 onNext = onNext,
                 onBack = ::confirmExit,
                 onOpenEpisodes = ::openEpisodes,
+                playMode = playMode,
+                onPlayModeChange = onPlayModeChange,
+                onPlayNextEpisode = ::playNextEpisode,
+                isCurrentVideo = state.media.item.handle.path == selectedPath,
                 seekStepSeconds = seekStepSeconds,
                 decoderPreference = decoderPreference,
                 startPositionMs = state.videoPositionMs,
@@ -1251,6 +1270,12 @@ private class VideoExoPlayerPool(private val context: Context) {
     }
 }
 
+private fun Player.replayVideo(seekCoordinator: VideoSeekCoordinator) {
+    seekCoordinator.reset()
+    seekTo(0L)
+    play()
+}
+
 @Composable
 @OptIn(UnstableApi::class)
 private fun VideoPlayer(
@@ -1263,6 +1288,10 @@ private fun VideoPlayer(
     onNext: () -> Unit,
     onBack: () -> Unit,
     onOpenEpisodes: () -> Unit,
+    playMode: VideoPlayMode,
+    onPlayModeChange: (VideoPlayMode) -> Unit,
+    onPlayNextEpisode: () -> Boolean,
+    isCurrentVideo: Boolean,
     seekStepSeconds: Int,
     decoderPreference: VideoDecoderPreference,
     startPositionMs: Long,
@@ -1383,6 +1412,7 @@ private fun VideoPlayer(
     var videoSize by remember(player, media, attempt) { mutableStateOf(VideoSize.UNKNOWN) }
     var controlsVisible by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
+    var showPlayModeDialog by remember { mutableStateOf(false) }
     var isEnded by remember(player, media, attempt) { mutableStateOf(false) }
     val seekScope = rememberCoroutineScope()
     val seekCoordinator = remember(player, seekScope) {
@@ -1423,6 +1453,7 @@ private fun VideoPlayer(
     val rewind10Focus = remember { FocusRequester() }
     val forward10Focus = remember { FocusRequester() }
     val nextFocus = remember { FocusRequester() }
+    val playModeFocus = remember { FocusRequester() }
     val speedFocus = remember { FocusRequester() }
     val modeFocus = remember { FocusRequester() }
     val seekFocus = remember { FocusRequester() }
@@ -1508,6 +1539,19 @@ private fun VideoPlayer(
         }
     }
 
+    // 切换连播方式不重建播放器。手动切集读取进度期间，旧视频的结束事件不能再切一次。
+    val continuePlayback by rememberUpdatedState {
+        when {
+            !isCurrentVideo || currentAttempt != attempt || error != null -> false
+            playMode == VideoPlayMode.Sequential -> onPlayNextEpisode()
+            playMode == VideoPlayMode.RepeatOne -> {
+                player.replayVideo(seekCoordinator)
+                true
+            }
+            else -> false
+        }
+    }
+
     DisposableEffect(player, media, attempt) {
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(newVideoSize: VideoSize) {
@@ -1553,13 +1597,15 @@ private fun VideoPlayer(
                 ready = playbackState == Player.STATE_READY
                 val totalDur = player.duration.takeIf { it > 0 } ?: 0L
                 if (totalDur != duration) duration = totalDur
-                val ended = playbackState == Player.STATE_ENDED
-                isEnded = ended
-                if (ended) {
-                    controlsVisible = true
+                if (playbackState == Player.STATE_ENDED) {
                     resumePromptDismissed = true
-                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) savePosition()
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        savePosition()
+                        if (continuePlayback()) return
+                    }
+                    controlsVisible = true
                 }
+                isEnded = playbackState == Player.STATE_ENDED
             }
 
             override fun onEvents(player: Player, events: Player.Events) {
@@ -1923,9 +1969,7 @@ private fun VideoPlayer(
                     isOk && showResumePrompt -> false
                     event.type == KeyEventType.KeyUp && isOk && !controlsVisible -> {
                         if (isEnded) {
-                            seekCoordinator.reset()
-                            player.seekTo(0)
-                            player.play()
+                            player.replayVideo(seekCoordinator)
                         } else {
                             controlsVisible = true
                         }
@@ -2000,9 +2044,7 @@ private fun VideoPlayer(
                     },
                     onClick = {
                         resumePromptDismissed = true
-                        seekCoordinator.reset()
-                        player.seekTo(0)
-                        player.play()
+                        player.replayVideo(seekCoordinator)
                         reportPosition(0L)
                     },
                 )
@@ -2029,7 +2071,7 @@ private fun VideoPlayer(
         )
         val notice = error ?: when {
             audioSwitchFailed -> "外挂音轨无法播放，已恢复视频播放"
-            isEnded -> "播放结束，按确认键重播"
+            isEnded && !showPlayModeDialog -> "播放结束，按确认键重播"
             else -> null
         }
         if (notice == null && !renderedFrame) {
@@ -2180,6 +2222,8 @@ private fun VideoPlayer(
                     seekStepSeconds = seekStepSeconds,
                     duration = duration,
                     seekCoordinator = seekCoordinator,
+                    playMode = playMode,
+                    onOpenPlayMode = { showPlayModeDialog = true },
                     speed = speed,
                     onSpeed = {
                         speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2f; else -> 1f }
@@ -2194,6 +2238,7 @@ private fun VideoPlayer(
                     rewind10Focus = rewind10Focus,
                     forward10Focus = forward10Focus,
                     nextFocus = nextFocus,
+                    playModeFocus = playModeFocus,
                     speedFocus = speedFocus,
                     modeFocus = modeFocus,
                     seekFocus = seekFocus,
@@ -2213,6 +2258,16 @@ private fun VideoPlayer(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = TvSpacing.xl, bottom = toastBottomPadding),
+        )
+    }
+    if (showPlayModeDialog) {
+        VideoPlayModeDialog(
+            mode = playMode,
+            onModeChange = onPlayModeChange,
+            onDismiss = {
+                showPlayModeDialog = false
+                if (controlsVisible) playModeFocus.requestFocus()
+            },
         )
     }
     if (trackPicker == VideoTrackKind.Audio) {
@@ -2552,6 +2607,8 @@ private fun MediaControls(
     duration: Long,
     seekCoordinator: VideoSeekCoordinator,
     modifier: Modifier = Modifier,
+    playMode: VideoPlayMode,
+    onOpenPlayMode: () -> Unit,
     speed: Float,
     onSpeed: () -> Unit,
     scaleMode: VideoScaleMode,
@@ -2563,6 +2620,7 @@ private fun MediaControls(
     rewind10Focus: FocusRequester,
     forward10Focus: FocusRequester,
     nextFocus: FocusRequester,
+    playModeFocus: FocusRequester,
     speedFocus: FocusRequester,
     modeFocus: FocusRequester,
     seekFocus: FocusRequester,
@@ -2622,9 +2680,7 @@ private fun MediaControls(
                 tone = TvActionTone.Primary,
                 onClick = {
                     if (isEnded) {
-                        seekCoordinator.reset()
-                        player.seekTo(0)
-                        player.play()
+                        player.replayVideo(seekCoordinator)
                     } else if (player.isPlaying) {
                         player.pause()
                     } else {
@@ -2657,17 +2713,29 @@ private fun MediaControls(
                 onClick = onNext,
                 modifier = Modifier.focusRequester(nextFocus).focusProperties {
                     left = forward10Focus
-                    right = speedFocus
+                    right = playModeFocus
                     up = backFocus
                     down = seekFocus
                 }.onFocusChanged { if (it.isFocused) lastControlsButton.value = nextFocus },
+            )
+            TvActionButton(
+                icon = playMode.icon,
+                label = playMode.label,
+                contentDescription = "连播方式，${playMode.label}",
+                onClick = onOpenPlayMode,
+                modifier = Modifier.focusRequester(playModeFocus).focusProperties {
+                    left = nextFocus
+                    right = speedFocus
+                    up = backFocus
+                    down = seekFocus
+                }.onFocusChanged { if (it.isFocused) lastControlsButton.value = playModeFocus },
             )
             TvActionButton(
                 icon = TvIcons.Gauge,
                 label = "${speed}×",
                 onClick = onSpeed,
                 modifier = Modifier.focusRequester(speedFocus).focusProperties {
-                    left = nextFocus
+                    left = playModeFocus
                     right = modeFocus
                     up = backFocus
                     down = seekFocus

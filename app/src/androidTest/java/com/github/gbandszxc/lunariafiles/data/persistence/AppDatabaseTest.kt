@@ -10,6 +10,7 @@ import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
+import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -59,6 +60,20 @@ class AppDatabaseTest {
 
         database.appPreferenceDao().put(AppPreferenceEntity(PlaybackSettingsRepository.VIDEO_DECODER_KEY, "unknown"))
         assertEquals(VideoDecoderPreference.HardwareFirst, repository.videoDecoderPreference.first())
+    }
+
+    @Test
+    fun video_play_mode_survives_reopening_and_defaults_to_off_for_missing_or_unknown_values() = runBlocking {
+        suspend fun restoredMode() = AppPreferencesSnapshotRepository(database).startupPreferences.first().videoPlayMode
+        assertEquals(VideoPlayMode.Off, restoredMode())
+
+        val settings = PlaybackSettingsRepository(database)
+        settings.setVideoPlayMode(VideoPlayMode.Sequential)
+        assertEquals(VideoPlayMode.Sequential, restoredMode())
+        settings.setVideoPlayMode(VideoPlayMode.RepeatOne)
+        assertEquals(VideoPlayMode.RepeatOne, restoredMode())
+        database.appPreferenceDao().put(AppPreferenceEntity(PlaybackSettingsRepository.VIDEO_PLAY_MODE_KEY, "unknown"))
+        assertEquals(VideoPlayMode.Off, restoredMode())
     }
 
     @Test

@@ -520,6 +520,23 @@ object TvIcons {
         )
     }
 
+    val RepeatOff: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.RepeatOff",
+            stroke("M3 3l18 18"),
+            stroke("m17 2 4 4-4 4M10 6h11M3 11v-1a4 4 0 0 1 1-2.65"),
+            stroke("m7 22-4-4 4-4M3 18h11M21 13v1a4 4 0 0 1-1 2.65"),
+        )
+    }
+
+    val ListPlay: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.ListPlay",
+            stroke("M3 5h18M3 12h8M3 19h8"),
+            filled("M15 10l8 5.5-8 5.5z"),
+        )
+    }
+
     val Repeat: ImageVector by lazy {
         tvIcon(
             "TvIcon.Repeat",

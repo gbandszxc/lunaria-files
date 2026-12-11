@@ -69,6 +69,7 @@ Application
 - 首次切换到 SQLite 不迁移旧 DataStore；旧文件保留但不再读取，新数据库使用默认设置和空连接列表。
 - 视频解码优先级由 `PlaybackSettingsRepository` 读写。缺失或无法识别的值默认优先硬解，复用 `AppPreferenceEntity` 与 `AppPreferenceDao`，无需迁移。
 - 记忆播放位置开关同样由 `PlaybackSettingsRepository` 管理，默认开启。关闭期间从头播放并停止保存进度，重新开启可继续使用关闭之前的记忆位置。
+- 视频连播方式由 `PlaybackSettingsRepository` 写入全局偏好 `playback_video_play_mode`，复用 `AppPreferenceEntity` 和 `AppPreferenceDao`，无需迁移。`AppPreferencesSnapshotRepository` 持续向 `MainViewModel` 提供当前模式，缺失或未知值按「不连播」处理。视频结束时先按记忆开关清理进度，列表连播按选集顺序打开下一项，末项停止，单视频循环用当前播放器从头重播。音频模式独立。
 - 截图设置复用 `AppPreferenceEntity` 和 `PlaybackSettingsRepository`，默认合成可见外挂字幕，以质量 90 输出 JPG 到下载目录下的 Lunaria Files，也可选择无损 PNG。自选目录按来源标识与相对路径保存，复用 SMB 连接凭据。是否合成可见弹幕由 `PluginRepository` 管理，默认关闭。
 - 自定义快捷键由 `ShortcutSettingsRepository` 管理，直接复用 `AppPreferenceEntity` / `AppPreferenceDao`（`shortcut:<storageId>` 键名，十进制 `KeyEvent.KEYCODE_*` 或 `"none"` 表示未绑定，缺省即采用默认按键），无需升级 Room 数据库版本。按键写入、清零、同作用域冲突互换/覆盖与前缀批量重置均在 `database.withTransaction` 内原子提交；`AppPreferencesSnapshotRepository` 在启动快照 `StartupPreferencesSnapshot` 中聚合快捷键映射，并经由 `LocalAppShortcuts` 注入浏览与媒体预览页面即时生效。
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
