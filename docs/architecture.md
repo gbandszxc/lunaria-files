@@ -196,7 +196,13 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 
 `ExtendedImageDecoder` 在应用堆上限不超过 192 MiB 的设备只允许一个容器解码请求，其余最多两个。需要完整输入的格式限制为堆上限的五分之一，另设 SVG 4 MiB、APNG / 旧版动态 WebP / ICO 16 MiB、其他容器 64 MiB 上限。
 
-HEIC / AVIF 在 Android 9 及以上优先尝试系统 `ImageDecoder`，失败或系统版本较旧时使用 avif-coder 按目标区域采样。该库的 x86 和 x86_64 构件只含 AV1 后端，HEVC 容器可能在读取尺寸时抛错。因此尺寸探测和原生解码失败的照片共用 ImageKodec 的 Kotlin 实现，启用 HEIC 模块，TIFF 首图也复用该路径。此路径串行执行，预检像素与工作集，按目标大小缩放、校正方向、转换为 sRGB，并在分块解码时检查取消。JPEG XL 由 jxl-coder 采样。ICO 从大到小尝试内嵌 PNG 及未压缩 DIB。
+`PhotoDecoder` 负责 HEIC、AVIF、JPEG XL、TIFF 的原图和缩略图。HEIF 容器先查 `ftyp` 主品牌与兼容品牌，再用 ImageKodec 识别显示方向、位深和透明通道。双页配对使用方向校正后的宽高。800 万像素以上及无法预估尺寸的照片串行解码，取消请求后丢弃尚未交给界面的位图。
+
+- Android 9 及以上的小图、高位深和带 ICC 配置的照片优先尝试系统 `ImageDecoder`。8 位透明图片和需要缩小的普通大图优先使用应用内解码器。失败时再试另一条路径。
+- AVIF 使用 AOMedia 的 libavif，大图按可用核心数分配至多四个线程。根据裁剪后的尺寸预采样，补齐旋转和镜像。有余量时以 Lanczos3 处理非整数倍率的最后一次缩小，透明图按预乘像素覆盖面积缩小。临时位图不超过 16 MiB，超出时直接按显示尺寸解码。
+- HEIC 在四个 ABI 均可用 libheif 和 libde265 解码。独立网格按块读取，普通手机网格最多同时处理三块。常见全范围 8 位 YCbCr 4:2:0 单帧照片按行转色，其他位深、矩阵或透明图交给 libheif 转换。HEIC 与 JPEG XL 共用按像素覆盖面积缩小的行缓冲，对半透明像素先做预乘。
+- JPEG XL 由 libjxl 解码首帧。多线程回调可能乱序交付片段，每行收齐后写入目标位图并释放累加缓冲。原生解码器检查源图尺寸，当前软件路径最高 6400 万像素，另受堆预算约束。libjxl 按同时存活的分配量限额，无损流额外考虑预留的 32 位颜色与透明通道。预留地址空间与实际驻留内存分开统计。
+- HEIC / AVIF 解码失败后，在像素预算内尝试 ImageKodec 的 Kotlin 实现，TIFF 首图也使用此实现。解码串行，按目标大小缩放、校正方向、转换为 sRGB，并在分块解码时检查取消。ICO 从大到小尝试内嵌 PNG 及未压缩 DIB。
 
 ## 媒体预览
 
@@ -261,6 +267,7 @@ HEIC / AVIF 在 Android 9 及以上优先尝试系统 `ImageDecoder`，失败或
 - Windows PowerShell
 - JDK 17
 - Android SDK API 37
+- Android NDK 28.2.13676358 和 CMake 3.22.1
 - Android Studio，或项目内置的 Gradle Wrapper
 
 在项目根目录创建已被 Git 忽略的 `local.properties`：
@@ -275,6 +282,10 @@ java.home=C\:\\path\\to\\jdk-17
 ### 构建与验证
 
 构建会从[小米官方下载](https://hyperos.mi.com/font/download)获取 MiSans，并校验 4.009 版 Regular、Semibold 和 Bold 的 SHA-256。可用 `-PmiSansDirectory=C:/path/to/MiSans` 指向已解压且含 `otf/` 的同版字体目录。字体随 APK 内嵌，构建生成的字体资源位于 `app/build/`。
+
+首次配置原生图片解码器时，CMake 从 GitHub 下载固定版本的源码。版本、提交号和 SHA-256 在 [ImageSources.cmake](../app/src/main/cpp/ImageSources.cmake) 中。所有 ABI 共用 `app/.cxx/images-*` 下已校验的源码。重新配置同一版本可直接使用缓存。libavif 的 Android 库由 Gradle 从 Maven Central 获取。
+
+[CMakeLists.txt](../app/src/main/cpp/CMakeLists.txt) 将 libjxl、libheif、libde265 和 JNI 接口链接为 `liblunaria_image.so`。重建或替换这些库时，可将其中的源码目录改为相应本地源码目录，再运行 `.\dev.ps1 build debug`。原生依赖版本、源码链接和许可文本见[图片组件致谢](../app/src/main/assets/licenses/image-decoders.txt)和 [GPL 3.0 全文](../app/src/main/assets/licenses/libmpv-gpl-3.0.txt)。
 
 ```powershell
 # Debug APK

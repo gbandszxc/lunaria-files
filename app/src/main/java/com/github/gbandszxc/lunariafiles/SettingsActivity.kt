@@ -1115,15 +1115,23 @@ private val thirdPartyCredits = listOf(
         "https://github.com/penfeizhou/APNG4Android/blob/master/LICENSE",
     ),
     ThirdPartyCredit(
-        "avif-coder", "Radzivon Bartoshyk 与贡献者 · AVIF / HEIF 软件解码 · MIT",
-        "https://github.com/awxkee/avif-coder",
+        "libavif", "AOMedia 与贡献者 · AVIF 解码，含 dav1d、libyuv · BSD",
+        "https://github.com/AOMediaCodec/libavif/blob/841110fd/LICENSE",
     ),
     ThirdPartyCredit(
-        "jxl-coder", "Radzivon Bartoshyk 与贡献者 · JPEG XL 解码 · Apache 2.0、BSD 3-Clause",
-        "https://github.com/awxkee/jxl-coder",
+        "libjxl", "JPEG XL 项目与贡献者 · JPEG XL 解码 · BSD 3-Clause",
+        "https://github.com/libjxl/libjxl/blob/v0.13.0/LICENSE",
     ),
     ThirdPartyCredit(
-        "ImageKodec", "Yuroyami 与贡献者 · TIFF、HEIC / AVIF 解码回退 · Apache 2.0",
+        "libheif", "Dirk Farin 与贡献者 · HEIF 容器与分块解码 · LGPL 3.0 或更高版本",
+        "https://github.com/strukturag/libheif/blob/v1.23.7/COPYING",
+    ),
+    ThirdPartyCredit(
+        "libde265", "struktur AG 与贡献者 · HEIC 图片解码 · LGPL 3.0 或更高版本",
+        "https://github.com/strukturag/libde265/blob/v1.1.3/COPYING",
+    ),
+    ThirdPartyCredit(
+        "ImageKodec", "Yuroyami 与贡献者 · TIFF、照片方向识别与解码回退 · Apache 2.0",
         "https://github.com/yuroyami/ImageKodec",
     ),
     ThirdPartyCredit(

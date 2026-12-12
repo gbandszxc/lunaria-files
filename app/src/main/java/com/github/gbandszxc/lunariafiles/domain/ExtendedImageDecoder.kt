@@ -1,29 +1,18 @@
 package com.github.gbandszxc.lunariafiles.domain
 
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import android.os.Build
 import android.util.Size
-import androidx.annotation.RequiresApi
 import coil3.Image
 import coil3.asImage
 import coil3.decode.ImageSource
 import coil3.request.Options
 import coil3.size.Dimension
 import coil3.svg.SvgDecoder
-import com.awxkee.jxlcoder.JxlCoder
-import com.awxkee.jxlcoder.PreferredColorConfig as JxlColor
 import com.github.penfeizhou.animation.apng.APNGDrawable
 import com.github.penfeizhou.animation.loader.ByteBufferLoader
 import com.github.penfeizhou.animation.webp.WebPDrawable
-import com.radzivon.bartoshyk.avif.coder.Coder
-import com.radzivon.bartoshyk.avif.coder.PreferredColorConfig as HeifColor
-import io.github.yuroyami.imagekodec.ColorTarget
-import io.github.yuroyami.imagekodec.ImageKodec
-import io.github.yuroyami.imagekodec.heic.ImageKodecHeic
 import java.nio.ByteBuffer
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -39,12 +28,6 @@ internal object ExtendedImageDecoder {
     private const val MIB = 1024 * 1024
     private val heap = Runtime.getRuntime().maxMemory()
     private val capacity = Semaphore(if (heap <= 192L * MIB) 1 else 2)
-    private val portableSlots = Semaphore(1)
-
-    private val portable by lazy {
-        ImageKodecHeic.install()
-        ImageKodec
-    }
 
     suspend fun preview(
         model: ImageModel,
@@ -84,9 +67,8 @@ internal object ExtendedImageDecoder {
         when (format) {
             ImageFormat.SVG -> StaticSvg.header(bytes)
             ImageFormat.ICO -> WindowsIcon.header(bytes)
-            ImageFormat.TIFF, ImageFormat.AVIF, ImageFormat.HEIF ->
-                portable.probeOrNull(bytes)?.let { ImageHeader(it.displayWidth, it.displayHeight, format.mime) }
-            ImageFormat.JXL -> JxlCoder.getSize(bytes)?.header(format)
+            ImageFormat.TIFF, ImageFormat.AVIF, ImageFormat.HEIF, ImageFormat.JXL ->
+                PhotoDecoder.header(format, bytes)
             else -> null
         }?.takeIf { it.width > 0 && it.height > 0 }
     } catch (_: LinkageError) {
@@ -94,8 +76,6 @@ internal object ExtendedImageDecoder {
     } catch (_: Exception) {
         null
     }
-
-    private fun Size.header(format: ImageFormat) = ImageHeader(width, height, format.mime)
 
     suspend fun decode(
         model: ImageModel,
@@ -125,9 +105,8 @@ internal object ExtendedImageDecoder {
                     }
                 }
                 ImageFormat.ICO -> WindowsIcon.decode(bytes)?.asImage()
-                ImageFormat.TIFF -> portableBitmap(bytes, target, format, model.cacheKey).asImage()
-                ImageFormat.JXL, ImageFormat.AVIF, ImageFormat.HEIF ->
-                    photo(bytes, format, target, model.cacheKey).asImage()
+                ImageFormat.TIFF, ImageFormat.JXL, ImageFormat.AVIF, ImageFormat.HEIF ->
+                    PhotoDecoder.decode(bytes, format, target, model.cacheKey).asImage()
                 ImageFormat.APNG, ImageFormat.WEBP -> animation(bytes, format, target, thumbnail)
                 else -> null
             } ?: throw ImageFormatException("${format.name} 图片损坏或编码不受支持")
@@ -162,86 +141,6 @@ internal object ExtendedImageDecoder {
         return bytes
     }
 
-    private suspend fun photo(bytes: ByteArray, format: ImageFormat, target: Size, key: String): Bitmap {
-        if (format != ImageFormat.JXL && Build.VERSION.SDK_INT >= 28) {
-            systemPhoto(bytes, format, target, key)?.let { return it }
-        }
-        return softwarePhoto(bytes, format, target, key)
-    }
-
-    // 常用 ARM 设备优先走原生采样。x86 也能装载 avif-coder，但缺少其中的 HEVC 后端，
-    // getSize 或 decodeSampled 会按容器内容抛异常，不能以能否加载 .so 判断能力。
-    internal suspend fun softwarePhoto(bytes: ByteArray, format: ImageFormat, target: Size, key: String): Bitmap {
-        if (format == ImageFormat.JXL) return nativePhoto(bytes, format, target, key)
-        try {
-            return nativePhoto(bytes, format, target, key)
-        } catch (failure: CancellationException) {
-            throw failure
-        } catch (failure: ImageFormatException) {
-            throw failure
-        } catch (_: Exception) {
-            // 当前容器或位深不受该原生后端支持。
-        } catch (_: LinkageError) {
-            // 设备无法载入原生库。
-        }
-        return portableBitmap(bytes, target, format, key)
-    }
-
-    private fun nativePhoto(bytes: ByteArray, format: ImageFormat, target: Size, key: String): Bitmap {
-        val dimensions = if (format == ImageFormat.JXL) JxlCoder.getSize(bytes) else Coder().getSize(bytes)
-        val info = checkNotNull(dimensions).header(format)
-        check(info.width > 0 && info.height > 0)
-        ImageHeaders.remember(key, info)
-        if (info.width.toLong() * info.height > minOf(64_000_000L, heap / 4)) {
-            throw ImageFormatException("${format.name} 分辨率超出软件解码预算")
-        }
-        val size = target.fit(info.width, info.height)
-        return if (format == ImageFormat.JXL) {
-            JxlCoder.decodeSampled(bytes, size.width, size.height, JxlColor.RGBA_8888)
-        } else {
-            Coder().decodeSampled(bytes, size.width, size.height, HeifColor.RGBA_8888)
-        }
-    }
-
-    @RequiresApi(28)
-    private fun systemPhoto(bytes: ByteArray, format: ImageFormat, target: Size, key: String): Bitmap? = try {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
-            ImageHeaders.remember(key, info.size.header(format))
-            val size = target.fit(info.size.width, info.size.height)
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            decoder.setTargetSize(size.width, size.height)
-        }
-    } catch (_: java.io.IOException) {
-        null
-    } catch (_: RuntimeException) {
-        null
-    }
-
-    private suspend fun portableBitmap(
-        bytes: ByteArray,
-        target: Size,
-        format: ImageFormat,
-        key: String,
-    ): Bitmap = portableSlots.withPermit {
-        val info = portable.probeOrNull(bytes) ?: throw ImageFormatException("无法读取 ${format.name} 图片尺寸")
-        if (!info.isDecodable) throw ImageFormatException("暂不支持此 ${format.name} 编码")
-        ImageHeaders.remember(key, ImageHeader(info.displayWidth, info.displayHeight, format.mime))
-        // 网格照片按块解码，其他格式仍可能暂存全幅像素。只允许一张图占用这份工作集。
-        val maxPixels = minOf(20_000_000L, (heap - bytes.size) / 20)
-        if (info.width.toLong() * info.height > maxPixels) {
-            throw ImageFormatException("${format.name} 分辨率超出软件解码预算")
-        }
-        val context = currentCoroutineContext()
-        val decoded = portable.decodeScaled(
-            bytes, target.width, target.height,
-            applyOrientation = true,
-            colorTarget = ColorTarget.Srgb(),
-            cancellationCheck = { context.ensureActive() },
-        )
-        context.ensureActive()
-        Bitmap.createBitmap(decoded.argb, decoded.width, decoded.height, Bitmap.Config.ARGB_8888)
-    }
-
     private fun animation(bytes: ByteArray, format: ImageFormat, target: Size, thumbnail: Boolean): Image? {
         val header = format.animationHeader(bytes) ?: return null
         val large = header.tooLargeToAnimate()
@@ -257,10 +156,5 @@ internal object ExtendedImageDecoder {
         if (drawable.intrinsicWidth <= 0 || drawable.intrinsicHeight <= 0) return null
         if (thumbnail) return drawable.frameSeqDecoder.getFrameBitmap(0)?.asImage()
         return drawable.asImage(shareable = false)
-    }
-
-    private fun Size.fit(sourceWidth: Int, sourceHeight: Int): Size {
-        val scale = minOf(1f, width.toFloat() / sourceWidth, height.toFloat() / sourceHeight)
-        return Size((sourceWidth * scale).roundToInt().coerceAtLeast(1), (sourceHeight * scale).roundToInt().coerceAtLeast(1))
     }
 }

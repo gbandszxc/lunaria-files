@@ -16,6 +16,7 @@ import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.size.Scale
+import coil3.toBitmap
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
@@ -105,12 +106,57 @@ class ImagePreviewTest {
     @Test
     fun softwareHeicWhenPlatformDecoderIsUnavailable() = verifySoftwarePhoto("still.heic", ImageFormat.HEIF)
 
+    @Test
+    fun avifCompatibleBrandAndTransformAgreeWithPairingEvenWithHeifSuffix() = runBlocking {
+        // mif1 为主品牌，兼容品牌含 avif。旋转后再镜像，左上角应为原图右下角的黄色。
+        val bytes = copyFixture("mirrored.heif").readBytes()
+        val item = source.list("").single()
+        val format = checkNotNull(ImageFormat.sniff(bytes, ImageFormat.fromName(item.name)))
+        assertEquals(ImageFormat.AVIF, format)
+        assertEquals(ImageHeader(64, 96, format.mime), ImageHeaders.read(source, item))
+        val bitmap = PhotoDecoder.decode(bytes, format, Size(32, 48), item.name, allowPlatform = false)
+        assertEquals(32, bitmap.width)
+        assertEquals(48, bitmap.height)
+        val corner = bitmap.getPixel(2, 2)
+        assertTrue(Color.red(corner) > 210 && Color.green(corner) > 170 && Color.blue(corner) < 80)
+        bitmap.recycle()
+    }
+
+    @Test
+    fun rotatedHeicTilesDiscardPaddingBeforeAveragingAcrossBothSeams() = runBlocking {
+        // 2×2 块，每块 64×64，原图 112×96，左转后为 96×112。采样格同时跨越四块。
+        val bytes = copyFixture("rotated-grid.heic").readBytes()
+        val bitmap = PhotoDecoder.decode(bytes, ImageFormat.HEIF, Size(31, 37), "grid", allowPlatform = false)
+        assertEquals(31, bitmap.width)
+        assertEquals(36, bitmap.height)
+        assertTrue(Color.green(bitmap.getPixel(0, 0)) > 160)
+        assertTrue(Color.blue(bitmap.getPixel(30, 35)) > 200)
+        val seam = bitmap.getPixel(20, 15)
+        assertTrue(Color.red(seam) in 133..143 && Color.green(seam) in 106..116 && Color.blue(seam) in 96..106)
+        bitmap.recycle()
+    }
+
+    @Test
+    fun transparentPixelsDoNotTintTheOddSizedPreviewOrLoseAlpha() = runBlocking {
+        // 左上不透明红，左下半透明蓝，右半透明度为零。中心约为 3/8 不透明。
+        listOf("edge.avif", "edge.heic", "edge.jxl").forEach { copyFixture(it) }
+        for (item in source.list("")) {
+            val bitmap = render(item, 17, 15).toBitmap()
+            assertEquals(item.name, 17, bitmap.width)
+            assertEquals(item.name, 11, bitmap.height)
+            assertEquals(item.name, 0, Color.alpha(bitmap.getPixel(15, 7)))
+            val center = bitmap.getPixel(8, 5)
+            assertTrue(item.name, Color.alpha(center) in 92..100)
+            assertTrue(item.name, Color.red(center) > 120 && Color.green(center) < 50 && Color.blue(center) > 110)
+        }
+    }
+
     private fun verifySoftwarePhoto(name: String, format: ImageFormat) = runBlocking {
         val bytes = copyFixture(name).readBytes()
         val size = checkNotNull(ExtendedImageDecoder.header(format, bytes)) { name }
         assertEquals(32, size.width)
         assertEquals(48, size.height)
-        val sampled = ExtendedImageDecoder.softwarePhoto(bytes, format, Size(16, 24), name)
+        val sampled = PhotoDecoder.decode(bytes, format, Size(16, 24), name, allowPlatform = false)
         assertEquals(name, 16, sampled.width)
         assertEquals(name, 24, sampled.height)
         val pixel = sampled.getPixel(8, 12)
@@ -146,10 +192,10 @@ class ImagePreviewTest {
         }
     }
 
-    private suspend fun render(item: FileItem): Image {
+    private suspend fun render(item: FileItem, width: Int = 128, height: Int = 128): Image {
         val request = ImageRequest.Builder(context)
             .data(ImageModel(source, item))
-            .size(128, 128)
+            .size(width, height)
             .scale(Scale.FIT)
             .allowHardware(false)
             .build()

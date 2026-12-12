@@ -117,6 +117,14 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace = "com.github.gbandszxc.lunariafiles"
     compileSdk = 37
+    ndkVersion = "28.2.13676358"
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "com.github.gbandszxc.lunariafiles"
@@ -125,6 +133,12 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        externalNativeBuild {
+            cmake {
+                arguments += "-DANDROID_STL=c++_shared"
+                targets += "lunaria_image"
+            }
+        }
         buildConfigField("String", "DANMAKU_API_BASE_URL", "\"https://dandan.gbandszxc.cn/api/lunaria/danmaku\"")
     }
 
@@ -238,10 +252,8 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("com.github.penfeizhou.android.animation:apng:3.0.5")
     implementation("com.github.penfeizhou.android.animation:awebp:3.0.5")
-    // 只用编解码接口，沿用应用的 Kotlin、AndroidX 与 Material 版本。
-    implementation("io.github.awxkee:avif-coder:3.0.2") { isTransitive = false }
-    implementation("io.github.awxkee:jxl-coder:2.6.1") { isTransitive = false }
-    // avif-coder 的 x86 / x86_64 构件没有 HEVC 后端。保留四架构均可运行的 Kotlin 兜底。
+    implementation("org.aomedia.avif.android:avif:1.3.0.841110fd")
+    // TIFF、容器方向探测及设备不支持的照片编码回退。
     implementation("io.github.yuroyami:imagekodec-heic:0.4.0") { exclude(group = "org.jetbrains.kotlin") }
     implementation("com.hierynomus:smbj:0.14.0")
     implementation("com.rapid7.client:dcerpc:0.12.13")

@@ -7,4 +7,5 @@
 
 # libmpv-android 通过 JNI 回调 MPVLib 方法。
 -keep class dev.jdtech.mpv.MPVLib { *; }
+-keep class com.github.gbandszxc.lunariafiles.domain.NativePhotoDecoder { native <methods>; }
 -keep class net.sf.sevenzipjbinding.** { *; }
