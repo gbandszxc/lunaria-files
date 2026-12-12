@@ -135,7 +135,7 @@ interface FileSource {
 当前识别的扩展名：
 
 - 图片：JPG / JPEG / PNG / WebP / GIF
-- 文本：TXT / LOG / MD / JSON / XML / YML / YAML / INI / CONF
+- 文本包括 TXT、LOG、Markdown、CSV、LRC、SRT、ASS、SSA、VTT、常见源代码与配置文件。电子书包括 EPUB、FB2、HTML / XHTML、MOBI、AZW 和 AZW3。TS 在打开时用 4 KiB 样本区分传输流与 TypeScript，SVG 默认按图片处理。
 - 音频：MP3 / FLAC / WAV / M4A / AAC / OGG
 - 视频：MP4 / MKV / WebM / AVI / MOV / M4V / TS / RMVB
 
@@ -188,7 +188,17 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 | 图片 | Coil3 加载 `ImageModel`，加载期间显示当前照片的共享缩略图。最终失败时提供遥控器可操作的重试按钮 |
 | 视频 | Media3 ExoPlayer 与 libmpv 共用沉浸控制层，支持智能硬解+、内嵌与外挂音轨及字幕、ASS/SSA 特效、倍速、seek 与六种画面模式。缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
 | 音频 | Media3 ExoPlayer 播放，`MainViewModel` 持有会话级播放器；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
-| 文本 | `readPrefix` 读取前 1MB，UTF-8 解码，显示行号、自动换行和遥控器翻页 |
+| 文本 | `ReaderController` 管理预览会话，`ReaderDocument` 统一按块、章节和插图读取，Compose 复用测量结果逐页绘制 |
+
+### 文档阅读
+
+- `TextDocument` 在 `RandomAccessReader` 上按 64 KiB 分段，短读时继续补足。按 BOM、UTF-16 字节分布、严格 UTF-8 和 GB18030 判断编码，允许预览并手动覆盖。解码器把未完成的字符和跨块 CRLF 留给下一次读取。首屏就绪后才在后台生成卷章与稀疏行索引，最多保留最近三个解码块，离开预览即取消。自动小说模式要求编号递进与有效正文间隔，索引过程保留用户当前展示方式。
+- `ReaderPagination` 把正文切成有界测量片段，保留源行号、跨片段词法状态和原始字符位置。`ReaderPageCanvas` 使用 Compose 的测量行首、行高与段距确定页界，裁切对应的同一份布局。重排后以资源标识和块内字符位置重新定位。超长代码行保留原文和行号，仅降级高亮。
+- `BookArchive` 根据 ZIP 尾记录定位中央目录，EPUB 读取 OPF、spine 和 EPUB 3 导航或 EPUB 2 NCX，缺目录按阅读顺序生成。封面请求可跳过章节和目录，插图按页读取。ZIP 路径、数量、解压大小和 CRC 均需验证，目录最多 30,000 项、8 MiB，单章 4 MiB、图片 12 MiB。固定版式、加密正文以及 ZIP64 给出明确提示。
+- `MarkupDocument` 用 jsoup 在内存解析 FB2 和 HTML / XHTML。解析器忽略脚本和外部资源，拒绝自定义实体。`PalmBook` 读取无加密 Palm 记录并处理未压缩和 PalmDOC 正文，KF8 通过 FDST、SKEL 与 FRAG 重组 XHTML。FB2 上限为 12 MiB，HTML 和解压后 Kindle 正文各为 6 MiB。jsoup 的 MIT 许可证随包保留在 `META-INF/jsoup/LICENSE`。
+- 电子书的纯文本模式读取已提取正文，代码模式展示当前资源的标记源码。浏览页调用 `PreviewMetadataRepository` 获取书名、作者和章节数，`ThumbnailRepository` 将书籍封面与历史页共享。常规文本不会触发封面探测。
+
+### 视频读取与播放
 
 `SharedMediaReader` 为 Media3、跨解码器回退、Matroska 字幕提取器与 libmpv 代理文件描述符统一复用单个持久 `RandomAccessReader` 和 `BufferedRandomAccessReader.forStreaming`（支持后台异步关闭，空闲 3 秒后延迟关闭），`FileSourceDataSource` 将 ExoPlayer 探测与跳转请求映射到该流式预读窗口，SMB 播放与进度跳转不完整缓存媒体文件；本机视频及外挂音轨直通 Media3 `FileDataSource`，`LocalRandomAccessReader` 热路径无锁读取。Media3 播放器按设备 `memoryClass` 自适应调整缓冲上限（本机 24–32 MiB 5s/15s/100ms/250ms；SMB 32–64 MiB 15s/30s/250ms/500ms），启用 15 秒回退缓存、动态调度、仅解码标记与 0.5 秒向前关键帧容差；同源切换复用 `ExoPlayer` 与 `PlayerView` 实例，并通过事件驱动状态、绘制期 lambda 进度条与合并防抖/Scrubbing Mode 消除常规播放期间的 Compose 周期性重组。`MainActivity` 在冷启动后台预热常用音视频编解码器信息，进入视频时取消后台缩略图与元数据竞争并复用内存位置缓存实现零阻塞切入；后台异步发现并加载外挂字幕与音轨。`AssSubtitles` 懒初始化原生 `libass`，仅在 MKV/WebM 或 ASS/SSA 字幕场景预热内嵌 MiSans 字体；`createVideoSubtitleReader` 限定 4 MiB 轻量缓冲并共享 `SharedMediaReader`。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，优先读取 UTF-8 和带 BOM 的 UTF-16，并在声明 Big5/GB 编码时支持对应旧编码。自动匹配复用同目录列表与多段后缀优先级规则，仅读取首条可用候选字幕；Android 11 及以上可从字幕选择器打开本机共享存储授权设置。
 
@@ -330,7 +340,7 @@ app/src/main/java/com/github/gbandszxc/lunariafiles/
 - 状态反馈：加载中、空目录、错误提示、刷新。
 - 图片：本地/SMB 图片预览、同类型媒体切换和胶卷缩略图懒加载。
 - 视频：本地/SMB 流式播放、自动匹配同名字幕、手动选择 ASS/SSA/SRT、内封 ASS/SSA 特效、倍速、进度控制与六种画面模式；缩略图通过范围读取取帧。
-- 文本：UTF-8 预览，最多读取前 1MB，显示行号、自动换行和翻页。
+- 文本按范围读取并自动选择纯文本、小说或代码，可手动切换、调整排版并恢复阅读进度。
 - 音频：本地/SMB 流式播放、同目录或内嵌封面、同名 LRC 或内嵌歌词、滚动/全屏歌词、四种播放模式与定时退出。
 
 ## 路线图
