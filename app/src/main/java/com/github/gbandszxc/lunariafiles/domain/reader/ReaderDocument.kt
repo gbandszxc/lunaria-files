@@ -16,6 +16,7 @@ internal data class DocumentInfo(
     val encoding: TextEncoding = TextEncoding.Utf8,
     val canChangeEncoding: Boolean = false,
     val cover: String? = null,
+    val sample: ByteArray? = null,
 )
 
 internal data class ReaderCatalog(

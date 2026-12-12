@@ -41,16 +41,17 @@ internal class MarkupDocument(
             }
             requireDocument(bytes.size <= limit, "单文件电子书过大，无法安全载入")
             val sample = decodeMarkup(bytes, options.encoding)
-            return if (fictionBook) fictionBook(item.name, sample) else html(item.name, sample)
+            return if (fictionBook) fictionBook(item.name, sample) else html(item.name, sample, bytes)
         }
 
-        private fun html(name: String, sample: TextSample): MarkupDocument {
+        private fun html(name: String, sample: TextSample, bytes: ByteArray): MarkupDocument {
             val source = parseMarkup(sample.text, xml = false)
             val info = DocumentInfo(
                 title = source.title().take(512).ifBlank { name },
                 author = source.elements("meta").firstOrNull { it.attr("name") == "author" }?.attr("content").orEmpty().take(256),
                 encoding = sample.encoding,
                 canChangeEncoding = true,
+                sample = bytes.copyOf(minOf(bytes.size, 768)),
             )
             val embedded = mutableMapOf<String, String>()
             val body = extractBody(source.body(), BodyResource) { href ->
