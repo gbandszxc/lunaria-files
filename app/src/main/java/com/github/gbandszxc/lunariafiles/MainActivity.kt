@@ -18,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -30,6 +31,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -72,6 +74,7 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
+import com.github.gbandszxc.lunariafiles.ui.components.TvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.rememberUpdateCheck
 import com.github.gbandszxc.lunariafiles.ui.main.MainDockLayout
@@ -86,6 +89,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.TvDisplayScale
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
+import com.github.gbandszxc.lunariafiles.viewmodel.MainUiState
 import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
 import com.github.gbandszxc.lunariafiles.viewmodel.Screen
 import kotlinx.coroutines.CancellationException
@@ -318,16 +322,7 @@ class MainActivity : ComponentActivity() {
                                 onBack = viewModel::goBack,
                             )
                             is Screen.TextPreview -> TextPreview(screen.name, state.preview, viewModel::goBack)
-                            is Screen.AudioPreview -> AudioPreview(
-                                name = screen.name,
-                                selectedPath = screen.path,
-                                state = state.preview,
-                                audio = music.state.collectAsState().value,
-                                tracks = state.previewItems,
-                                onSelectTrack = viewModel::selectPreviewItem,
-                                actions = audioActions,
-                                hint = hint,
-                            )
+                            is Screen.AudioPreview -> MusicPage(screen, state, audioActions, hint)
                             is Screen.VideoPreview -> VideoPreview(
                                 name = screen.name,
                                 selectedPath = screen.path,
@@ -447,6 +442,22 @@ class MainActivity : ComponentActivity() {
             requestMissingMediaPermissions()
             handleMusicIntent(intent)
         }
+    }
+
+    // 进度每 250ms 更新一次，订阅仅在播放页可见时生效，避免触发全局导航与弹层重组。
+    @Composable
+    private fun MusicPage(screen: Screen.AudioPreview, state: MainUiState, actions: AudioPlayerActions, hint: TvHintState) {
+        val playback by viewModel.music.state.collectAsStateWithLifecycle()
+        AudioPreview(
+            name = screen.name,
+            selectedPath = screen.path,
+            state = state.preview,
+            audio = playback,
+            tracks = state.previewItems,
+            onSelectTrack = viewModel::selectPreviewItem,
+            actions = actions,
+            hint = hint,
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
