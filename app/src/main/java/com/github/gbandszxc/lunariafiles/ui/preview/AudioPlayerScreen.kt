@@ -4,6 +4,7 @@ import android.database.sqlite.SQLiteException
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -140,7 +141,7 @@ fun AudioPreview(
 
     BackHandler(enabled = surface != AudioSurface.Player, onBack = ::leaveFullscreen)
     if (surface != AudioSurface.Player) AudioImmersiveMode()
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxSize()
             .then(if (keepOn) Modifier.keepScreenOn() else Modifier)
             .onShortcutKey(queueKey) {
@@ -149,9 +150,11 @@ fun AudioPreview(
             .tvBackdrop(),
     ) {
         AudioAmbient(state.cover, audio.playing, deep = surface == AudioSurface.Lyrics)
+        val short = maxHeight < 340.dp
+        val verticalInset = if (short) TvSpacing.xs else TvSpacing.md
         when (surface) {
             AudioSurface.Player -> Column(
-                Modifier.fillMaxSize().padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.md),
+                Modifier.fillMaxSize().padding(horizontal = if (short) TvSpacing.md else TvSpacing.xxl, vertical = verticalInset),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 AudioTopBar(
@@ -181,7 +184,7 @@ fun AudioPreview(
                             focus.last = focus.cover
                             surface = AudioSurface.Cover
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).padding(vertical = verticalInset),
                     )
                     AudioControlBar(
                         audio = audio,

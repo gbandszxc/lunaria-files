@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -138,7 +139,6 @@ internal fun AudioBody(
     val current by rememberUpdatedState(actions)
     Row(
         modifier.fillMaxWidth()
-            .padding(vertical = TvSpacing.md)
             .horizontalSwipe({ current.onPrevious() }, { current.onNext() }),
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.xxxl),
         verticalAlignment = Alignment.CenterVertically,
@@ -157,8 +157,9 @@ internal fun AudioBody(
         }
         BoxWithConstraints(Modifier.weight(0.7f).fillMaxHeight()) {
             val compact = maxHeight < 320.dp || maxWidth < 420.dp
+            val singleLine = maxHeight < 190.dp
             Column(Modifier.fillMaxWidth()) {
-                AudioTrackInfo(title, audio.artist, audio.album, state.media, compact)
+                AudioTrackInfo(title, audio.artist, audio.album, state.media, compact, singleLine)
                 AudioTimeline(track, audio, actions, state.lyricsSource, focus, compact)
                 AudioLyrics(
                     track = track,
@@ -184,25 +185,26 @@ internal fun AudioTrackInfo(
     album: String,
     media: StreamingMedia?,
     compact: Boolean,
+    singleLine: Boolean = false,
 ) {
     val artistText = artist.ifBlank { media?.source?.title.orEmpty() }
     val albumText = album.ifBlank {
         media?.item?.handle?.path?.substringBeforeLast('/', "")?.substringAfterLast('/').orEmpty()
     }
     val marquee = if (LocalTvMotionEnabled.current) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
+    val primary = if (compact) {
+        listOf(artistText, albumText).filter(String::isNotBlank).distinct().joinToString(" · ")
+    } else artistText
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TvSpacing.xs)) {
         Text(
-            text = title,
+            text = if (singleLine && primary.isNotBlank()) "$title · $primary" else title,
             modifier = marquee,
             color = TvColors.TextPrimary,
             style = if (compact) TvType.sectionTitle else TvType.pageTitle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        val primary = if (compact) {
-            listOf(artistText, albumText).filter(String::isNotBlank).distinct().joinToString(" · ")
-        } else artistText
-        if (primary.isNotBlank()) {
+        if (!singleLine && primary.isNotBlank()) {
             Text(
                 text = primary, color = TvColors.TextSecondary, style = if (compact) TvType.meta else TvType.body,
                 modifier = marquee, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -395,8 +397,10 @@ private fun AudioButton(
             if (motion) {
                 // 交给公共按钮完成展开，方向键连续移焦会取消上一次补偿。
                 delay(TvMotion.expandMs.toLong())
-                bringIntoView.bringIntoView()
+            } else {
+                withFrameNanos { }
             }
+            bringIntoView.bringIntoView()
         }
     }
     fun adjacent(offset: Int): FocusRequester = AudioControl.entries.getOrNull(control.ordinal + offset)
