@@ -1,5 +1,6 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -24,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -58,6 +60,7 @@ import coil3.request.allowHardware
 import coil3.request.transformations
 import coil3.size.Precision
 import com.github.gbandszxc.lunariafiles.data.FileItem
+import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
@@ -163,12 +166,26 @@ fun ImageViewer(
     var showInfoDialog by remember { mutableStateOf(false) }
     var toolbarFocused by remember { mutableStateOf(false) }
     var pendingTurn by remember(selectedPath) { mutableStateOf<Boolean?>(null) }
+    var lastTurnAt by remember { mutableLongStateOf(0L) }
+    var fastTurning by remember { mutableStateOf(false) }
     fun turn(forward: Boolean) {
         if (!ready) {
             pendingTurn = forward
-        } else if (options.doublePage) {
+            return
+        }
+        if (source?.kind == SourceKind.Smb) {
+            val now = SystemClock.uptimeMillis()
+            fastTurning = now - lastTurnAt < 180
+            lastTurnAt = now
+        }
+        if (options.doublePage) {
             ordered.getOrNull(spread.target(forward))?.let(onSelect)
         } else if (forward) onNext() else onPrevious()
+    }
+    // 只合并连续的远端翻页。首次打开、单次翻页和从胶卷选图无需等待。
+    if (fastTurning) LaunchedEffect(lastTurnAt) {
+        delay(65)
+        fastTurning = false
     }
     LaunchedEffect(ready, controlsVisible) {
         if (controlsVisible) pendingTurn = null
@@ -277,7 +294,7 @@ fun ImageViewer(
                 images = ordered,
                 thumbnails = thumbnails,
                 spread = spread,
-                ready = ready,
+                ready = ready && !fastTurning,
                 rightToLeft = rightToLeft,
                 state = stage,
                 controlsVisible = controlsVisible,

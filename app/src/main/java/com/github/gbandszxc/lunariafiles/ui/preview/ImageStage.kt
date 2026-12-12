@@ -182,12 +182,11 @@ private fun ImagePage(
             .build()
     }
     var loaded by remember(request) { mutableStateOf(false) }
-    var start by remember(request) { mutableStateOf(false) }
-    LaunchedEffect(request, ready) {
-        // 连按翻页时先给出缩略图，跳过已离开画面的原图请求。
-        if (model.item.handle.sourceKind == SourceKind.Smb) delay(65)
-        if (!ready) delay(180)
-        start = true
+    var showWhileResolving by remember(request) { mutableStateOf(false) }
+    if (!ready && !loaded) LaunchedEffect(request) {
+        // 网络尺寸探测较慢时先展示指定页，不能让邻页一直阻塞当前页。
+        delay(180)
+        showWhileResolving = true
     }
     if (!loaded && thumbnail != null) {
         AsyncImage(
@@ -204,7 +203,7 @@ private fun ImagePage(
                 .padding(TvSpacing.md),
         ) { TvSpinner(size = PreviewSpinnerSize) }
     }
-    if (start && !failed) {
+    if ((ready || showWhileResolving || loaded) && !failed) {
         AsyncImage(
             model = request,
             contentDescription = model.item.name,
