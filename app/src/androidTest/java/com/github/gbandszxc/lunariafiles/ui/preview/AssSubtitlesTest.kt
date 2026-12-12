@@ -5,6 +5,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.peerless2012.ass.AssTexType
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -12,6 +13,45 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 @OptIn(UnstableApi::class)
 class AssSubtitlesTest {
+    @Test
+    fun keepsDifferentStyleSizesAndInlineSizeAnimationWhenReplacingFonts() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val subtitles = AssSubtitles(context.resources)
+        try {
+            // 用同样的字比较字形，排除不同语言本身的字面高度差异。
+            val script = SCRIPT.substringBefore("Style:") + """
+                Style: CN,Missing,48,&H000000FF,&H0,&H0,&H0,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+                Style: JP,Other,24,&H0000FF00,&H0,&H0,&H0,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+                [Events]
+                Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+                Dialogue: 0,0:00:00.00,0:00:05.00,CN,,0,0,0,,{\pos(10,10)}山川日月
+                Dialogue: 0,0:00:00.00,0:00:05.00,JP,,0,0,0,,{\pos(10,90)}山川日月
+                Dialogue: 0,0:00:00.00,0:00:05.00,JP,,0,0,0,,{\pos(10,170)\fnOther (SC)\fs48\1c&HFF0000&\t(1000,2000,\fs24)}山川日月
+            """.trimIndent()
+            val track = requireNotNull(subtitles.sidecar(script))
+            val renderer = requireNotNull(subtitles.handler.render)
+            renderer.setStorageSize(640, 360)
+            renderer.setFrameSize(640, 360)
+            renderer.setTrack(track)
+            fun widths(time: Long) = requireNotNull(renderer.renderFrame(time, AssTexType.BITMAP_RGBA)?.images)
+                .associate { (it.color ushr 8) to it.w }
+            val before = widths(500)
+            val after = widths(2500)
+            val cn = before.getValue(0xff0000)
+            val jp = before.getValue(0x00ff00)
+            assertTrue(cn > jp * 1.5)
+            assertEquals(cn, before.getValue(0x0000ff))
+            assertEquals(jp, after.getValue(0x0000ff))
+            assertEquals(
+                """{\pos(10,170)\fnMiSans\fs48\1c&HFF0000&\t(1000,2000,\fs24)}山川日月""",
+                requireNotNull(track.getEvents()).last().text,
+            )
+        } finally {
+            subtitles.release()
+        }
+    }
+
     @Test
     fun rendersMiSansWhileKeepingColorsAndMovement() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

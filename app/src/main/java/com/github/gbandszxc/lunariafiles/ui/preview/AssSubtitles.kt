@@ -149,7 +149,8 @@ internal object AssFontCache {
 }
 
 private val assOverride = Regex("""\{[^{}]*\}""")
-private val assFontTag = Regex("""\\fn([^\\(){}]*)""")
+// 字体名可以带地区后缀，如 "Family (SC)"。只匹配成对括号，保留 \t(...) 的结束符和后续标签。
+private val assFontTag = Regex("""\\fn((?:[^\\(){}]|\([^\\(){}]*\))*+)""")
 
 private fun useMiSansInAss(script: String): String {
     var section = ""
@@ -192,7 +193,11 @@ private fun miSansFamily(font: String) = if (font.trimStart().startsWith('@')) "
 private fun useMiSansInAssDialogue(dialogue: String): String {
     if ('{' !in dialogue || "\\fn" !in dialogue) return dialogue
     return assOverride.replace(dialogue) { block ->
-        assFontTag.replace(block.value) { tag -> "\\fn${miSansFamily(tag.groupValues[1])}" }
+        assFontTag.replace(block.value) { tag ->
+            val family = tag.groupValues[1]
+            // 空 \fn 表示恢复当前样式的字体，包括竖排方向。
+            if (family.isBlank()) tag.value else "\\fn${miSansFamily(family)}"
+        }
     }
 }
 

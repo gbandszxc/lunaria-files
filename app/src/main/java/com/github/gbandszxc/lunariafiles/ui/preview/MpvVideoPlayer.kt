@@ -296,6 +296,10 @@ internal class MpvVideoPlayer(
             if (fontDir != null) {
                 native.setOptionString("sub-fonts-dir", fontDir.path)
                 native.setOptionString("sub-font", "MiSans")
+                // 独立字幕读取器不可用时，原生 ASS 轨也只覆盖字体名，保留各样式的字号和特效。
+                native.setOptionString("embeddedfonts", "no")
+                native.setOptionString("sub-ass-override", "yes")
+                native.setOptionString("sub-ass-style-overrides", "FontName=MiSans")
             }
             native.setOptionString("pause", "yes")
             native.setOptionString("sid", if (useExternalSubtitles) "no" else "auto")
