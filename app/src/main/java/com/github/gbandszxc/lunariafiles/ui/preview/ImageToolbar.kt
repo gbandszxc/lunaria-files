@@ -37,6 +37,7 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
+import com.github.gbandszxc.lunariafiles.ui.theme.TvPillShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 
@@ -72,7 +73,7 @@ internal fun ImageToolbar(
         Modifier.fillMaxWidth()
             .onFocusChanged { onFocus(it.hasFocus) }
             .focusGroup()
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .78f), Color.Transparent)))
+            .background(Brush.verticalGradient(listOf(TvColors.ScrimFallback, TvColors.Scrim, Color.Transparent)))
             .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
@@ -92,7 +93,7 @@ internal fun ImageToolbar(
             overflow = TextOverflow.Ellipsis,
         )
         val pages = if (spread.isPair) "${spread.first + 1}–${spread.last + 1}" else "${spread.first + 1}"
-        TvChip("$pages / $count")
+        TvChip("$pages / $count", modifier = Modifier.background(TvColors.GlassOverlay, TvPillShape))
         TvActionButton(
             icon = if (options.doublePage) TvIcons.DoublePage else TvIcons.SinglePage,
             label = if (options.doublePage) "双页" else "单页",
