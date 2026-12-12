@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Lunaria Files</string>
+    <string name="sleep_screen_off_title">Lunaria Files 定时息屏</string>
+    <string name="sleep_screen_off_description">仅在睡眠定时选择「退出并息屏」时锁定屏幕。设有密码的设备可能需要输入密码才能解锁。拒绝授权仍可停止播放并退出。</string>
 </resources>

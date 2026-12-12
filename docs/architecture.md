@@ -190,7 +190,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 |------|----------|
 | 图片 | Coil3 加载 `ImageModel`，加载期间显示当前照片的共享缩略图。最终失败时提供遥控器可操作的重试按钮 |
 | 视频 | Media3 ExoPlayer 与 libmpv 共用沉浸控制层，支持智能硬解+、内嵌与外挂音轨及字幕、ASS/SSA 特效、倍速、seek 与六种画面模式。缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
-| 音频 | Media3 ExoPlayer 播放，`MainViewModel` 持有会话级播放器；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
+| 音频 | Media3 ExoPlayer 播放，`MusicPlaybackService` 持有唯一音频会话；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
 | 文本 | `readPrefix` 读取前 1MB，UTF-8 解码，显示行号、自动换行和遥控器翻页 |
 
 `SharedMediaReader` 为 Media3、跨解码器回退、Matroska 字幕提取器与 libmpv 代理文件描述符统一复用单个持久 `RandomAccessReader` 和 `BufferedRandomAccessReader.forStreaming`（支持后台异步关闭，空闲 3 秒后延迟关闭），`FileSourceDataSource` 将 ExoPlayer 探测与跳转请求映射到该流式预读窗口，SMB 播放与进度跳转不完整缓存媒体文件；本机视频及外挂音轨直通 Media3 `FileDataSource`，`LocalRandomAccessReader` 热路径无锁读取。Media3 播放器按设备 `memoryClass` 自适应调整缓冲上限（本机 24–32 MiB 5s/15s/100ms/250ms；SMB 32–64 MiB 15s/30s/250ms/500ms），启用 15 秒回退缓存、动态调度、仅解码标记与 0.5 秒向前关键帧容差；同源切换复用 `ExoPlayer` 与 `PlayerView` 实例，并通过事件驱动状态、绘制期 lambda 进度条与合并防抖/Scrubbing Mode 消除常规播放期间的 Compose 周期性重组。`MainActivity` 在冷启动后台预热常用音视频编解码器信息，进入视频时取消后台缩略图与元数据竞争并复用内存位置缓存实现零阻塞切入；后台异步发现并加载外挂字幕与音轨。`AssSubtitles` 懒初始化原生 `libass`，仅在 MKV/WebM 或 ASS/SSA 字幕场景预热内嵌 MiSans 字体；`createVideoSubtitleReader` 限定 4 MiB 轻量缓冲并共享 `SharedMediaReader`。字幕选择器沿用当前 `FileSource` 浏览目录，手动与自动加载共用 1 MiB 的外挂字幕限制，优先读取 UTF-8 和带 BOM 的 UTF-16，并在声明 Big5/GB 编码时支持对应旧编码。自动匹配复用同目录列表与多段后缀优先级规则，仅读取首条可用候选字幕；Android 11 及以上可从字幕选择器打开本机共享存储授权设置。
@@ -211,12 +211,12 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 
 ### 音频播放
 
-- **播放器归属**：`MainViewModel` 持有会话级 `AudioPlaybackController`，内部只有一个 Media3 `ExoPlayer` 实例，音频属性配置为音乐并启用拔出耳机自动暂停；首次打开音频时创建，离开音频页或 ViewModel 清理时释放。UI 只订阅 `audioState` 并派发动作，不再自行创建播放器。
-- **队列与模式**：播放队列复用当前目录中同类型、当前排序的条目；`advanceAudioQueue` 通过 `nextQueueIndex` / `previousQueueIndex` 计算目标下标，实现顺序播放、单曲循环、列表循环和随机播放。播放器进入 `STATE_ENDED` 时触发自动续播，顺序播放到末尾即停止。
+- **播放器归属**　`MusicPlaybackService` 在首次选曲时创建 `AudioPlaybackController` 及 Media3 会话。单个 ExoPlayer 负责音频焦点、耳机拔出暂停、网络唤醒和原有缓冲与定码率跳转。服务独立持有文件源，切换浏览目录不影响播放。连接被删除或修改时关闭对应播放器和 SMB 读取器。
+- **队列与模式**　同一队列只包含一个文件源，按目录、歌单或历史的顺序构造。UI 通过私有绑定 `MusicConnection` 控制，系统通知和媒体键通过 `QueuePlayer` 转发到同一套前后曲操作。自动续播沿用 `nextQueueIndex` 和 `previousQueueIndex`，列表非循环播到末尾停止。
 - **歌词**：`AudioLyricsRepository` 先并行/快速读取同目录同名 `.lrc`（最多 1 MiB），为空时在单次 `RandomAccessReader` 上先读 16 KiB 文件头判断容器并按标签声明长度定向补读解析内嵌歌词（ID3v2.3/2.4 `USLT`、FLAC Vorbis `LYRICS` / `UNSYNCEDLYRICS`），解析顺序为 UTF-8 BOM、UTF-16 BOM、严格 UTF-8、GB18030，含时间标签的文本支持 `[offset:±毫秒]`。
 - **封面**：`ThumbnailRepository` 优先共享浏览阶段已落盘的音频/同目录共享封面缓存，未命中时再在缩略图会话并行拉取同目录封面（按目录共享 `covers/dir-<hash>.jpg`）或按 ID3v2 / FLAC / MP4 / Ogg 容器精准提取内嵌封面并降采样至最长边 1280px；切曲先通过 `peekCachedFile` 即时显示已有缓存并取消过期请求。
-- **会话状态**：播放模式与定时退出只保存在 `AudioPlaybackController` 的内存状态中，不写入 Room。定时器按墙上时钟计时，暂停播放期间继续倒计时；到期暂停并停止播放、返回文件列表。
-- **当前范围**：不含 MediaSession、前台服务、后台播放与通知栏控制；如需离开音频页后继续播放，应单独立项。
+- **会话状态**　每次切歌、暂停、跳转、标签或模式变化时更新 Room 快照，播放中每五秒保存进度。切换视频暂停音乐并取消音乐定时。恢复播放由用户发起，读取文件时重新校验来源、路径和版本。
+- **定时**　暂停期间继续按系统单调时钟倒计时，到期停止并释放会话。倒计时不会跨进程恢复。只有用户主动选择退出并息屏时才申请系统设备管理员的锁屏权限。未授权或设备不支持时仍可停止并退出。
 
 ## UI 与导航
 

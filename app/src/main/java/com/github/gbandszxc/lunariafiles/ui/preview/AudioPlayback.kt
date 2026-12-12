@@ -1,6 +1,7 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -13,6 +14,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.github.gbandszxc.lunariafiles.data.persistence.AudioTrack
 import com.github.gbandszxc.lunariafiles.domain.FileSourceDataSource
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import kotlin.random.Random
@@ -71,7 +73,7 @@ data class AudioPlayerActions(
 /**
  * 持有唯一 ExoPlayer 实例的音频播放控制器。
  *
- * 队列推进（上一首/下一首/自动续播）由 ViewModel 负责，控制器只负责单曲播放、
+ * 队列推进（上一首/下一首/自动续播）由音频服务负责，控制器只负责单曲播放、
  * 播放状态发布与睡眠定时。
  */
 @OptIn(UnstableApi::class)
@@ -83,7 +85,7 @@ class AudioPlaybackController(
 ) {
     private val appContext: Context = context.applicationContext
     private val extractorsFactory = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
-    private val player: ExoPlayer = ExoPlayer.Builder(appContext)
+    internal val player: ExoPlayer = ExoPlayer.Builder(appContext)
         .setLoadControl(
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(5_000, 15_000, 200, 400)
@@ -93,6 +95,7 @@ class AudioPlaybackController(
         )
         .setAudioAttributes(AUDIO_ATTRIBUTES, true)
         .setHandleAudioBecomingNoisy(true)
+        .setWakeMode(C.WAKE_MODE_NETWORK)
         .build()
 
     private val _state = MutableStateFlow(AudioPlaybackState())
@@ -137,9 +140,9 @@ class AudioPlaybackController(
             if (released) return
             _state.update {
                 it.copy(
-                    title = mediaMetadata.title?.toString().orEmpty(),
-                    artist = mediaMetadata.artist?.toString().orEmpty(),
-                    album = mediaMetadata.albumTitle?.toString().orEmpty(),
+                    title = mediaMetadata.title?.toString().orEmpty().ifBlank { it.title },
+                    artist = mediaMetadata.artist?.toString().orEmpty().ifBlank { it.artist },
+                    album = mediaMetadata.albumTitle?.toString().orEmpty().ifBlank { it.album },
                 )
             }
         }
@@ -149,14 +152,11 @@ class AudioPlaybackController(
         player.addListener(listener)
     }
 
-    fun load(media: StreamingMedia, playWhenReady: Boolean = true) {
+    fun load(media: StreamingMedia, positionMs: Long = 0, tags: AudioTrack? = null) {
         if (released) return
-        val sameMedia = loadedMedia == media
-        val ended = player.playbackState == Player.STATE_ENDED
-        if (sameMedia && !ended) {
-            _state.update { it.copy(media = media, error = null) }
-            startTicker()
-            if (playWhenReady) player.play()
+        if (media == loadedMedia && player.playerError == null) {
+            seekTo(positionMs)
+            player.play()
             return
         }
         endedNotified = false
@@ -166,11 +166,11 @@ class AudioPlaybackController(
                 media = media,
                 playing = false,
                 buffering = true,
-                positionMs = 0L,
+                positionMs = positionMs,
                 durationMs = 0L,
-                title = media.item.name,
-                artist = "",
-                album = "",
+                title = tags?.title ?: media.item.name,
+                artist = tags?.artist.orEmpty(),
+                album = tags?.album.orEmpty(),
                 error = null,
             )
         }
@@ -178,17 +178,28 @@ class AudioPlaybackController(
         val factory = FileSourceDataSource.Factory(media)
         activeFactory = factory
         val mediaSource = DefaultMediaSourceFactory(factory, extractorsFactory)
-            .createMediaSource(MediaItem.fromUri(media.uri))
-        player.setMediaSource(mediaSource)
+            .createMediaSource(
+                MediaItem.Builder().setUri(media.uri).setMediaId(media.item.name)
+                    .setMediaMetadata(MediaMetadata.Builder().setDisplayTitle(tags?.title ?: media.item.name).build())
+                    .build(),
+            )
+        player.setMediaSource(mediaSource, positionMs)
         runCatching { previousFactory?.close() }
         player.prepare()
-        player.playWhenReady = playWhenReady
+        player.play()
         startTicker()
     }
 
     fun togglePlayPause() {
         if (released) return
-        if (player.isPlaying) player.pause() else player.play()
+        if (player.playerError != null) {
+            _state.update { it.copy(error = null) }
+            player.prepare()
+            player.play()
+        } else if (player.playbackState == Player.STATE_ENDED) {
+            player.seekTo(0L)
+            player.play()
+        } else if (player.playWhenReady) player.pause() else player.play()
     }
 
     fun seekTo(positionMs: Long) {
@@ -216,8 +227,8 @@ class AudioPlaybackController(
     fun startSleepTimer(minutes: Int) {
         if (released || minutes <= 0) return
         val remaining = minutes * 60_000L
-        sleepTimerDeadlineMs = System.currentTimeMillis() + remaining
-        _state.update { it.copy(sleepTimerEndMs = sleepTimerDeadlineMs, sleepTimerRemainingMs = remaining) }
+        sleepTimerDeadlineMs = SystemClock.elapsedRealtime() + remaining
+        _state.update { it.copy(sleepTimerEndMs = System.currentTimeMillis() + remaining, sleepTimerRemainingMs = remaining) }
     }
 
     fun cancelSleepTimer() {
@@ -251,14 +262,13 @@ class AudioPlaybackController(
     private fun refreshPlaybackState() {
         if (released) return
         val deadline = sleepTimerDeadlineMs
-        val remaining = deadline?.let { (it - System.currentTimeMillis()).coerceAtLeast(0L) }
+        val remaining = deadline?.let { (it - SystemClock.elapsedRealtime()).coerceAtLeast(0L) }
         _state.update {
             it.copy(
                 positionMs = player.currentPosition.coerceAtLeast(0L),
                 durationMs = player.duration.takeIf { duration -> duration > 0L } ?: 0L,
                 playing = player.isPlaying,
                 buffering = player.playbackState == Player.STATE_BUFFERING,
-                sleepTimerEndMs = deadline,
                 sleepTimerRemainingMs = remaining ?: 0L,
             )
         }
