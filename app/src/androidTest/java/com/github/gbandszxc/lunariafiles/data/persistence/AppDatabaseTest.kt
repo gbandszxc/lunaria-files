@@ -51,6 +51,21 @@ class AppDatabaseTest {
     }
 
     @Test
+    fun audio_display_edits_keep_timer_and_presets_keep_last_custom_duration() = runBlocking {
+        val repository = AudioPreferencesRepository(database)
+        val previous = repository.settings.first()
+        repository.saveTimer(AudioSleepAction.ScreenOff, 95)
+        val display = previous.copy(panel = LyricStyle(22, 130), fullscreen = LyricStyle(36, 160), keepScreenOn = false)
+        repository.saveDisplay(display)
+        assertEquals(
+            display.copy(customMinutes = 95, sleepAction = AudioSleepAction.ScreenOff),
+            AudioPreferencesRepository(database).settings.first(),
+        )
+        repository.saveTimer(AudioSleepAction.Exit, null)
+        assertEquals(display.copy(customMinutes = 95, sleepAction = AudioSleepAction.Exit), repository.settings.first())
+    }
+
+    @Test
     fun video_decoder_preference_defaults_to_smart_and_preserves_explicit_choices() = runBlocking {
         val repository = PlaybackSettingsRepository(database)
         assertEquals(VideoDecoderPreference.Smart, repository.videoDecoderPreference.first())
