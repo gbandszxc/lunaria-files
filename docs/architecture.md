@@ -185,7 +185,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 
 自定义 Coil3 Fetcher `FileSourceImageFetcher` 直接通过 `FileSource.openStream()` 为图片提供 `ImageSource`；Coil 磁盘缓存已禁用，SMB 原图不会写入 App cache。全屏查看器的原图请求同时禁用 Coil 内存缓存和硬件位图，切图后只保留当前画面，避免低内存电视连续浏览时累积大尺寸图形缓冲。
 
-普通图片直接读流，缩略图沿用内嵌 EXIF 优先策略并校正旋转与镜像。GIF 与 Android 9 起的动态 WebP 交给 Coil 动图扩展。APNG 和旧版动态 WebP 由 APNG4Android 处理，超过动画像素预算时尝试静帧。静态 SVG 先限制文档结构，禁止脚本、外链和 DTD，再由 Coil SVG 渲染。
+普通图片直接读流，缩略图沿用内嵌 EXIF 优先策略并校正旋转与镜像。GIF 与 Android 9 起的动态 WebP 交给 Coil 动图扩展。APNG 和旧版动态 WebP 由 APNG4Android 处理。先从文件头读取动画画布尺寸，按堆上限估计帧缓冲预算。画布超过预算（最高 800 万像素）或文件超出动画输入上限（最高 16 MiB）时，直接从流中采样静帧。静态 SVG 先限制文档结构，禁止脚本、外链和 DTD，再由 Coil SVG 渲染。
 
 `ExtendedImageDecoder` 在应用堆上限不超过 192 MiB 的设备只允许一个容器解码请求，其余最多两个。需要完整输入的格式限制为堆上限的五分之一，另设 SVG 4 MiB、APNG / 旧版动态 WebP / ICO 16 MiB、其他容器 64 MiB 上限。
 

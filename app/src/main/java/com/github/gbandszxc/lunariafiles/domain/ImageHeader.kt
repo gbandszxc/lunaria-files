@@ -69,6 +69,7 @@ internal object ImageHeaders {
 
     private fun decode(key: String, bytes: ByteArray, format: ImageFormat?): ImageHeader? {
         if (bytes.isEmpty()) return null
+        format?.animationHeader(bytes)?.let { return remember(key, it) }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (format != null && (bounds.outWidth <= 0 || bounds.outHeight <= 0 || format == ImageFormat.ICO)) {

@@ -41,20 +41,51 @@ internal object ExtendedImageDecoder {
     private val capacity = Semaphore(if (heap <= 192L * MIB) 1 else 2)
     private val portableSlots = Semaphore(1)
 
-    init {
+    private val portable by lazy {
         ImageKodecHeic.install()
+        ImageKodec
     }
 
-    fun needsDecoder(format: ImageFormat, prefix: ByteArray) =
-        format.customDecoder || format == ImageFormat.APNG ||
-            (format == ImageFormat.WEBP && Build.VERSION.SDK_INT < 28 && prefix.animatedWebP())
+    suspend fun preview(
+        model: ImageModel,
+        source: BufferedSource,
+        format: ImageFormat,
+        prefix: ByteArray,
+        options: Options,
+    ): Image? {
+        val animation = format.animationHeader(prefix)
+        if (animation != null) {
+            ImageHeaders.remember(model.cacheKey, animation)
+            if (animation.tooLargeToAnimate() || (model.item.size ?: 0L) > minOf(16L * MIB, heap / 5)) {
+                // 不能将超大动图的压缩流和完整帧缓冲同时留在电视内存中。
+                val sample = animation.frameOptions(options.target())
+                return BitmapFactory.decodeStream(source.inputStream(), null, sample)?.asImage()
+                    ?: throw ImageFormatException("动图过大，无法读取静帧")
+            }
+        }
+        val legacyWebP = format == ImageFormat.WEBP && animation != null && Build.VERSION.SDK_INT < 28
+        if (!format.customDecoder && format != ImageFormat.APNG && !legacyWebP) return null
+        return decode(model, source, format, options)
+    }
+
+    private fun Options.target() = Size(
+        (size.width as? Dimension.Pixels)?.px ?: 1920,
+        (size.height as? Dimension.Pixels)?.px ?: 1080,
+    )
+
+    private fun ImageHeader.tooLargeToAnimate() = width.toLong() * height > minOf(8_000_000L, heap / 32)
+
+    private fun ImageHeader.frameOptions(target: Size) = BitmapFactory.Options().apply {
+        val ratio = maxOf(width / target.width, height / target.height, 1)
+        inSampleSize = Integer.highestOneBit(ratio)
+    }
 
     fun header(format: ImageFormat, bytes: ByteArray): ImageHeader? = try {
         when (format) {
             ImageFormat.SVG -> StaticSvg.header(bytes)
             ImageFormat.ICO -> WindowsIcon.header(bytes)
             ImageFormat.TIFF, ImageFormat.AVIF, ImageFormat.HEIF ->
-                ImageKodec.probeOrNull(bytes)?.let { ImageHeader(it.displayWidth, it.displayHeight, format.mime) }
+                portable.probeOrNull(bytes)?.let { ImageHeader(it.displayWidth, it.displayHeight, format.mime) }
             ImageFormat.JXL -> JxlCoder.getSize(bytes)?.header(format)
             else -> null
         }?.takeIf { it.width > 0 && it.height > 0 }
@@ -83,9 +114,7 @@ internal object ExtendedImageDecoder {
         } catch (failure: OutOfMemoryError) {
             throw ImageFormatException("图片过大，内存不足", failure)
         }
-        val width = (options.size.width as? Dimension.Pixels)?.px ?: 1920
-        val height = (options.size.height as? Dimension.Pixels)?.px ?: 1080
-        val target = Size(width, height)
+        val target = options.target()
         currentCoroutineContext().ensureActive()
         try {
             when (format) {
@@ -194,7 +223,7 @@ internal object ExtendedImageDecoder {
         format: ImageFormat,
         key: String,
     ): Bitmap = portableSlots.withPermit {
-        val info = ImageKodec.probeOrNull(bytes) ?: throw ImageFormatException("无法读取 ${format.name} 图片尺寸")
+        val info = portable.probeOrNull(bytes) ?: throw ImageFormatException("无法读取 ${format.name} 图片尺寸")
         if (!info.isDecodable) throw ImageFormatException("暂不支持此 ${format.name} 编码")
         ImageHeaders.remember(key, ImageHeader(info.displayWidth, info.displayHeight, format.mime))
         // 网格照片按块解码，其他格式仍可能暂存全幅像素。只允许一张图占用这份工作集。
@@ -203,7 +232,7 @@ internal object ExtendedImageDecoder {
             throw ImageFormatException("${format.name} 分辨率超出软件解码预算")
         }
         val context = currentCoroutineContext()
-        val decoded = ImageKodec.decodeScaled(
+        val decoded = portable.decodeScaled(
             bytes, target.width, target.height,
             applyOrientation = true,
             colorTarget = ColorTarget.Srgb(),
@@ -214,16 +243,10 @@ internal object ExtendedImageDecoder {
     }
 
     private fun animation(bytes: ByteArray, format: ImageFormat, target: Size, thumbnail: Boolean): Image? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val large = bounds.outWidth.toLong() * bounds.outHeight > minOf(8_000_000L, heap / 32)
+        val header = format.animationHeader(bytes) ?: return null
+        val large = header.tooLargeToAnimate()
         if (thumbnail || large) {
-            val options = BitmapFactory.Options().apply {
-                while (bounds.outWidth / (inSampleSize.coerceAtLeast(1) * 2) >= target.width ||
-                    bounds.outHeight / (inSampleSize.coerceAtLeast(1) * 2) >= target.height
-                ) inSampleSize = inSampleSize.coerceAtLeast(1) * 2
-            }
+            val options = header.frameOptions(target)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.let { return it.asImage() }
             if (large) return null
         }
