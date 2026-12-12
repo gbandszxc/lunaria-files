@@ -68,9 +68,9 @@ internal class ImageStageState {
         }
     }
 
-    fun retry(index: Int) {
-        attempts[index] = attempt(index) + 1
-        failures.remove(index)
+    fun retryFailures() {
+        failures.keys.forEach { index -> attempts[index] = attempt(index) + 1 }
+        failures.clear()
     }
 }
 
@@ -114,7 +114,9 @@ internal fun ImageStage(
                 for (index in if (rightToLeft) indices.reversed() else indices) {
                     val item = images[index]
                     val first = index == spread.first
-                    val weight = if (first) spread.firstWeight else 1f - spread.firstWeight
+                    // 极长条页或异常 SVG 的比例可能让较小一侧舍入到 0。
+                    val weight = (if (first) spread.firstWeight else 1f - spread.firstWeight)
+                        .coerceAtLeast(1f / width)
                     val alignment = when {
                         !spread.isPair -> Alignment.Center
                         first != rightToLeft -> Alignment.CenterEnd
@@ -127,7 +129,7 @@ internal fun ImageStage(
                             val failure = state.error(index)
                             key(attempt) {
                                 ImagePage(
-                                    model = ImageModel(source, item),
+                                    model = remember(source, item) { ImageModel(source, item) },
                                     thumbnail = thumbnails[MainViewModel.thumbKey(item)],
                                     ready = ready,
                                     budget = budget,
@@ -142,7 +144,7 @@ internal fun ImageStage(
                                 PreviewErrorPanel(
                                     message = failure,
                                     onInfo = onInfo.takeUnless { spread.isPair },
-                                    onRetry = { state.retry(index) },
+                                    onRetry = state::retryFailures,
                                 )
                             }
                         }
@@ -171,7 +173,7 @@ private fun ImagePage(
             .data(model)
             .size(targetWidth, targetHeight)
             .maxBitmapSize(Size(targetWidth, targetHeight))
-            .precision(Precision.EXACT)
+            .precision(Precision.INEXACT)
             .scale(Scale.FIT)
             .memoryCachePolicy(CachePolicy.DISABLED)
             .allowHardware(false)
