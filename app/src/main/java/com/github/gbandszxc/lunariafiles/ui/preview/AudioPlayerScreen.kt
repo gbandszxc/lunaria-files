@@ -43,6 +43,7 @@ import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
+import com.github.gbandszxc.lunariafiles.ui.components.TvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
@@ -101,6 +102,7 @@ fun AudioPreview(
     tracks: List<FileItem>,
     onSelectTrack: (FileItem) -> Unit,
     actions: AudioPlayerActions,
+    hint: TvHintState = rememberTvHintState(),
 ) {
     val context = LocalContext.current
     val preferences = remember(context) { AudioPreferencesRepository(context) }
@@ -108,7 +110,6 @@ fun AudioPreview(
     val display = settings ?: AudioPreferences()
     val scope = rememberCoroutineScope()
     val focus = remember { AudioFocusTargets() }
-    val hint = rememberTvHintState()
     val cover = rememberAudioCover(state.cover)
     val title = audio.title.ifBlank { name }
     val hasMedia = state.media != null && !state.loading && state.error == null

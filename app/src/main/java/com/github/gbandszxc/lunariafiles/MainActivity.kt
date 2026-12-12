@@ -326,6 +326,7 @@ class MainActivity : ComponentActivity() {
                                 tracks = state.previewItems,
                                 onSelectTrack = viewModel::selectPreviewItem,
                                 actions = audioActions,
+                                hint = hint,
                             )
                             is Screen.VideoPreview -> VideoPreview(
                                 name = screen.name,
@@ -430,7 +431,7 @@ class MainActivity : ComponentActivity() {
                                 packageInstallJob?.cancel()
                             }
                         }
-                        TvHintHost(
+                        if (state.screen !is Screen.AudioPreview) TvHintHost(
                             state = hint,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
