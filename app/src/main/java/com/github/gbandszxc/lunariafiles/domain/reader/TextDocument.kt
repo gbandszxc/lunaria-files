@@ -104,8 +104,10 @@ internal class TextDocument private constructor(
                     canChangeEncoding = true,
                     sample = prefix.copyOf(minOf(prefix.size, 768)),
                 )
-                return TextDocument(reader, item.size, options.language.takeUnless { it == CodeLanguage.Auto } ?: language,
-                    info, sample.skip, prefix)
+                return TextDocument(
+                    reader, item.size, options.language.takeUnless { it == CodeLanguage.Auto } ?: language,
+                    info, sample.skip, prefix,
+                )
             } catch (error: Throwable) {
                 reader.close()
                 throw error
@@ -143,26 +145,63 @@ internal class TextDocument private constructor(
         }
     }
 
+    /**
+     * 进度随块起点附带该行的排版上下文。恢复 NAS 长篇先只读命中块，后台再从开头补建章节。
+     * 常规目录与页间跳转仍只传字节位置，版本或编码变化时丢弃附加上下文。
+     */
+    private fun resumeResource(block: Block, previous: Long?): String {
+        if (previous == null || size == null) return block.start.toString()
+        val syntax = block.syntax
+        val flags = (if (block.continued) 1 else 0) or (if (syntax.markupTag) 2 else 0) or
+            (if (syntax.oversizedLine) 4 else 0) or (if (syntax.kind == TokenKind.StringLiteral) 8 else 0)
+        return listOf(
+            block.start, "v1", block.bytes, previous, block.firstLine, info.encoding.name, language.name, flags, syntax.delimiter,
+        ).joinToString("|")
+    }
+
+    private suspend fun restoredSection(resource: String, start: Long): ReaderSection? {
+        if (size == null || start <= nextByte || start >= size) return null
+        val fields = resource.split('|')
+        if (fields.size != 9 || fields[1] != "v1" || fields[5] != info.encoding.name || fields[6] != language.name) return null
+        val bytes = fields[2].toIntOrNull()?.takeIf { it in 1..BlockBytes && it <= size - start } ?: return null
+        val previous = fields[3].toLongOrNull()?.takeIf { it >= 0 && start - it in 1..BlockBytes } ?: return null
+        val number = fields[4].toLongOrNull()?.takeIf { it in 1..start + 1 } ?: return null
+        val flags = fields[7].toIntOrNull()?.takeIf { it in 0..15 } ?: return null
+        val syntax = SyntaxState(
+            delimiter = fields[8].takeIf { it.length <= 3 } ?: return null,
+            kind = if (flags and 8 != 0) TokenKind.StringLiteral else TokenKind.Comment,
+            markupTag = flags and 2 != 0,
+            oversizedLine = flags and 4 != 0,
+        )
+        val block = Block(start, bytes, number, flags and 1 != 0, syntax)
+        return load(block, previous, hasNext = start + bytes < size)
+    }
+
     override suspend fun section(resource: String): ReaderSection = lock.withLock {
-        val target = resource.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        val target = resource.substringBefore('|').toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        if ('|' in resource) restoredSection(resource, target)?.let { return@withLock it }
         while (!eof && (blocks.isEmpty() || nextByte <= target)) append()
         val search = blocks.binarySearchBy(target) { it.start }
         val index = if (search >= 0) search else (-search - 2).coerceIn(blocks.indices)
-        val block = blocks[index]
+        load(blocks[index], blocks.getOrNull(index - 1)?.start, !eof || index < blocks.lastIndex)
+    }
+
+    private suspend fun load(block: Block, previous: Long?, hasNext: Boolean): ReaderSection {
         val text = recent[block.start] ?: decodeBlock(
             reader.readExactly(block.start, block.bytes), info.encoding, last = true,
         ).text.also { recent[block.start] = it }
         val total = size?.takeIf { it > 0 }?.toDouble()
-        ReaderSection(
+        return ReaderSection(
             resource = block.start.toString(),
             text = text,
-            previous = blocks.getOrNull(index - 1)?.start?.toString(),
-            next = if (!eof || index < blocks.lastIndex) (block.start + block.bytes).toString() else null,
+            previous = previous?.toString(),
+            next = if (hasNext) (block.start + block.bytes).toString() else null,
             firstLine = block.firstLine,
             continued = block.continued,
             syntax = block.syntax,
             position = if (total != null) block.start / total else 0.0,
             extent = if (total != null) block.bytes / total else 0.0,
+            resumeResource = resumeResource(block, previous),
         )
     }
 

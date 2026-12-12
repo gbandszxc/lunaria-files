@@ -159,7 +159,8 @@ class ReaderController internal constructor(
 
     private fun rememberProgress() {
         val current = view.value
-        if (current.section != null) updates.value = ReadingState(current.options, current.location)
+        val section = current.section ?: return
+        updates.value = ReadingState(current.options, current.location.copy(resource = section.resumeResource))
     }
 
     internal fun setOptions(options: ReadingOptions) {
