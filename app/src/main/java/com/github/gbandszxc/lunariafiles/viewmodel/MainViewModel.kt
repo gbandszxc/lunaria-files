@@ -23,6 +23,8 @@ import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
+import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingOptions
+import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.VideoPlaybackPositionRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
@@ -107,6 +109,7 @@ data class PreviewState(
     val loading: Boolean = false,
     val file: File? = null,
     val image: ImageModel? = null,
+    val imageOptions: ImageReadingOptions? = null,
     val text: String = "",
     val truncated: Boolean = false,
     val media: StreamingMedia? = null,
@@ -360,6 +363,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val navigation = BrowserNavigationRepository(app)
     private val history = FileOpenHistoryRepository(app)
     private val videoPositions = VideoPlaybackPositionRepository(app)
+    private val imageReading = ImageReadingRepository(app)
     private val videoPositionMutex = Mutex()
     private val videoPositionCache = ConcurrentHashMap<String, CachedVideoPosition>()
     private val thumbnails = ThumbnailRepository(app)
@@ -1091,16 +1095,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val source = sources[item.handle.sourceKey] ?: return showError("文件源不存在")
         recordFileOpen(item, source.title)
         val screen = Screen.ImageViewer(item.handle.sourceKey, item.handle.path, item.name)
+        val previous = _state.value
+        val directory = item.handle.path.substringBeforeLast('/', "")
+        val sameDirectory = previous.screen is Screen.ImageViewer && previous.screen.sourceKey == screen.sourceKey &&
+            previous.screen.path.substringBeforeLast('/', "") == directory
         viewModelScope.launch {
             navigation.recordFocusAnchor(
                 sourceKey = item.handle.sourceKey,
-                parentPath = item.handle.path.substringBeforeLast('/', ""),
+                parentPath = directory,
                 childPath = item.handle.path,
                 updatedAtMillis = System.currentTimeMillis(),
             )
         }
-        previewJob?.cancel()
-        previewJob = null
+        if (!sameDirectory) previewJob?.cancel()
         if (imagePreviewThumbnail != item) {
             imagePreviewThumbnail?.let(::releaseThumbnail)
             val held = prepareImageThumbnailWork(
@@ -1115,8 +1122,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 screen = screen,
                 previewItems = items,
-                preview = PreviewState(image = loadImageModel(source, item)),
+                preview = PreviewState(
+                    image = loadImageModel(source, item),
+                    imageOptions = previous.preview.imageOptions.takeIf { sameDirectory },
+                ),
             )
+        }
+        if (sameDirectory) return
+        previewJob = viewModelScope.launch {
+            val options = try {
+                imageReading.load(item.handle)
+            } catch (_: SQLiteException) {
+                _uiMessages.tryEmit("无法读取本目录的阅读设置")
+                ImageReadingOptions()
+            }
+            fun isCurrent(state: MainUiState): Boolean {
+                val visible = state.screen as? Screen.ImageViewer ?: return false
+                return visible.sourceKey == screen.sourceKey && visible.path.substringBeforeLast('/', "") == directory
+            }
+            _state.update { if (isCurrent(it)) it.copy(preview = it.preview.copy(imageOptions = options)) else it }
+            // 从跨目录搜索结果进入时补齐同目录图片，不阻塞指定页显示。
+            if (items.size == 1 && previous.browser.items.none { it.handle == item.handle }) {
+                val siblings = mediaDirectoryItems(source, item, previous.browser.items, items)
+                val ordered = previewItems(siblings, previous.browserSort, item)
+                _state.update { if (isCurrent(it)) it.copy(previewItems = ordered) else it }
+            }
+        }
+    }
+
+    fun setImageReadingOptions(options: ImageReadingOptions) {
+        val current = _state.value
+        val file = current.preview.image?.item?.handle ?: return
+        if (current.preview.imageOptions == null || current.preview.imageOptions == options) return
+        _state.update { it.copy(preview = it.preview.copy(imageOptions = options)) }
+        viewModelScope.launch {
+            try {
+                imageReading.save(file, options)
+            } catch (_: SQLiteException) {
+                _uiMessages.tryEmit("无法保存本目录的阅读设置")
+            }
         }
     }
 

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,23 +17,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -57,22 +53,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.transformations
 import coil3.size.Precision
 import com.github.gbandszxc.lunariafiles.data.FileItem
+import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
+import com.github.gbandszxc.lunariafiles.domain.ComicNameOrder
+import com.github.gbandszxc.lunariafiles.domain.ImageHeaders
+import com.github.gbandszxc.lunariafiles.domain.ImageSpread
+import com.github.gbandszxc.lunariafiles.domain.ImageSpreads
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
-import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
-import com.github.gbandszxc.lunariafiles.plugins.PluginActions
-import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
-import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
-import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
-import com.github.gbandszxc.lunariafiles.ui.components.TvChip
-import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
@@ -83,26 +76,22 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvPillShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
-import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLuminousFocus
+import com.github.gbandszxc.lunariafiles.viewmodel.BrowserSort
+import com.github.gbandszxc.lunariafiles.viewmodel.BrowserSortField
 import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
+import com.github.gbandszxc.lunariafiles.viewmodel.SortDirection
 import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 private val FilmstripHeight = 96.dp
 private val FilmstripItemWidth = 112.dp
 private val FilmstripFallbackIconSize = 32.dp
-
-@Composable
-private fun ImageLoadingIndicator(modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .tvLiquidGlass(TvPillShape, TvColors.GlassOverlay, elevationShadow = true)
-            .padding(TvSpacing.md),
-    ) {
-        TvSpinner(size = PreviewSpinnerSize)
-    }
-}
 
 @Composable
 fun ImageViewer(
@@ -117,60 +106,103 @@ fun ImageViewer(
     onThumbnailVisible: (FileItem) -> Unit,
     onThumbnailHidden: (FileItem) -> Unit,
     onBack: () -> Unit,
+    sort: BrowserSort = BrowserSort(),
+    onReadingOptionsChange: (ImageReadingOptions) -> Unit = {},
 ) {
-    var retryAttempt by remember(state.image) { mutableIntStateOf(0) }
-    var loaded by remember(state.image, retryAttempt) { mutableStateOf(false) }
-    var loadFailed by remember(state.image, retryAttempt) { mutableStateOf(false) }
+    val options = state.imageOptions ?: ImageReadingOptions()
+    val rightToLeft = options.doublePage && options.rightToLeft
+    val natural = options.doublePage && sort.field == BrowserSortField.Name
+    var naturalOrder by remember(images, sort) { mutableStateOf<List<FileItem>?>(null) }
+    LaunchedEffect(images, sort, natural) {
+        if (natural && naturalOrder == null) {
+            naturalOrder = withContext(Dispatchers.Default) {
+                val compare = compareBy<FileItem, String>(ComicNameOrder) { it.name }
+                images.sortedWith(if (sort.direction == SortDirection.Descending) compare.reversed() else compare)
+            }
+        }
+    }
+    val ordered = if (natural) naturalOrder ?: images else images
+    val selectedIndex = remember(ordered, selectedPath) { ordered.indexOfFirst { it.handle.path == selectedPath } }
+    if (selectedIndex < 0) return
+    val pairFromIndex = remember(ordered, options.pairFromPath) {
+        options.pairFromPath?.let { path -> ordered.indexOfFirst { it.handle.path == path } } ?: -1
+    }
+    val source = state.image?.source
+    val sorting = natural && naturalOrder == null
+    val pager = remember(ordered, source, options.doublePage, options.firstPageAlone, pairFromIndex, sorting) {
+        if (!options.doublePage || sorting || source == null) null
+        else ImageSpreads(ordered.size, options.firstPageAlone, pairFromIndex) { ImageHeaders.aspect(source, ordered[it]) }
+    }
+    var resolved by remember(pager, selectedIndex) { mutableStateOf(pager?.cached(selectedIndex)) }
+    val spread = resolved ?: ImageSpread(selectedIndex)
+    val ready = !sorting && (state.imageOptions != null || source == null) && (pager == null || resolved != null)
+    LaunchedEffect(pager, selectedIndex) {
+        if (pager == null) return@LaunchedEffect
+        val current = pager.resolve(selectedIndex)
+        resolved = current
+        delay(180)
+        for (distance in 1..2) {
+            pager.preload(current.last + distance)
+            pager.preload(current.first - distance)
+        }
+    }
+    val stage = remember(ordered, spread) { ImageStageState() }
     var controlsVisible by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val imageRequest = remember(context, state.image, retryAttempt) {
-        state.image?.let {
-            ImageRequest.Builder(context)
-                .data(it)
-                .memoryCachePolicy(CachePolicy.DISABLED)
-                .allowHardware(false)
-                .build()
+    var toolbarFocused by remember { mutableStateOf(false) }
+    var pendingTurn by remember(selectedPath) { mutableStateOf<Boolean?>(null) }
+    fun turn(forward: Boolean) {
+        if (!ready) {
+            pendingTurn = forward
+        } else if (options.doublePage) {
+            ordered.getOrNull(spread.target(forward))?.let(onSelect)
+        } else if (forward) onNext() else onPrevious()
+    }
+    LaunchedEffect(ready, controlsVisible) {
+        if (controlsVisible) pendingTurn = null
+        if (ready) {
+            pendingTurn?.let(::turn)
+            pendingTurn = null
         }
     }
-    val viewerFocusRequester = remember { FocusRequester() }
-    val selectedFilmFocusRequester = remember(selectedPath) { FocusRequester() }
-    val imageBackFocus = remember { FocusRequester() }
-    val imageInfoFocus = remember { FocusRequester() }
-    val plugins = enabledPlugins(PluginSurface.Image)
-    val pluginFocus = remember { FocusRequester() }
+    val swipe by rememberUpdatedState<(Boolean) -> Unit> { forward -> turn(forward != rightToLeft) }
+    val viewerFocus = remember { FocusRequester() }
+    val selectedFilmFocus = remember(selectedPath) { FocusRequester() }
+    val modeFocus = remember { FocusRequester() }
     val filmstripState = rememberLazyListState()
-    val selectedFilmIndex = remember(images, selectedPath) { images.indexOfFirst { it.handle.path == selectedPath } }
-    val filmstripFocus = if (selectedFilmIndex >= 0) selectedFilmFocusRequester else FocusRequester.Cancel
-    val placeholder = images.getOrNull(selectedFilmIndex)?.let { thumbnails[MainViewModel.thumbKey(it)] }
-
-    LaunchedEffect(controlsVisible, loadFailed) {
-        if (!controlsVisible && !loadFailed) viewerFocusRequester.requestFocus()
+    LaunchedEffect(controlsVisible, stage.hasFailure) {
+        if (!controlsVisible && !stage.hasFailure) viewerFocus.requestFocus()
     }
-    LaunchedEffect(controlsVisible, selectedFilmIndex) {
-        if (!controlsVisible) return@LaunchedEffect
-        if (selectedFilmIndex < 0) {
-            imageBackFocus.requestFocus()
-        } else if (filmstripState.layoutInfo.visibleItemsInfo.none { it.index == selectedFilmIndex }) {
-            filmstripState.scrollToItem(selectedFilmIndex)
+    // 同屏伙伴和邻页只持有缩略图请求，不进入选中、历史或目录定位流程。
+    LaunchedEffect(ordered, selectedIndex, spread, ready, options.doublePage) {
+        if (!ready) return@LaunchedEffect
+        val held = mutableListOf<FileItem>()
+        try {
+            fun hold(index: Int) {
+                if (index == selectedIndex) return
+                val item = ordered.getOrNull(index) ?: return
+                onThumbnailVisible(item)
+                held += item
+            }
+            if (spread.isPair) hold(if (selectedIndex == spread.first) spread.last else spread.first)
+            delay(120)
+            for (distance in 1..if (options.doublePage) 2 else 1) {
+                hold(spread.last + distance)
+                hold(spread.first - distance)
+            }
+            awaitCancellation()
+        } finally {
+            held.forEach(onThumbnailHidden)
         }
     }
-    DisposableEffect(selectedFilmIndex, images) {
-        val adjacent = listOfNotNull(
-            images.getOrNull(selectedFilmIndex - 1),
-            images.getOrNull(selectedFilmIndex + 1),
-        )
-        adjacent.forEach(onThumbnailVisible)
-        onDispose { adjacent.forEach(onThumbnailHidden) }
-    }
-    LaunchedEffect(controlsVisible, filmstripState, images) {
+    LaunchedEffect(controlsVisible, filmstripState, ordered) {
         if (!controlsVisible) return@LaunchedEffect
         val heldItems = mutableMapOf<String, FileItem>()
         try {
             snapshotFlow { filmstripState.layoutInfo.visibleItemsInfo.map { it.index }.toSet() }
                 .distinctUntilChanged()
                 .collect { visibleIndices ->
-                    val visibleItems = visibleIndices.mapNotNull(images::getOrNull)
+                    val visibleItems = visibleIndices.mapNotNull(ordered::getOrNull)
                     val visibleKeys = visibleItems.mapTo(mutableSetOf()) { MainViewModel.thumbKey(it) }
                     (heldItems.keys - visibleKeys).forEach { key ->
                         heldItems.remove(key)?.let(onThumbnailHidden)
@@ -191,26 +223,32 @@ fun ImageViewer(
         if (showInfoDialog) showInfoDialog = false else controlsVisible = false
     }
     val shortcuts = LocalAppShortcuts.current
+    val reverseKeys = rightToLeft && shortcuts.isDefault(ShortcutAction.ImagePrevious) &&
+        shortcuts.isDefault(ShortcutAction.ImageNext)
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .onShortcutKey(shortcuts.keyCode(ShortcutAction.ImageInfo)) { if (state.image != null) showInfoDialog = true }
-            .focusRequester(viewerFocusRequester)
+            .focusRequester(viewerFocus)
             .onPreviewKeyEvent { event ->
+                if (controlsVisible) return@onPreviewKeyEvent false
                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
-                val keyCode = event.nativeKeyEvent.keyCode
+                val code = event.nativeKeyEvent.keyCode
                 when {
-                    event.type == KeyEventType.KeyUp && isOk && !controlsVisible && !loadFailed -> { controlsVisible = true; true }
-                    event.type == KeyEventType.KeyDown && isOk && !controlsVisible && !loadFailed -> true
-                    event.type == KeyEventType.KeyDown && !controlsVisible && shortcuts.matches(ShortcutAction.ImagePrevious, keyCode) -> {
-                        onPrevious()
+                    isOk && !stage.hasFailure -> {
+                        if (event.type == KeyEventType.KeyUp) controlsVisible = true
                         true
                     }
-                    event.type == KeyEventType.KeyDown && !controlsVisible && shortcuts.matches(ShortcutAction.ImageNext, keyCode) -> {
-                        onNext()
+                    event.type != KeyEventType.KeyDown -> false
+                    shortcuts.matches(ShortcutAction.ImagePrevious, code) -> {
+                        turn(reverseKeys)
                         true
                     }
-                    event.type == KeyEventType.KeyDown && controlsVisible && event.key == Key.Back -> {
-                        controlsVisible = false
+                    shortcuts.matches(ShortcutAction.ImageNext, code) -> {
+                        turn(!reverseKeys)
+                        true
+                    }
+                    event.key == Key.DirectionUp && stage.hasFailure -> {
+                        controlsVisible = true
                         true
                     }
                     else -> false
@@ -218,105 +256,59 @@ fun ImageViewer(
             }
             .focusable(),
     ) {
-        if (!loaded && placeholder != null) {
-            AsyncImage(model = placeholder, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        }
-        if (!loaded && placeholder == null && !loadFailed) ImageLoadingIndicator(Modifier.align(Alignment.Center))
-        if (imageRequest != null) {
-            key(state.image, retryAttempt) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = name,
-                    modifier = Modifier.fillMaxSize().alpha(if (loaded) 1f else 0f),
-                    contentScale = ContentScale.Fit,
-                    onSuccess = { loaded = true },
-                    onError = { loadFailed = true },
-                )
-            }
-        }
-        Box(
-            Modifier.matchParentSize()
-                .horizontalSwipe(onPrevious, onNext)
-                .pointerInput(Unit) { detectTapGestures { controlsVisible = !controlsVisible } }
-                .semantics {
-                    contentDescription = "图片预览，点击显示控制栏，左右滑动切换图片"
-                    onClick {
-                        controlsVisible = !controlsVisible
-                        true
-                    }
-                },
-        )
-        if (loadFailed) {
-            PreviewErrorPanel("图片加载失败", Modifier.align(Alignment.Center), onInfo = { showInfoDialog = true }) {
-                retryAttempt++
-            }
+        if (source != null) {
+            ImageStage(
+                source = source,
+                images = ordered,
+                thumbnails = thumbnails,
+                spread = spread,
+                ready = ready,
+                rightToLeft = rightToLeft,
+                state = stage,
+                controlsVisible = controlsVisible,
+                onInfo = { showInfoDialog = true },
+                modifier = Modifier.horizontalSwipe({ swipe(false) }, { swipe(true) })
+                    .pointerInput(Unit) { detectTapGestures { controlsVisible = !controlsVisible } }
+                    .semantics {
+                        contentDescription = "$name，点击显示控制栏，左右滑动翻页"
+                        onClick {
+                            controlsVisible = !controlsVisible
+                            true
+                        }
+                    },
+            )
         }
         PreviewControlsVisibility(visible = controlsVisible) {
+            var returnToFilm by remember(ordered, selectedPath) { mutableStateOf(selectedFilmFocus) }
+            LaunchedEffect(ordered, selectedIndex, controlsVisible) {
+                if (!controlsVisible) return@LaunchedEffect
+                if (filmstripState.layoutInfo.visibleItemsInfo.none { it.index == selectedIndex }) {
+                    filmstripState.scrollToItem(selectedIndex)
+                }
+                snapshotFlow { filmstripState.layoutInfo.visibleItemsInfo.any { it.index == selectedIndex } }.first { it }
+                if (!toolbarFocused) selectedFilmFocus.requestFocus()
+            }
             Column(Modifier.fillMaxSize()) {
-                // 电影级顶部渐隐暗幕，彻底取消长条框套按钮
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.78f),
-                                1f to Color.Transparent,
-                            ),
-                        )
-                        .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TvActionButton(
-                        icon = TvIcons.ArrowLeft,
-                        label = "返回",
-                        onClick = onBack,
-                        contentDescription = "返回",
-                        modifier = Modifier.focusRequester(imageBackFocus).focusProperties {
-                            left = FocusRequester.Cancel
-                            right = imageInfoFocus
-                            up = FocusRequester.Cancel
-                            down = filmstripFocus
-                        },
+                if (state.image != null) {
+                    ImageToolbar(
+                        image = state.image,
+                        spread = spread,
+                        count = ordered.size,
+                        options = options,
+                        pairFromIndex = pairFromIndex,
+                        modeFocus = modeFocus,
+                        filmstripFocus = returnToFilm,
+                        onFocus = { toolbarFocused = it },
+                        onReadingOptionsChange = onReadingOptionsChange,
+                        onInfo = { showInfoDialog = true },
+                        onBack = onBack,
                     )
-                    Spacer(Modifier.width(TvSpacing.lg))
-                    Text(
-                        text = name,
-                        modifier = Modifier.weight(1f),
-                        color = TvColors.TextPrimary,
-                        style = TvType.sectionTitle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.width(TvSpacing.md))
-                    TvChip("${selectedFilmIndex + 1} / ${images.size}")
-                    Spacer(Modifier.width(TvSpacing.md))
-                    TvActionButton(
-                        icon = TvIcons.Info,
-                        label = "信息",
-                        onClick = { showInfoDialog = true },
-                        modifier = Modifier.focusRequester(imageInfoFocus).focusProperties {
-                            left = imageBackFocus
-                            right = if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus
-                            up = FocusRequester.Cancel
-                            down = filmstripFocus
-                        },
-                    )
-                    PluginActions(plugins, PluginSurface.Image, name, selectedPath,
-                        Modifier.padding(start = TvSpacing.sm).focusRequester(pluginFocus).focusProperties { left = imageInfoFocus; down = filmstripFocus },
-                        media = state.image?.let { StreamingMedia(it.source, it.item) })
                 }
                 Spacer(Modifier.weight(1f))
-                // 底部渐隐暗幕直接托举圆角缩略图胶卷，无多余外层边框
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.86f),
-                            ),
-                        )
-                        .padding(top = TvSpacing.md, bottom = TvSpacing.md),
+                    Modifier.fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .86f))))
+                        .padding(vertical = TvSpacing.md),
                 ) {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth().height(FilmstripHeight),
@@ -324,14 +316,19 @@ fun ImageViewer(
                         contentPadding = PaddingValues(horizontal = TvSpacing.xl, vertical = TvSpacing.sm),
                         horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
                     ) {
-                        items(images, key = { it.handle.sourceKey + it.handle.path }) { item ->
+                        itemsIndexed(ordered, key = { _, item -> item.handle.sourceKey + item.handle.path }) { index, item ->
+                            val selected = index == selectedIndex
+                            val filmFocus = if (selected) selectedFilmFocus else remember { FocusRequester() }
                             ImageFilmstripItem(
                                 item = item,
                                 thumbnail = thumbnails[MainViewModel.thumbKey(item)],
-                                selected = item.handle.path == selectedPath,
-                                focusRequester = if (item.handle.path == selectedPath) selectedFilmFocusRequester else null,
-                                infoFocus = imageInfoFocus,
-                                onSelect = { onSelect(item) },
+                                selected = selected,
+                                partner = !selected && index in spread.first..spread.last,
+                                number = if (options.doublePage) index + 1 else null,
+                                focusRequester = filmFocus,
+                                onFocused = { returnToFilm = filmFocus },
+                                toolbarFocus = if (state.image != null) modeFocus else FocusRequester.Cancel,
+                                onSelect = { if (!selected) onSelect(item) },
                             )
                         }
                     }
@@ -340,14 +337,11 @@ fun ImageViewer(
         }
     }
     if (showInfoDialog) {
-        val currentItem = images.firstOrNull { it.handle.path == selectedPath }
-        if (currentItem != null) {
-            FileInfoDialog(
-                visible = true,
-                info = FileInfoBuilder.build(item = currentItem),
-                onDismissRequest = { showInfoDialog = false },
-            )
-        }
+        FileInfoDialog(
+            visible = true,
+            info = FileInfoBuilder.build(item = ordered[selectedIndex]),
+            onDismissRequest = { showInfoDialog = false },
+        )
     }
 }
 
@@ -356,12 +350,19 @@ private fun ImageFilmstripItem(
     item: FileItem,
     thumbnail: java.io.File?,
     selected: Boolean,
-    focusRequester: FocusRequester?,
-    infoFocus: FocusRequester,
+    partner: Boolean,
+    number: Int?,
+    focusRequester: FocusRequester,
+    onFocused: () -> Unit,
+    toolbarFocus: FocusRequester,
     onSelect: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focusRequester) { focusRequester?.requestFocus() }
+    val label = when {
+        selected -> "当前"
+        partner -> "同屏"
+        else -> null
+    }
     Box(
         Modifier
             .width(FilmstripItemWidth)
@@ -371,19 +372,22 @@ private fun ImageFilmstripItem(
                 focused = focused,
                 style = TvFocusStyle.OpticalFrame,
                 idleTint = TvColors.Surface,
-                idleRimColor = if (selected) TvColors.Accent else TvColors.OutlineVariant,
-                idleRimWidth = if (selected) 1.5.dp else 0.75.dp,
+                idleRimColor = if (selected || partner) TvColors.Accent else TvColors.OutlineVariant,
+                idleRimWidth = if (selected || partner) 1.5.dp else 0.75.dp,
                 scaleOnFocus = 1.07f,
                 focusFrameWidth = 2.dp,
                 elevationShadow = true,
             )
             .clip(TvControlShape)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .focusProperties { up = infoFocus }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .focusRequester(focusRequester)
+            .focusProperties { up = toolbarFocus }
             .focusable()
             .tvClickable(onClick = onSelect)
-            .semantics { contentDescription = item.name },
+            .semantics { contentDescription = listOfNotNull(item.name, label).joinToString("，") },
         contentAlignment = Alignment.Center,
     ) {
         if (thumbnail != null) {
@@ -410,17 +414,17 @@ private fun ImageFilmstripItem(
                 modifier = Modifier.size(FilmstripFallbackIconSize),
             )
         }
-        if (selected) {
+        if (label != null || number != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(6.dp)
+                    .padding(TvSpacing.xs)
                     .background(Color.Black.copy(alpha = 0.65f), TvPillShape)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .padding(horizontal = TvSpacing.sm, vertical = 2.dp),
             ) {
                 Text(
-                    text = "当前",
-                    color = TvColors.Accent,
+                    text = listOfNotNull(number?.toString(), label).joinToString(" "),
+                    color = if (label != null) TvColors.Accent else TvColors.TextPrimary,
                     fontSize = 12.sp,
                 )
             }

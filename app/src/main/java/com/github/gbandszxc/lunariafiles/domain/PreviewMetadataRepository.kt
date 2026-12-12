@@ -1,11 +1,8 @@
 package com.github.gbandszxc.lunariafiles.domain
 
-import android.graphics.BitmapFactory
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.FileSource
-import com.github.gbandszxc.lunariafiles.data.RandomAccessReader
-import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -31,47 +28,13 @@ class PreviewMetadataRepository {
         return if (length <= 0) ByteArray(0) else source.readRange(item.handle.path, 0, length)
     }
 
-    private suspend fun readUpTo(reader: RandomAccessReader, offset: Long, maxBytes: Int): ByteArray {
-        if (maxBytes <= 0) return ByteArray(0)
-        var currentOffset = offset
-        var remaining = maxBytes
-        val out = ByteArrayOutputStream(minOf(maxBytes, IMAGE_INITIAL_PROBE_BYTES))
-        while (remaining > 0) {
-            val chunk = reader.readAt(currentOffset, remaining)
-            if (chunk.isEmpty()) break
-            out.write(chunk)
-            currentOffset += chunk.size
-            remaining -= chunk.size
-        }
-        return out.toByteArray()
-    }
-
     private suspend fun imageMetadata(source: FileSource, item: FileItem): PreviewMetadata {
-        val maxProbe = item.size?.coerceAtMost(IMAGE_PREFIX_BYTES.toLong())?.toInt() ?: IMAGE_PREFIX_BYTES
-        if (maxProbe <= 0) return PreviewMetadata()
-        val initialLength = minOf(maxProbe, IMAGE_INITIAL_PROBE_BYTES)
-        return source.openRandomAccess(item.handle.path, item.size).use { reader ->
-            val initial = readUpTo(reader, 0L, initialLength)
-            if (initial.isEmpty()) return@use PreviewMetadata()
-            var options = decodeImageBounds(initial)
-            if ((options.outWidth <= 0 || options.outHeight <= 0) &&
-                initial.size == initialLength &&
-                maxProbe > initialLength
-            ) {
-                val extra = readUpTo(reader, initial.size.toLong(), maxProbe - initial.size)
-                if (extra.isNotEmpty()) options = decodeImageBounds(initial + extra)
-            }
-            PreviewMetadata(buildList {
-                if (options.outWidth > 0 && options.outHeight > 0) add(PreviewMetadataEntry("分辨率", "${options.outWidth} × ${options.outHeight}"))
-                options.outMimeType?.substringAfterLast('/')?.uppercase(Locale.ROOT)?.let { add(PreviewMetadataEntry("格式", it)) }
-            })
-        }
+        val header = ImageHeaders.read(source, item) ?: return PreviewMetadata()
+        return PreviewMetadata(buildList {
+            add(PreviewMetadataEntry("分辨率", "${header.width} × ${header.height}"))
+            header.mimeType?.substringAfterLast('/')?.uppercase(Locale.ROOT)?.let { add(PreviewMetadataEntry("格式", it)) }
+        })
     }
-
-    private fun decodeImageBounds(bytes: ByteArray): BitmapFactory.Options =
-        BitmapFactory.Options().apply { inJustDecodeBounds = true }.also {
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it)
-        }
 
     private fun audioMetadata(bytes: ByteArray, size: Long?, name: String): PreviewMetadata {
         if (AudioBinaryTags.startsWithAscii(bytes, "fLaC")) return flacMetadata(bytes, size)
@@ -219,8 +182,6 @@ class PreviewMetadataRepository {
     private fun extension(name: String): String = name.substringAfterLast('.', "文件").uppercase(Locale.ROOT)
 
     private companion object {
-        const val IMAGE_INITIAL_PROBE_BYTES = 64 * 1024
-        const val IMAGE_PREFIX_BYTES = 256 * 1024
         const val MEDIA_PROBE_BYTES = 512 * 1024
         val MP4_EXTENSIONS = setOf("mp4", "m4v", "mov")
         val MP3_MPEG1_LAYER3_BITRATES = arrayOf<Long?>(null, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, null)
