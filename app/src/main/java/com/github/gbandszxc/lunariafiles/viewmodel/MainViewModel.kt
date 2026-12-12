@@ -21,6 +21,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsReposit
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.ReadingRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingOptions
@@ -114,8 +115,7 @@ data class PreviewState(
     val file: File? = null,
     val image: ImageModel? = null,
     val imageOptions: ImageReadingOptions? = null,
-    val text: String = "",
-    val truncated: Boolean = false,
+    val reader: ReaderController? = null,
     val media: StreamingMedia? = null,
     val timedText: List<TimedTextCue> = emptyList(),
     val videoSubtitle: LoadedVideoSubtitle? = null,
@@ -370,6 +370,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val playbackSettings = PlaybackSettingsRepository(app)
     private val navigation = BrowserNavigationRepository(app)
     private val history = FileOpenHistoryRepository(app)
+    private val reading = ReadingRepository(app)
     private val videoPositions = VideoPlaybackPositionRepository(app)
     private val imageReading = ImageReadingRepository(app)
     private val videoPositionMutex = Mutex()
@@ -1210,21 +1211,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val handle = item.handle
         val source = sources[handle.sourceKey] ?: return showError("文件源不存在")
         val screen = Screen.TextPreview(handle.sourceKey, handle.path, item.name)
+        val media = StreamingMedia(source, item)
+        val reader = ReaderController(media, reading)
         previewJob?.cancel()
-        _state.update { it.copy(screen = screen, preview = PreviewState(loading = true)) }
+        _state.update { it.copy(screen = screen, preview = PreviewState(reader = reader, media = media)) }
         previewJob = viewModelScope.launch {
-            try {
-                val bytes = source.readPrefix(handle.path, 1024 * 1024 + 1)
-                val preview = PreviewState(text = bytes.take(1024 * 1024).toByteArray().toString(Charsets.UTF_8),
-                    truncated = bytes.size > 1024 * 1024, media = StreamingMedia(source, item))
-                if (_state.value.screen == screen) {
-                    _state.update { it.copy(preview = preview) }
-                    recordFileOpen(item, source.title)
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                if (_state.value.screen == screen) _state.update { it.copy(preview = PreviewState(error = readable(error))) }
+            reader.run {
+                if (_state.value.preview.reader === reader) recordFileOpen(item, source.title)
             }
         }
     }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,17 +30,22 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.LocalFileSource
+import com.github.gbandszxc.lunariafiles.data.ReadingState
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.persistence.AppDatabase
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutSettingsRepository
+import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.ui.components.onTvMenuKey
 import com.github.gbandszxc.lunariafiles.ui.preview.ImageViewer
 import com.github.gbandszxc.lunariafiles.ui.preview.TextPreview
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
+import com.github.gbandszxc.lunariafiles.viewmodel.ReaderController
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -160,6 +167,10 @@ class ShortcutSettingsTest {
         )
         val longText = List(120) { index -> "Line ${index + 1}" }.joinToString("\n")
 
+        val cacheDir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val notes = File.createTempFile("notes", ".txt", cacheDir).apply { writeText(longText) }
+        val item = FileItem(notes.name, FileHandle("local", SourceKind.Local, notes.name), FileKind.Text, notes.length(), null)
+        val reader = ReaderController(StreamingMedia(LocalFileSource(cacheDir), item), { ReadingState() }, {})
         composeRule.setContent {
             TvTheme {
                 CompositionLocalProvider(LocalAppShortcuts provides bindings) {
@@ -178,9 +189,16 @@ class ShortcutSettingsTest {
                             onBack = {},
                         )
                     } else {
+                        LaunchedEffect(reader) {
+                            try {
+                                reader.run {}
+                            } finally {
+                                notes.delete()
+                            }
+                        }
                         TextPreview(
                             name = "notes.txt",
-                            state = PreviewState(text = longText),
+                            state = PreviewState(reader = reader, media = reader.media),
                             onBack = {},
                         )
                     }
@@ -209,6 +227,9 @@ class ShortcutSettingsTest {
         composeRule.runOnUiThread {
             bindings = ShortcutBindings.Default
             screen = "text"
+        }
+        composeRule.waitUntil(5000) {
+            composeRule.onAllNodesWithText("1 / ", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("1 / ", substring = true).assertIsDisplayed()

@@ -1,30 +1,33 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,28 +35,25 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.github.gbandszxc.lunariafiles.data.FileHandle
-import com.github.gbandszxc.lunariafiles.data.FileItem
-import com.github.gbandszxc.lunariafiles.data.FileKind
-import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.data.CodeLanguage
+import com.github.gbandszxc.lunariafiles.data.ReadingMode
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
-import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
-import com.github.gbandszxc.lunariafiles.domain.FileProperty
 import com.github.gbandszxc.lunariafiles.plugins.PluginActions
 import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
 import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
-import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
+import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
+import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvFocusStyle
@@ -67,261 +67,303 @@ import com.github.gbandszxc.lunariafiles.ui.theme.tvBackdrop
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLuminousFocus
 import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
-
-private const val DefaultTextLinesPerPage = 14
+import com.github.gbandszxc.lunariafiles.viewmodel.ReaderController
+import com.github.gbandszxc.lunariafiles.viewmodel.ReaderState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
+    val controller = state.reader ?: return
+    key(controller) {
+        val reader by controller.state.collectAsState()
+        val body = remember { FocusRequester() }
+        val toolbar = remember { List(8) { FocusRequester() } }
+        var dialog by remember { mutableStateOf<ReaderDialog?>(null) }
+        val shortcuts = LocalAppShortcuts.current
+        val section = reader.section
+        val mode = reader.mode
+        val language = reader.language
+        val content = if (section == null) null else key(section, mode, language) {
+            val result by produceState<ReaderContent?>(null) {
+                value = withContext(Dispatchers.Default) { readerContent(section, mode, language) }
+            }
+            result
+        }
+        val ready = content != null && reader.error == null
+        LaunchedEffect(ready, dialog) {
+            if (ready && dialog == null) {
+                // 等 BoxWithConstraints 首次测量并挂载正文焦点后再接收方向键。
+                withFrameNanos { }
+                body.requestFocus()
+            }
+        }
+        Column(
+            Modifier.fillMaxSize().tvBackdrop()
+                .onShortcutKey(shortcuts.keyCode(ShortcutAction.TextInfo)) { dialog = ReaderDialog.Info }
+                .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.md),
+        ) {
+            ReaderToolbar(name, reader, controller, toolbar, body, onBack) { dialog = it }
+            Spacer(Modifier.height(TvSpacing.md))
+            when {
+                reader.error != null -> {
+                    BackHandler(enabled = section != null) { controller.keepReading() }
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        PreviewErrorPanel(reader.error.orEmpty(), onRetry = controller::retry,
+                            onInfo = { dialog = ReaderDialog.Info })
+                    }
+                }
+                content == null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TvSpinner(size = PreviewSpinnerSize)
+                }
+                else -> ReaderViewport(
+                    reader, controller, content, body, toolbar[1],
+                    Modifier.weight(1f).fillMaxWidth(),
+                )
+            }
+        }
+        dialog?.let { ReaderDialogs(it, reader, controller) { dialog = null } }
+    }
+}
+
+private data class ReaderAction(
+    val icon: ImageVector,
+    val label: String,
+    val selected: Boolean = false,
+    val showLabel: Boolean = false,
+    val click: () -> Unit,
+)
+
+@Composable
+private fun ReaderToolbar(
+    name: String,
+    reader: ReaderState,
+    controller: ReaderController,
+    buttons: List<FocusRequester>,
+    body: FocusRequester,
+    onBack: () -> Unit,
+    open: (ReaderDialog) -> Unit,
+) {
     val plugins = enabledPlugins(PluginSurface.Text)
     val pluginFocus = remember { FocusRequester() }
-    var page by remember(state.text) { mutableIntStateOf(0) }
-    var linesPerPage by remember(state.text) { mutableIntStateOf(DefaultTextLinesPerPage) }
-    val pages = remember(state.text, linesPerPage) { textPages(state.text, linesPerPage) }
-    val currentPage = page.coerceIn(0, pages.lastIndex)
-    LaunchedEffect(pages.size) { page = page.coerceIn(0, pages.lastIndex) }
-    val latestPage by rememberUpdatedState(currentPage)
-    val latestPages by rememberUpdatedState(pages)
-    val pageFocus = remember { FocusRequester() }
-    val textBackFocus = remember { FocusRequester() }
-    val prevPageFocus = remember { FocusRequester() }
-    val nextPageFocus = remember { FocusRequester() }
-    var bodyFocused by remember { mutableStateOf(false) }
-    var showInfoDialog by remember { mutableStateOf(false) }
-    val textInfoFocus = remember { FocusRequester() }
-    val shortcuts = LocalAppShortcuts.current
-    BackHandler(enabled = showInfoDialog) { showInfoDialog = false }
-    LaunchedEffect(state.loading, state.error) {
-        if (state.loading) return@LaunchedEffect
-        if (state.error != null) textBackFocus.requestFocus() else pageFocus.requestFocus()
+    val options = reader.options
+    val actions = buildList {
+        add(ReaderAction(TvIcons.ArrowLeft, "返回", click = onBack))
+        val label = if (options.mode == ReadingMode.Auto) "自动 / ${reader.mode.label}" else reader.mode.label
+        add(ReaderAction(TvIcons.FileText, label, showLabel = true) { open(ReaderDialog.Mode) })
+        when (reader.mode) {
+            ReadingMode.Novel -> {
+                add(ReaderAction(TvIcons.List, "目录") { open(ReaderDialog.Chapters) })
+                add(ReaderAction(TvIcons.Settings, "排版") { open(ReaderDialog.Typography) })
+            }
+            ReadingMode.Code -> {
+                val language = reader.language.takeUnless { it == CodeLanguage.Auto }?.label ?: "选择语言"
+                add(ReaderAction(TvIcons.File, language, showLabel = true) { open(ReaderDialog.Language) })
+                add(ReaderAction(TvIcons.WrapText, "自动换行", selected = options.wrapCode) {
+                    controller.setOptions(options.copy(wrapCode = !options.wrapCode))
+                })
+            }
+            else -> add(ReaderAction(TvIcons.List, "显示行号", selected = options.showLineNumbers) {
+                controller.setOptions(options.copy(showLineNumbers = !options.showLineNumbers))
+            })
+        }
+        if (controller.supportsEncoding) {
+            add(ReaderAction(TvIcons.Keyboard, "编码") { open(ReaderDialog.Encoding) })
+        }
+        add(ReaderAction(TvIcons.Info, "信息") { open(ReaderDialog.Info) })
     }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .onShortcutKey(shortcuts.keyCode(ShortcutAction.TextInfo)) { showInfoDialog = true }
-            .tvBackdrop()
-            .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.md),
+    Row(
+        Modifier.fillMaxWidth().height(TvSizes.toolbar),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
-        // 无外框悬浮顶栏
-        Row(
-            Modifier.fillMaxWidth().height(TvSizes.toolbar),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        actions.forEachIndexed { index, action ->
+            if (index == 1) {
+                Text(
+                    name, modifier = Modifier.weight(1f).padding(horizontal = TvSpacing.sm),
+                    color = TvColors.TextPrimary, style = TvType.sectionTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             TvActionButton(
-                icon = TvIcons.ArrowLeft,
-                label = "返回",
-                onClick = onBack,
-                contentDescription = "返回",
-                modifier = Modifier.focusRequester(textBackFocus).focusProperties {
-                    right = textInfoFocus
+                icon = action.icon,
+                label = action.label,
+                onClick = action.click,
+                selected = action.selected,
+                labelMode = if (action.showLabel) TvLabelMode.Always else TvLabelMode.OnFocus,
+                modifier = Modifier.focusRequester(buttons[index]).focusProperties {
+                    up = FocusRequester.Cancel
+                    down = if (reader.section != null && reader.error == null) body else FocusRequester.Default
+                    left = buttons.getOrNull(index - 1) ?: FocusRequester.Cancel
+                    right = when {
+                        index < actions.lastIndex -> buttons[index + 1]
+                        plugins.isNotEmpty() -> pluginFocus
+                        else -> FocusRequester.Cancel
+                    }
                 },
             )
-            Spacer(Modifier.width(TvSpacing.lg))
-            Text(
-                text = name,
-                modifier = Modifier.weight(1f),
-                color = TvColors.TextPrimary,
-                style = TvType.sectionTitle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(TvSpacing.md))
-            AutoWrapHint()
-            Spacer(Modifier.width(TvSpacing.md))
-            TvActionButton(
-                icon = TvIcons.Info,
-                label = "信息",
-                onClick = { showInfoDialog = true },
-                modifier = Modifier.focusRequester(textInfoFocus).focusProperties {
-                    left = textBackFocus
-                    right = if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus
-                },
-            )
-            PluginActions(plugins, PluginSurface.Text, name, state.media?.item?.handle?.path.orEmpty(),
-                Modifier.padding(start = TvSpacing.sm).focusRequester(pluginFocus).focusProperties { left = textInfoFocus; down = pageFocus }, media = state.media)
         }
-        when {
-            state.loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TvSpinner(size = PreviewSpinnerSize)
-            }
-            state.error != null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                PreviewErrorPanel(state.error)
-            }
-            else -> Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(top = TvSpacing.md)
-                    .focusRequester(pageFocus)
-                    .onFocusChanged { bodyFocused = it.isFocused }
-                    .focusProperties { up = textBackFocus; down = prevPageFocus }
-                    .focusable()
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        if (!bodyFocused) return@onPreviewKeyEvent false
-                        val keyCode = event.nativeKeyEvent.keyCode
-                        when {
-                            shortcuts.matches(ShortcutAction.TextPageUp, keyCode) -> { page = (currentPage - 1).coerceAtLeast(0); true }
-                            shortcuts.matches(ShortcutAction.TextPageDown, keyCode) -> { page = (currentPage + 1).coerceAtMost(pages.lastIndex); true }
-                            else -> false
-                        }
-                    }
-                    .horizontalSwipe(
-                        onPrevious = { page = (latestPage - 1).coerceAtLeast(0) },
-                        onNext = { page = (latestPage + 1).coerceAtMost(latestPages.lastIndex) },
-                    ),
-            ) {
-                if (state.truncated) {
-                    Text(
-                        text = "仅显示前 1MB",
-                        color = TvColors.Accent,
-                        style = TvType.meta,
-                    )
-                    Spacer(Modifier.height(TvSpacing.sm))
-                }
-                BoxWithConstraints(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .tvLuminousFocus(
-                            shape = TvPanelShape,
-                            focused = bodyFocused,
-                            style = TvFocusStyle.OpticalFrame,
-                            idleTint = TvColors.GlassPanel,
-                            idleRimColor = TvColors.OutlineVariant,
-                            idleRimWidth = 0.75.dp,
-                            scaleOnFocus = 1f,
-                            focusFrameWidth = 1.25.dp,
-                            focusRingAlpha = 0.45f,
-                            glowAlphaMultiplier = 0.25f,
-                            elevationShadow = true,
-                        )
-                        .clip(TvPanelShape)
-                        .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
-                ) {
-                    val lineHeightDp = with(LocalDensity.current) { TvType.body.lineHeight.toDp() }
-                    val computedLinesPerPage = (maxHeight / lineHeightDp).toInt().coerceIn(6, 30)
-                    SideEffect {
-                        if (computedLinesPerPage != linesPerPage) linesPerPage = computedLinesPerPage
-                    }
-                    Column(Modifier.fillMaxSize()) {
-                        pages[currentPage].forEach { line ->
-                            Row(Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = "${line.number}",
-                                    modifier = Modifier.width(48.dp),
-                                    color = TvColors.TextMuted,
-                                    style = TvType.body,
-                                )
-                                Text(
-                                    text = line.text.ifEmpty { " " },
-                                    modifier = Modifier.weight(1f),
-                                    color = TvColors.TextPrimary,
-                                    style = TvType.body,
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(TvSpacing.md))
-                // 右下角精致悬浮翻页胶囊，取代整行空旷带框长条
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    Row(
-                        Modifier
-                            .tvLiquidGlass(TvPillShape, TvColors.GlassOverlay, elevationShadow = true)
-                            .padding(horizontal = TvSpacing.sm, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
-                    ) {
-                        TvActionButton(
-                            icon = TvIcons.ChevronLeft,
-                            label = "上一页",
-                            onClick = { page = (currentPage - 1).coerceAtLeast(0) },
-                            enabled = currentPage > 0,
-                            compact = true,
-                            modifier = Modifier.focusRequester(prevPageFocus).focusProperties {
-                                up = textBackFocus
-                                down = FocusRequester.Cancel
-                                left = FocusRequester.Cancel
-                                right = nextPageFocus
-                            },
-                        )
-                        Text(
-                            text = "${currentPage + 1} / ${pages.size}",
-                            color = TvColors.TextSecondary,
-                            style = TvType.meta,
-                            modifier = Modifier.padding(horizontal = TvSpacing.xs),
-                        )
-                        TvActionButton(
-                            icon = TvIcons.ChevronRight,
-                            label = "下一页",
-                            onClick = { page = (currentPage + 1).coerceAtMost(pages.lastIndex) },
-                            enabled = currentPage < pages.lastIndex,
-                            compact = true,
-                            modifier = Modifier.focusRequester(nextPageFocus).focusProperties {
-                                up = textBackFocus
-                                down = FocusRequester.Cancel
-                                left = prevPageFocus
-                                right = FocusRequester.Cancel
-                            },
-                        )
-                    }
-                }
-            }
-        }
-    }
-    if (showInfoDialog) {
-        val bytes = state.text.toByteArray(Charsets.UTF_8).size.toLong()
-        val textItem = FileItem(
-            name = name,
-            handle = FileHandle("", SourceKind.Local, name),
-            kind = FileKind.Text,
-            size = bytes,
-            modifiedAtMillis = null,
-        )
-        val textLines = state.text.lines().size
-        val textChars = state.text.length
-        val extraProps = listOf(
-            FileProperty("行数", "$textLines 行"),
-            FileProperty("字数", "$textChars 字"),
-            FileProperty("编码", "UTF-8"),
-        )
-        FileInfoDialog(
-            visible = true,
-            info = FileInfoBuilder.build(
-                item = textItem,
-                extraMediaProperties = extraProps,
-            ),
-            onDismissRequest = { showInfoDialog = false },
+        PluginActions(
+            plugins, PluginSurface.Text, name, controller.media.item.handle.path,
+            Modifier.focusRequester(pluginFocus).focusProperties {
+                left = buttons[actions.lastIndex]
+                down = if (reader.section != null && reader.error == null) body else FocusRequester.Default
+            },
+            media = controller.media,
         )
     }
 }
 
 @Composable
-private fun AutoWrapHint() {
-    Row(
-        modifier = Modifier
-            .tvLiquidGlass(TvPillShape, TvColors.GlassItem, drawRim = false)
-            .padding(horizontal = TvSpacing.md, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TvSpacing.xs),
-    ) {
-        Icon(
-            imageVector = TvIcons.WrapText,
-            contentDescription = null,
-            tint = TvColors.TextSecondary,
-            modifier = Modifier.size(18.dp),
-        )
-        Text(
-            text = "自动换行",
-            color = TvColors.TextSecondary,
-            style = TvType.caption,
-            maxLines = 1,
-        )
+private fun ReaderViewport(
+    reader: ReaderState,
+    controller: ReaderController,
+    content: ReaderContent,
+    body: FocusRequester,
+    top: FocusRequester,
+    modifier: Modifier,
+) {
+    val section = reader.section ?: return
+    val shortcuts = LocalAppShortcuts.current
+    val density = LocalDensity.current
+    val prevFocus = remember { FocusRequester() }
+    val nextFocus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val fraction = if (reader.mode == ReadingMode.Novel) reader.options.widthPercent / 100f else 1f
+    BoxWithConstraints(modifier) {
+        val width = with(density) { ((constraints.maxWidth - 2 * TvSpacing.lg.roundToPx()) * fraction).toInt().coerceAtLeast(1) }
+        val height = with(density) {
+            (constraints.maxHeight - 2 * TvSpacing.md.roundToPx() - TvSpacing.sm.roundToPx() - TvSizes.toolbar.roundToPx())
+                .coerceAtLeast(1)
+        }
+        val frame = rememberPageLayout(content, reader, width, height)
+        val hasPrev = frame.previousOffset != null || section.previous != null
+        val hasNext = frame.nextOffset != null || section.next != null
+        val previous: () -> Unit = {
+            if (!reader.loading) {
+                frame.previousOffset?.let(controller::moveTo)
+                    ?: section.previous?.let { controller.changeSection(it, end = true) }
+            }
+        }
+        val next: () -> Unit = {
+            if (!reader.loading) {
+                frame.nextOffset?.let(controller::moveTo) ?: section.next?.let { controller.changeSection(it) }
+            }
+        }
+        val prevAction by rememberUpdatedState(previous)
+        val nextAction by rememberUpdatedState(next)
+        var pan by remember(content, frame.page.start, frame.panLimit) { mutableFloatStateOf(0f) }
+        var panning by remember(content, frame.page.start, frame.panLimit) { mutableStateOf(false) }
+        val canPan = frame.panLimit > 0f
+        BackHandler(enabled = panning) { panning = false }
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
+            Box(
+                Modifier.weight(1f).fillMaxWidth()
+                    .tvLuminousFocus(
+                        shape = TvPanelShape, focused = focused, style = TvFocusStyle.OpticalFrame,
+                        idleTint = TvColors.GlassPanel, scaleOnFocus = 1f,
+                        focusFrameWidth = 1.dp, focusRingAlpha = if (panning) 1f else 0.38f,
+                    )
+                    .clip(TvPanelShape)
+                    .focusRequester(body)
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        if (!it.isFocused) panning = false
+                    }
+                    .focusProperties {
+                        up = top
+                        down = if (hasPrev && !hasNext) prevFocus else nextFocus
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    }
+                    .onPreviewKeyEvent { event ->
+                        if (!focused || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val code = event.nativeKeyEvent.keyCode
+                        when {
+                            panning && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) -> {
+                                val direction = if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                                pan = (pan + direction * width * 0.7f).coerceIn(0f, frame.panLimit)
+                                true
+                            }
+                            shortcuts.matches(ShortcutAction.TextPageUp, code) -> { previous(); true }
+                            shortcuts.matches(ShortcutAction.TextPageDown, code) -> { next(); true }
+                            else -> false
+                        }
+                    }
+                    .focusable()
+                    .then(if (canPan) Modifier.tvClickable(onClick = { panning = !panning }) else Modifier)
+                    .then(if (panning) Modifier.pointerInput(frame.panLimit) {
+                        detectHorizontalDragGestures { change, amount ->
+                            change.consume()
+                            pan = (pan - amount).coerceIn(0f, frame.panLimit)
+                        }
+                    } else Modifier.horizontalSwipe(onPrevious = { prevAction() }, onNext = { nextAction() }))
+                    .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.md),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight()) {
+                    ReaderPageCanvas(content, frame, pan, controller)
+                }
+                if (reader.loading) TvSpinner(size = PreviewSpinnerSize)
+            }
+            val text = when {
+                panning -> "左右键横向移动 · 返回退出横移"
+                canPan -> "确认进入横移 · 左右键翻页"
+                reader.catalog.warning != null -> reader.catalog.warning
+                reader.mode == ReadingMode.Novel -> reader.catalog.chapters.getOrNull(reader.currentChapter)?.title
+                    ?: if (reader.catalog.indexing) "正在查找章节" else reader.info?.title.orEmpty()
+                reader.mode == ReadingMode.Code -> if (reader.options.wrapCode) "自动换行" else "保留原行"
+                reader.catalog.chapters.size >= 2 -> "检测到章节，可切换至小说模式"
+                else -> reader.info?.encoding?.label.orEmpty()
+            }
+            val progress = section.progress(frame.page.start, content.text.length)
+            val counter = when {
+                reader.mode == ReadingMode.Code -> {
+                    val end = frame.lines[frame.page.rows.last].sourceLine
+                    if (frame.line == end) "第 $end 行" else "${frame.line} – $end 行"
+                }
+                section.next == null && section.previous == null && content.windows.size == 1 -> "${frame.pageIndex + 1} / ${frame.pages.size}"
+                section.extent == 0.0 -> "第 ${frame.line} 行"
+                !hasNext -> "100%"
+                else -> "$progress%"
+            }
+            Row(
+                Modifier.fillMaxWidth().height(TvSizes.toolbar),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+            ) {
+                Text(
+                    text, modifier = Modifier.weight(1f).padding(start = TvSpacing.sm), color = TvColors.TextSecondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = TvType.meta,
+                )
+                Row(
+                    Modifier.tvLiquidGlass(TvPillShape, TvColors.GlassOverlay, elevationShadow = true)
+                        .padding(horizontal = TvSpacing.sm, vertical = TvSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                ) {
+                    TvActionButton(
+                        icon = TvIcons.ChevronLeft, label = "上一页", onClick = previous,
+                        enabled = hasPrev && !reader.loading, compact = true,
+                        modifier = Modifier.focusRequester(prevFocus).focusProperties {
+                            up = body
+                            down = FocusRequester.Cancel
+                            left = FocusRequester.Cancel
+                            right = nextFocus
+                        },
+                    )
+                    Text(counter, color = TvColors.TextSecondary, style = TvType.meta, maxLines = 1)
+                    TvActionButton(
+                        icon = TvIcons.ChevronRight, label = "下一页", onClick = next,
+                        enabled = hasNext && !reader.loading, compact = true,
+                        modifier = Modifier.focusRequester(nextFocus).focusProperties {
+                            up = body
+                            down = FocusRequester.Cancel
+                            left = prevFocus
+                            right = FocusRequester.Cancel
+                        },
+                    )
+                }
+            }
+        }
     }
 }
-
-internal data class NumberedLine(val number: Int, val text: String)
-
-internal fun textPages(text: String, linesPerPage: Int = 14): List<List<NumberedLine>> =
-    text.split('\n').mapIndexed { index, line -> NumberedLine(index + 1, line.trimEnd('\r')) }
-        .chunked(linesPerPage).ifEmpty { listOf(listOf(NumberedLine(1, ""))) }

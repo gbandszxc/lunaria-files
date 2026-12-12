@@ -102,6 +102,7 @@ internal class TextDocument private constructor(
                     language = language,
                     encoding = sample.encoding,
                     canChangeEncoding = true,
+                    sample = prefix.copyOf(minOf(prefix.size, 768)),
                 )
                 return TextDocument(reader, item.size, options.language.takeUnless { it == CodeLanguage.Auto } ?: language,
                     info, sample.skip, prefix)
