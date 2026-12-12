@@ -5,6 +5,7 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.util.Size
 import androidx.annotation.RequiresApi
+import androidx.core.graphics.createBitmap
 import io.github.yuroyami.imagekodec.ColorTarget
 import io.github.yuroyami.imagekodec.ImageInfo
 import io.github.yuroyami.imagekodec.ImageKodec
@@ -148,7 +149,7 @@ internal object PhotoDecoder {
         }
         val fit = target.fit(info.width, info.height)
         val size = if (orientation.swapAxes) fit.swapped() else fit
-        val bitmap = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(size.width, size.height)
         var result: Bitmap? = null
         try {
             val ok = if (avif != null) decodeAvif(encoded, avif, bitmap)
@@ -178,7 +179,7 @@ internal object PhotoDecoder {
         if ((w == output.width && h == output.height) || w.toLong() * h > maxPixels) {
             return AvifDecoder.decode(input, input.capacity(), output, threads)
         }
-        val intermediate = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val intermediate = createBitmap(w, h)
         try {
             return AvifDecoder.decode(input, input.capacity(), intermediate, threads) &&
                 NativePhotoDecoder.reduce(intermediate, output, opaque = !info.alphaPresent)
