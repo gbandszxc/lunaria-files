@@ -40,6 +40,7 @@ internal data class ReaderSection(
     val images: Map<Int, String> = emptyMap(),
     val position: Double = 0.0,
     val extent: Double = 1.0,
+    val resumeResource: String = resource,
 ) {
     fun content(mode: ReadingMode): String = when {
         mode == ReadingMode.Code && markup != null -> markup

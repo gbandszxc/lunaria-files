@@ -44,6 +44,25 @@ class TextDocumentTest {
     }
 
     @Test
+    fun openingSavedBlockNearEndOfLargeRemoteSourceDoesNotScanEarlierChapters() = runBlocking {
+        val input = "/* 说明\n" + "这是一个跨页注释。\n".repeat(70_000) + "*/ val end = true"
+        val bytes = input.toByteArray()
+        val original = DocumentFixture(bytes)
+        val last = TextDocument.open(original.media("data.kt"), ReadingOptions()).use { book ->
+            book.index()
+            book.section(bytes.size.toString())
+        }
+        val remote = DocumentFixture(bytes)
+        TextDocument.open(remote.media("data.kt"), ReadingOptions()).use { book ->
+            val restored = book.section(last.resumeResource)
+            assertEquals(last, restored)
+            assertEquals("*/", restored.syntax.delimiter)
+            assertTrue(remote.read < 140_000L)
+            assertTrue(remote.accesses.none { 1_000_000L in it })
+        }
+    }
+
+    @Test
     fun crlfStraddlingBlockAndAnOversizedLinePreserveContentAndSourceLineNumbers() = runBlocking {
         val prefix = "x".repeat(65535)
         val input = "$prefix\r\n\r\n/*\n" + "a".repeat(80_000) + "\n*/ val name = \"cat\""

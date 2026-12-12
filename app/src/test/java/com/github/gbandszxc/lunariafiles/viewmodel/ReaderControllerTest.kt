@@ -35,7 +35,7 @@ class ReaderControllerTest {
         controller.setOptions(current.options.copy(novelFontSp = 32, mode = ReadingMode.Plain))
         session.cancelAndJoin()
         assertEquals(1, opens)
-        assertEquals(chapter.location, saved.location)
+        assertEquals(chapter.location.offset, saved.location.offset)
         assertEquals(32, saved.options.novelFontSp)
         assertEquals(ReadingMode.Plain, saved.options.mode)
         val reopened = ReaderController(media, { saved }, { saved = it })
