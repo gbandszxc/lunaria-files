@@ -895,7 +895,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 music.open(item, _state.value.browser.items, item.handle.path)
             }
             FileKind.Video -> prepareVideo(item, previewItems(_state.value.browser.items, _state.value.browserSort, item))
-            FileKind.Other -> showError("暂不支持打开此文件类型")
+            FileKind.Other -> _uiMessages.tryEmit("暂不支持打开此文件类型")
         }
     }
 
