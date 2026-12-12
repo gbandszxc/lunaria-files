@@ -48,6 +48,7 @@ data class AudioPlaybackState(
     val sleepTimerEndMs: Long? = null,
     val sleepTimerRemainingMs: Long = 0L,
     val error: String? = null,
+    val favorite: Boolean = false,
 )
 
 data class AudioPlayerActions(
@@ -59,6 +60,12 @@ data class AudioPlayerActions(
     val onStartSleepTimer: (Int) -> Unit,
     val onCancelSleepTimer: () -> Unit,
     val onBack: () -> Unit,
+    val onStopAndExit: () -> Unit = onBack,
+    val onLocate: () -> Unit = onBack,
+    val onToggleFavorite: () -> Unit = {},
+    val onChoosePlaylist: () -> Unit = {},
+    val onOpenLibrary: () -> Unit = {},
+    val onRequestScreenOff: () -> Unit = {},
 )
 
 /**

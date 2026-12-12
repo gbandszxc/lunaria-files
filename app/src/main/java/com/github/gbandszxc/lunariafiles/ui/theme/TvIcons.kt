@@ -98,6 +98,52 @@ object TvIcons {
         )
     }
 
+    val Stop: ImageVector by lazy {
+        tvIcon("TvIcon.Stop", filled("M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"))
+    }
+
+    private const val HeartShape =
+        "M12 21 4.1 13.2A5.9 5.9 0 0 1 12 4.5a5.9 5.9 0 0 1 7.9 8.7Z"
+
+    val Heart: ImageVector by lazy { tvIcon("TvIcon.Heart", stroke(HeartShape)) }
+    val HeartFilled: ImageVector by lazy { tvIcon("TvIcon.HeartFilled", filled(HeartShape)) }
+
+    private const val Crescent = "M21 13a9 9 0 1 1-10-10 8 8 0 0 0 10 10Z"
+
+    val Sleep: ImageVector by lazy { tvIcon("TvIcon.Sleep", stroke(Crescent)) }
+    val SleepActive: ImageVector by lazy { tvIcon("TvIcon.SleepActive", filled(Crescent)) }
+
+    val Lyrics: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Lyrics",
+            stroke("M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4"),
+            stroke("M7 10h10M9 14h6"),
+        )
+    }
+
+    val AudioLibrary: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.AudioLibrary",
+            stroke("M3 5h12M3 10h8M3 15h5M18 17V7l3 2M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z"),
+        )
+    }
+
+    val ReturnToFiles: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.ReturnToFiles",
+            stroke("M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"),
+            stroke("M16 13h-8m3-3-3 3 3 3"),
+        )
+    }
+
+    val Locate: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Locate",
+            stroke("M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM12 2v4m0 12v4M2 12h4m12 0h4"),
+            filled("M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"),
+        )
+    }
+
     val Rewind: ImageVector by lazy {
         tvIcon(
             "TvIcon.Rewind",
