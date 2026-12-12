@@ -377,7 +377,7 @@ fun TvActionButton(
             }
             if (!iconOnly) {
                 val labelModifier = if (icon != null && labelMode == TvLabelMode.OnFocus) {
-                    expandingLabel(label, focused)
+                    Modifier.expandingLabel(label, focused)
                 } else Modifier
                 Text(
                     text = label,
@@ -396,7 +396,7 @@ fun TvActionButton(
 }
 
 @Composable
-private fun expandingLabel(label: String, focused: Boolean): Modifier {
+private fun Modifier.expandingLabel(label: String, focused: Boolean): Modifier {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val width = remember(measurer, label, density) {
@@ -412,7 +412,7 @@ private fun expandingLabel(label: String, focused: Boolean): Modifier {
         },
         label = "tv-action-label",
     )
-    return Modifier.width(width * progress).clipToBounds().graphicsLayer { alpha = progress }
+    return this.width(width * progress).clipToBounds().graphicsLayer { alpha = progress }
 }
 
 fun Modifier.tvTabClick(
