@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 10,
-    "identityHash": "9b66a7bd4b86dc6aa63fbe3067015b8c",
+    "identityHash": "2b4d8738d5f15389ab6fc64db196b484",
     "entities": [
       {
         "tableName": "smb_connections",
@@ -788,11 +788,59 @@
             "ordinal"
           ]
         }
+      },
+      {
+        "tableName": "image_reading_options",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sourceKey` TEXT NOT NULL, `parentPath` TEXT NOT NULL, `doublePage` INTEGER NOT NULL, `rightToLeft` INTEGER NOT NULL, `firstPageAlone` INTEGER NOT NULL, `pairFromPath` TEXT, PRIMARY KEY(`sourceKey`, `parentPath`))",
+        "fields": [
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "sourceKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "parentPath",
+            "columnName": "parentPath",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "options.doublePage",
+            "columnName": "doublePage",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "options.rightToLeft",
+            "columnName": "rightToLeft",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "options.firstPageAlone",
+            "columnName": "firstPageAlone",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "options.pairFromPath",
+            "columnName": "pairFromPath",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sourceKey",
+            "parentPath"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9b66a7bd4b86dc6aa63fbe3067015b8c')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2b4d8738d5f15389ab6fc64db196b484')"
     ]
   }
 }

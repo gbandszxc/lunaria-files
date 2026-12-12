@@ -162,6 +162,27 @@ class AppDatabaseTest {
     }
 
     @Test
+    fun image_reading_is_scoped_by_directory_and_late_saves_respect_connection_deletion() = runBlocking {
+        val connections = SmbConnectionRepository(database)
+        connections.save(SmbConnectionInfo("books", "图书", "192.168.1.2", share = "books", username = "", password = ""))
+        val repository = ImageReadingRepository(database)
+        val first = FileHandle("smb:books", SourceKind.Smb, "漫画/01.jpg")
+        val next = first.copy(path = "漫画/02.jpg")
+        val local = first.copy(sourceKey = "local", sourceKind = SourceKind.Local)
+        val rtl = ImageReadingOptions(doublePage = true, rightToLeft = true, pairFromPath = next.path)
+        val ltr = ImageReadingOptions(doublePage = true, firstPageAlone = false)
+        repository.save(first, rtl)
+        repository.save(local, ltr)
+        assertEquals(rtl, ImageReadingRepository(database).load(next))
+        assertEquals(ImageReadingOptions(), repository.load(first.copy(path = "漫画/下卷/01.jpg")))
+
+        connections.delete("books")
+        repository.save(next, rtl)
+        assertEquals(ImageReadingOptions(), repository.load(first))
+        assertEquals(ltr, repository.load(local))
+    }
+
+    @Test
     fun playback_position_is_specific_to_the_file_version_and_removed_at_completion() = runBlocking {
         val positions = VideoPlaybackPositionRepository(database)
         val video = FileItem("clip.mp4", FileHandle("local", SourceKind.Local, "Movies/clip.mp4"), FileKind.Video, 10L, 20L)
