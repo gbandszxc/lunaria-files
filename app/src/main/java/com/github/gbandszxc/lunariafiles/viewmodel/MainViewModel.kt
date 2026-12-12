@@ -37,10 +37,8 @@ import com.github.gbandszxc.lunariafiles.domain.ImageModel
 import com.github.gbandszxc.lunariafiles.domain.PreviewMetadata
 import com.github.gbandszxc.lunariafiles.domain.PreviewMetadataRepository
 import com.github.gbandszxc.lunariafiles.domain.ThumbnailRepository
-import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlaybackController
-import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlaybackState
-import com.github.gbandszxc.lunariafiles.ui.preview.nextQueueIndex
-import com.github.gbandszxc.lunariafiles.ui.preview.previousQueueIndex
+import com.github.gbandszxc.lunariafiles.data.persistence.AudioTrack
+import com.github.gbandszxc.lunariafiles.playback.AudioSelection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -389,9 +387,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(MainUiState())
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
-    private val _audioState = MutableStateFlow(AudioPlaybackState())
-    val audioState: StateFlow<AudioPlaybackState> = _audioState.asStateFlow()
-
     /** 一次性 UI 提示（由 Activity 的 TvHintHost 展示），不承担业务状态。 */
     private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
@@ -413,18 +408,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         },
         showMessage = { _uiMessages.tryEmit(it) },
     )
-    private var audioController: AudioPlaybackController? = null
-    private var audioStateJob: Job? = null
+    private data class AudioOrigin(val screen: Screen, val anchor: String?, val refresh: Boolean = false)
+    private var audioOrigin: AudioOrigin? = null
+    internal val music = MusicCoordinator(
+        app, viewModelScope, { _state.value }, ::awaitSource, ::showMusic, ::leaveMusic,
+        hint = { _uiMessages.tryEmit(it) },
+    )
 
     init {
-        viewModelScope.launch {
-            var wasAudio = false
-            state.collectLatest { ui ->
-                val isAudio = ui.screen is Screen.AudioPreview
-                if (wasAudio && !isAudio) releaseAudioPlayback()
-                wasAudio = isAudio
-            }
-        }
         viewModelScope.launch {
             connectionsStore.all.collectLatest { connections ->
                 // 首次发射仅是启动时读到的 SMB 连接清单，此时 sources 里还没有任何旧 SMB 源需要失效；
@@ -714,6 +705,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             ensureActive()
             val (parentPath, resolved, directoryItems) = resolution
+            if (resolved.kind == FileKind.Audio) {
+                music.open(resolved, directoryItems)
+                return@launch
+            }
             browserJob?.cancel()
             searchJob?.cancel()
             browserMetadataJob?.cancel()
@@ -750,8 +745,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             when (resolved.kind) {
                 FileKind.Image -> prepareImage(resolved, siblingPreviewItems)
                 FileKind.Text -> prepareText(resolved)
-                FileKind.Audio -> prepareMedia(resolved, isAudio = true, items = siblingPreviewItems)
-                FileKind.Video -> prepareMedia(resolved, isAudio = false, items = siblingPreviewItems)
+                FileKind.Audio -> Unit // 音频在上方保留了原浏览上下文。
+                FileKind.Video -> prepareVideo(resolved, siblingPreviewItems)
                 FileKind.Directory, FileKind.Other -> _uiMessages.tryEmit("暂不支持打开此文件类型")
             }
         }
@@ -892,8 +887,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             FileKind.Image -> prepareImage(item, previewItems(_state.value.browser.items, _state.value.browserSort, item))
             FileKind.Text -> prepareText(item)
-            FileKind.Audio -> prepareMedia(item, isAudio = true, items = previewItems(_state.value.browser.items, _state.value.browserSort, item))
-            FileKind.Video -> prepareMedia(item, isAudio = false, items = previewItems(_state.value.browser.items, _state.value.browserSort, item))
+            FileKind.Audio -> navigationJob = viewModelScope.launch {
+                music.open(item, _state.value.browser.items, item.handle.path)
+            }
+            FileKind.Video -> prepareVideo(item, previewItems(_state.value.browser.items, _state.value.browserSort, item))
             FileKind.Other -> showError("暂不支持打开此文件类型")
         }
     }
@@ -930,8 +927,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (item !in items) return
         when (item.kind) {
             FileKind.Image -> prepareImage(item, items)
-            FileKind.Audio -> prepareMedia(item, isAudio = true, items = items)
-            FileKind.Video -> prepareMedia(item, isAudio = false, items = items)
+            FileKind.Audio -> music.select(item)
+            FileKind.Video -> prepareVideo(item, items)
             else -> Unit
         }
     }
@@ -989,82 +986,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun toggleAudioPlayPause() {
-        audioController?.togglePlayPause()
+    internal fun playMusicDirectory(shuffle: Boolean) {
+        navigationJob?.cancel()
+        navigationJob = viewModelScope.launch { music.playDirectory(shuffle) }
     }
 
-    fun seekAudio(positionMs: Long) {
-        audioController?.seekTo(positionMs)
+    internal fun playMusicCollection(track: AudioTrack, tracks: List<AudioTrack>) {
+        navigationJob?.cancel()
+        navigationJob = viewModelScope.launch { music.playCollection(track, tracks) }
     }
 
-    fun seekAudioBy(deltaMs: Long) {
-        audioController?.seekBy(deltaMs)
-    }
-
-    fun cycleAudioPlayMode() {
-        audioController?.cyclePlayMode()
-    }
-
-    fun startAudioSleepTimer(minutes: Int) {
-        audioController?.startSleepTimer(minutes)
-    }
-
-    fun cancelAudioSleepTimer() {
-        audioController?.cancelSleepTimer()
-    }
-
-    fun playNextAudio() {
-        advanceAudioQueue(forward = true)
-    }
-
-    fun playPreviousAudio() {
-        advanceAudioQueue(forward = false)
-    }
-
-    private fun advanceAudioQueue(forward: Boolean) {
-        if (audioController == null) return
-        val items = _state.value.previewItems
-        val index = audioQueueIndex(items, forward) ?: return
-        items.getOrNull(index)?.let(::selectPreviewItem)
-    }
-
-    private fun audioQueueIndex(items: List<FileItem>, forward: Boolean): Int? {
-        val screen = _state.value.screen as? Screen.AudioPreview ?: return null
-        val current = items.indexOfFirst { it.handle.path == screen.path }
-        if (current < 0) return null
-        val mode = audioController?.state?.value?.playMode ?: _audioState.value.playMode
-        return if (forward) nextQueueIndex(items.size, current, mode) else previousQueueIndex(items.size, current)
-    }
-
-    private fun ensureAudioController(): AudioPlaybackController =
-        audioController ?: AudioPlaybackController(
-            context = getApplication<Application>(),
-            scope = viewModelScope,
-            onEnded = ::playNextAudio,
-            onSleepTimerExpired = ::onAudioSleepTimerExpired,
-        ).also { controller ->
-            audioController = controller
-            audioStateJob?.cancel()
-            audioStateJob = viewModelScope.launch {
-                controller.state.collectLatest { _audioState.value = it }
+    internal fun returnToMusic(allowRestore: Boolean = true) {
+        if (_state.value.screen is Screen.AudioPreview) return
+        // 冷启动时先让导航找到原目录，即便收到过期的通知也不能中断首页加载。
+        val startup = if (!allowRestore) navigationJob else null
+        if (startup != null) {
+            navigationJob = viewModelScope.launch {
+                startup.join()
+                music.reopen(allowRestore = false)
             }
+            return
         }
-
-    private fun releaseAudioPlayback() {
-        audioStateJob?.cancel()
-        audioStateJob = null
-        audioController?.release()
-        audioController = null
-        _audioState.value = AudioPlaybackState()
+        navigationJob?.cancel()
+        navigationJob = viewModelScope.launch { music.reopen(allowRestore) }
     }
 
-    private fun onAudioSleepTimerExpired() {
-        if (_state.value.screen is Screen.AudioPreview) goBack()
-        _uiMessages.tryEmit("定时结束，已停止播放")
+    internal fun locateMusic() {
+        val playing = music.state.value.media?.item ?: return
+        val from = (audioOrigin?.screen as? Screen.Browser)?.sourceKey
+        if (from != null && from != playing.handle.sourceKey) {
+            _uiMessages.tryEmit("正在切换到 ${music.state.value.media?.source?.title.orEmpty()}")
+        }
+        openHistoryDirectory(playing.handle.sourceKey, playing.handle.path)
+    }
+
+    private fun leaveMusic() {
+        if (_state.value.screen !is Screen.AudioPreview) return
+        previewJob?.cancel()
+        previewJob = null
+        val origin = audioOrigin
+        audioOrigin = null
+        if (origin == null) return openLocal()
+        val target = origin.screen
+        if (target is Screen.Browser && target.sourceKey !in sources) return openNetworkHub()
+        if (target is Screen.Browser && (origin.refresh || _state.value.browser.loading)) {
+            navigationJob = viewModelScope.launch {
+                openBrowser(target.sourceKey, target.path, explicitFocusAnchor = origin.anchor, forceFocusContent = true)
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                screen = target,
+                focusAnchorPath = origin.anchor,
+                focusBrowserContent = target is Screen.Browser && origin.anchor != null,
+                browserEntryNonce = it.browserEntryNonce + 1,
+                preview = PreviewState(),
+                previewItems = emptyList(),
+            )
+        }
     }
 
     fun goBack() {
         navigationJob?.cancel()
+        if (_state.value.screen is Screen.AudioPreview) return leaveMusic()
         navigateBack(_state.value, ::openNetworkHub, ::openLocal, { sourceKey, path, focusAnchor ->
             focusAnchor?.let { anchor ->
                 viewModelScope.launch {
@@ -1171,12 +1156,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun prepareMedia(item: FileItem, isAudio: Boolean, items: List<FileItem>) {
+    private fun prepareVideo(item: FileItem, items: List<FileItem>) {
         val source = sources[item.handle.sourceKey] ?: return showError("文件源不存在")
-        if (isAudio) {
-            prepareAudio(source, item, items)
-            return
-        }
+        music.pauseForVideo()
         cancelThumbnailRequests()
         browserMetadataJob?.cancel()
         searchJob?.cancel()
@@ -1283,41 +1265,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun prepareAudio(source: FileSource, item: FileItem, items: List<FileItem>) {
-        recordFileOpen(item, source.title)
+    private fun showMusic(selection: AudioSelection, anchor: String?) {
+        val (media, queue) = selection
+        val item = media.item
         val screen = Screen.AudioPreview(item.handle.sourceKey, item.handle.path, item.name)
-        viewModelScope.launch {
-            navigation.recordFocusAnchor(
-                sourceKey = item.handle.sourceKey,
-                parentPath = item.handle.path.substringBeforeLast('/', ""),
-                childPath = item.handle.path,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
-        }
-        val media = StreamingMedia(source, item)
         val current = _state.value
+        if (current.screen is Screen.AudioPreview && current.preview.media == media && current.previewItems == queue) return
+        if (current.screen !is Screen.AudioPreview) {
+            audioOrigin = when (val from = current.screen) {
+                is Screen.Browser, Screen.Network, Screen.RecycleBin -> AudioOrigin(from, anchor ?: current.focusAnchorPath)
+                is Screen.ImageViewer -> AudioOrigin(Screen.Browser(from.sourceKey, historyParentPath(from.path)), from.path, true)
+                is Screen.TextPreview -> AudioOrigin(Screen.Browser(from.sourceKey, historyParentPath(from.path)), from.path, true)
+                is Screen.VideoPreview -> AudioOrigin(Screen.Browser(from.sourceKey, historyParentPath(from.path)), from.path, true)
+                is Screen.AudioPreview -> null
+            }
+            cancelThumbnailRequests()
+            browserMetadataJob?.cancel()
+        }
         val browserItems = current.browser.items
         val cachedCover = current.thumbnails[thumbKey(item)] ?: thumbnails.peekCachedFile(item)
-        // 跨目录搜索命中时先补齐队列，以免短音频播完时还无法续播下一首。
-        val loadingQueue = current.screen !is Screen.AudioPreview && browserItems.none { it.handle == item.handle }
-        val auxSource = thumbnailSources[item.handle.sourceKey] ?: source
         previewJob?.cancel()
-        val preview = PreviewState(media = media, cover = cachedCover, lyricsLoading = true)
         _state.update {
             it.copy(
                 screen = screen,
-                previewItems = items,
-                preview = preview.copy(loading = loadingQueue),
+                previewItems = queue,
+                preview = PreviewState(media = media, cover = cachedCover, lyricsLoading = true),
             )
         }
-        if (!loadingQueue) ensureAudioController().load(media)
         previewJob = viewModelScope.launch {
-            val siblings = mediaDirectoryItems(auxSource, item, browserItems, items)
-            if (loadingQueue) {
-                if (_state.value.screen != screen) return@launch
-                _state.update { it.copy(previewItems = previewItems(siblings, it.browserSort, item), preview = preview) }
-                ensureAudioController().load(media)
-            }
+            val source = awaitSource(item.handle.sourceKey) ?: return@launch
+            val auxSource = thumbnailSources[item.handle.sourceKey] ?: source
+            val siblings = mediaDirectoryItems(auxSource, item, browserItems, queue)
             coroutineScope {
                 if (cachedCover == null) {
                     launch {
@@ -1389,7 +1367,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        releaseAudioPlayback()
+        music.close()
         navigationJob?.cancel()
         browserJob?.cancel()
         previewJob?.cancel()

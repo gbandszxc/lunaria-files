@@ -54,6 +54,9 @@ import com.github.gbandszxc.lunariafiles.data.isValidDirectoryName
 import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
 import com.github.gbandszxc.lunariafiles.domain.FileSourceImageFetcher
 import com.github.gbandszxc.lunariafiles.domain.ImageModelKeyer
+import com.github.gbandszxc.lunariafiles.playback.MusicPlaybackService
+import com.github.gbandszxc.lunariafiles.playback.canTurnScreenOff
+import com.github.gbandszxc.lunariafiles.playback.screenOffPermissionIntent
 import com.github.gbandszxc.lunariafiles.ui.browser.BrowserScreen
 import com.github.gbandszxc.lunariafiles.ui.browser.FileBusyDialog
 import com.github.gbandszxc.lunariafiles.ui.browser.FileCancelButton
@@ -104,6 +107,9 @@ class MainActivity : ComponentActivity() {
 
     /** Activity 级一次性提示（退出确认等），由 Compose 中的 TvHintHost 展示。 */
     private val uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val screenOffPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (!canTurnScreenOff()) uiMessages.tryEmit("未授权息屏，到时将停止播放并退出")
+    }
     private val mediaPermissionsLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         lastGrantedMediaPermissions = grantedMediaPermissions()
         viewModel.onMediaPermissionsChanged()
@@ -155,7 +161,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             TvTheme {
                 val state by viewModel.state.collectAsState()
-                val audio by viewModel.audioState.collectAsState()
+                val music = viewModel.music
                 val management = viewModel.fileManagement
                 val fileState by management.state.collectAsState()
                 var clipboardOpen by remember { mutableStateOf(false) }
@@ -163,16 +169,20 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(state.screen, fileState.recycleSettings.enabled) {
                     if (state.screen == Screen.RecycleBin && !fileState.recycleSettings.enabled) viewModel.openLocal()
                 }
-                val audioActions = remember(viewModel) {
+                val audioActions = remember(music) {
                     AudioPlayerActions(
-                        onPrevious = viewModel::playPreviousAudio,
-                        onNext = viewModel::playNextAudio,
-                        onTogglePlayPause = viewModel::toggleAudioPlayPause,
-                        onSeek = viewModel::seekAudio,
-                        onCyclePlayMode = viewModel::cycleAudioPlayMode,
-                        onStartSleepTimer = viewModel::startAudioSleepTimer,
-                        onCancelSleepTimer = viewModel::cancelAudioSleepTimer,
+                        onPrevious = music::previous,
+                        onNext = music::next,
+                        onTogglePlayPause = music::toggle,
+                        onSeek = music::seek,
+                        onCyclePlayMode = music::cycleMode,
+                        onStartSleepTimer = music::startTimer,
+                        onCancelSleepTimer = music::cancelTimer,
                         onBack = viewModel::goBack,
+                        onStopAndExit = music::stop,
+                        onLocate = viewModel::locateMusic,
+                        onToggleFavorite = music::toggleFavorite,
+                        onRequestScreenOff = ::requestScreenOff,
                     )
                 }
                 val immersivePreviewVisible = state.screen is Screen.ImageViewer || state.screen is Screen.VideoPreview
@@ -296,7 +306,7 @@ class MainActivity : ComponentActivity() {
                                 name = screen.name,
                                 selectedPath = screen.path,
                                 state = state.preview,
-                                audio = audio,
+                                audio = music.state.collectAsState().value,
                                 tracks = state.previewItems,
                                 onSelectTrack = viewModel::selectPreviewItem,
                                 actions = audioActions,
@@ -397,7 +407,30 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (savedInstanceState == null) requestMissingMediaPermissions()
+        if (savedInstanceState == null) {
+            requestMissingMediaPermissions()
+            handleMusicIntent(intent)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleMusicIntent(intent)
+    }
+
+    private fun handleMusicIntent(intent: Intent) {
+        if (intent.action == MusicPlaybackService.SHOW_PLAYER) viewModel.returnToMusic(allowRestore = false)
+    }
+
+    private fun requestScreenOff() {
+        if (canTurnScreenOff()) return
+        try {
+            screenOffPermission.launch(screenOffPermissionIntent())
+        } catch (_: ActivityNotFoundException) {
+            uiMessages.tryEmit("设备不支持息屏授权，到时将停止播放并退出")
+        } catch (_: SecurityException) {
+            uiMessages.tryEmit("设备限制了息屏授权，到时将停止播放并退出")
+        }
     }
 
     override fun onResume() {
