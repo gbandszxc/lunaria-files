@@ -160,7 +160,7 @@ interface FileSource {
 
 ### 读取优化
 
-- **范围读取与持久句柄**：`SmbRandomAccessReader` 在单次预览/抽帧或探测周期内复用已打开的 SMB 句柄并发起流水线分块读取；当预读块大于服务端协商 `maxReadSize` 时在预读发起阶段即并发切片；`readRange` 按协商的 `maxReadSize` 分块读取并支持协程取消。
+- **范围读取与持久句柄**：`SmbRandomAccessReader` 在预览、抽帧和探测时复用已打开的 SMB 句柄。已知文件大小时，按实际剩余长度分配缓冲并限制随机读、流水线预读和图片流的末次请求，避免触发文件尾外的读取。当预读块大于服务端协商 `maxReadSize` 时在预读发起阶段即并发切片；`readRange` 按协商的 `maxReadSize` 分块读取并支持协程取消。
 - **流水线与分块预读**：`BufferedRandomAccessReader` 为流式播放提供 `512 KiB × 16` 块（`8 MiB`）LRU 缓存、最多 `6` 块自适应慢启动异步预读（冷启动与跳转 0 投机预读，顺序消费后逐级爬坡至满窗口，同时固定缓存文件头/尾索引块防止被淘汰），并在 seek 时取消过期预读；为元数据/封面探测提供 `64 KiB × 12` 块与 `1` 块预读；顺序流在文件大于等于 `256 KiB` 时并发发起最多 `6` 个 `512 KiB` SMBJ 预读请求并处理服务端短读缺口。
 
 ### 身份验证
@@ -188,7 +188,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 
 普通单页保持浏览顺序。漫画模式在名称排序下用 `ComicNameOrder` 按数字段自然排序，保留升降序，时间和大小排序保持不变。`ImageSpreads` 只确认用户实际看到的组合。首次从中间进入按最近的配对分界推算单双页，最多探测指定页和相邻两页。横图、方图、未知尺寸、独立封面和手动起始页切断前一组。已确认组合在本次会话内复用，预热结果不移动当前页。切换阅读方向只改变屏幕位置、手势和默认翻页键。
 
-`ImageHeaders` 以文件版本键共享最多 512 项方向校正后的尺寸，使用 64 KiB 前缀，必要时扩到 256 KiB。`ImageStage` 按可见区域共同分配采样像素预算，低内存电视串行处理原图。SMB 连续快翻先显示已有缩略图，停留后再请求原图。胶卷、文件信息、插件、打开历史及回到目录的焦点都以实际选中的单张图片为准，同屏伙伴和相邻项只请求缩略图及必要的尺寸。
+`ImageHeaders` 以文件版本键共享最多 512 项方向校正后的尺寸，使用 64 KiB 前缀，必要时扩到 256 KiB。`ImageStage` 按可见区域共同分配采样像素预算，低内存电视串行处理原图。首次打开和普通翻页直接请求原图。SMB 翻页间隔不足 180 ms 时先显示已有缩略图，连续 65 ms 没有后续翻页再取原图。配对尺寸探测超过 180 ms 时先展示选中的单页。胶卷、文件信息、插件、打开历史及回到目录的焦点都以实际选中的单张图片为准，同屏伙伴独立解码且不写历史，相邻组仅预热缩略图及必要的尺寸。
 
 自定义 Coil3 Fetcher `FileSourceImageFetcher` 直接通过 `FileSource.openStream()` 为图片提供 `ImageSource`；Coil 磁盘缓存已禁用，SMB 原图不会写入 App cache。全屏查看器的原图请求同时禁用 Coil 内存缓存和硬件位图，切图后只保留当前画面，避免低内存电视连续浏览时累积大尺寸图形缓冲。
 
@@ -204,7 +204,7 @@ HEIC / AVIF 在 Android 9 及以上优先尝试系统 `ImageDecoder`，失败或
 |------|----------|
 | 图片 | Coil3 加载 `ImageModel`，加载期间显示当前照片的共享缩略图。最终失败时提供遥控器可操作的重试按钮 |
 | 视频 | Media3 ExoPlayer 与 libmpv 共用沉浸控制层，支持智能硬解+、内嵌与外挂音轨及字幕、ASS/SSA 特效、倍速、seek 与六种画面模式。缩略图由 `MediaMetadataRetriever` 通过 `FileSourceMediaDataSource` 范围读取取帧 |
-| 音频 | Media3 ExoPlayer 播放，`MusicPlaybackService` 持有唯一音频会话；展示同目录或内嵌封面、同名 LRC 或内嵌歌词，支持滚动/全屏歌词、四种播放模式与定时退出 |
+| 音频 | `MusicPlaybackService` 管理单一 Media3 会话。支持后台播放、全屏封面与歌词、收藏歌单、音频历史、四种播放模式、续播与睡眠定时 |
 | 文本 | `ReaderController` 管理预览会话，`ReaderDocument` 统一按块、章节和插图读取，Compose 复用测量结果逐页绘制 |
 
 ### 文档阅读
@@ -236,10 +236,10 @@ HEIC / AVIF 在 Android 9 及以上优先尝试系统 `ImageDecoder`，失败或
 ### 音频播放
 
 - **播放器归属**　`MusicPlaybackService` 在首次选曲时创建 `AudioPlaybackController` 及 Media3 会话。单个 ExoPlayer 负责音频焦点、耳机拔出暂停、网络唤醒和原有缓冲与定码率跳转。服务独立持有文件源，切换浏览目录不影响播放。连接被删除或修改时关闭对应播放器和 SMB 读取器。
-- **队列与模式**　同一队列只包含一个文件源，按目录、歌单或历史的顺序构造。UI 通过私有绑定 `MusicConnection` 控制，系统通知和媒体键通过 `QueuePlayer` 转发到同一套前后曲操作。自动续播沿用 `nextQueueIndex` 和 `previousQueueIndex`，列表非循环播到末尾停止。
-- **歌词**：`AudioLyricsRepository` 先并行/快速读取同目录同名 `.lrc`（最多 1 MiB），为空时在单次 `RandomAccessReader` 上先读 16 KiB 文件头判断容器并按标签声明长度定向补读解析内嵌歌词（ID3v2.3/2.4 `USLT`、FLAC Vorbis `LYRICS` / `UNSYNCEDLYRICS`），解析顺序为 UTF-8 BOM、UTF-16 BOM、严格 UTF-8、GB18030，含时间标签的文本支持 `[offset:±毫秒]`。
+- **队列与模式**　同一队列只包含一个文件源，按目录、歌单或历史的顺序构造。UI 通过私有绑定 `MusicConnection` 控制，系统通知和媒体键通过 `QueuePlayer` 转发到同一套前后曲操作。`AudioQueueOrder` 区分自然结束和手动切歌。单曲循环可手动跳出，列表循环可双向绕回，列表非循环播到末尾停止。随机播放由队列 ID 派生固定的排列，在同一队列内可回退，恢复有效快照时沿用相同顺序，选曲列表仍显示原始顺序。
+- **歌词**　`AudioLyricsRepository` 先按文件大小读取同目录同名 `.lrc`（最多 1 MiB），没有时间戳时以可滚动的行展示。外部歌词不可用或只有元数据时，在单次 `RandomAccessReader` 上先读 16 KiB 文件头判断容器并按标签声明长度定向补读解析内嵌歌词（ID3v2.3/2.4 `USLT`、FLAC Vorbis `LYRICS` / `UNSYNCEDLYRICS`），解析顺序为 UTF-8 BOM、UTF-16 BOM、严格 UTF-8、GB18030，含时间标签的文本支持 `[offset:±毫秒]`。
 - **封面**：`ThumbnailRepository` 优先共享浏览阶段已落盘的音频/同目录共享封面缓存，未命中时再在缩略图会话并行拉取同目录封面（按目录共享 `covers/dir-<hash>.jpg`）或按 ID3v2 / FLAC / MP4 / Ogg 容器精准提取内嵌封面并降采样至最长边 1280px；切曲先通过 `peekCachedFile` 即时显示已有缓存并取消过期请求。
-- **会话状态**　每次切歌、暂停、跳转、标签或模式变化时更新 Room 快照，播放中每五秒保存进度。切换视频暂停音乐并取消音乐定时。恢复播放由用户发起，读取文件时重新校验来源、路径和版本。
+- **会话状态**　每次切歌、暂停、跳转、标签或模式变化时更新 Room 快照，播放中每五秒保存进度。`MusicConnection` 在每次绑定时观察是否正在预览视频。进入视频会暂停音乐、取消音乐定时并释放音乐媒体会话，防止系统播放键或切歌键在视频期间唤醒音乐。退出视频重新接入同一播放器和队列，用户主动续播。冷启动恢复时重新校验来源、路径和版本。
 - **定时**　暂停期间继续按系统单调时钟倒计时，到期停止并释放会话。倒计时不会跨进程恢复。只有用户主动选择退出并息屏时才申请系统设备管理员的锁屏权限。未授权或设备不支持时仍可停止并退出。
 
 ## UI 与导航
@@ -284,10 +284,10 @@ java.home=C\:\\path\\to\\jdk-17
 .\dev.ps1 test
 
 # 已连接设备上的 instrumentation 测试（覆盖安装并保留应用数据）
-.\scripts\run-connected-debug-tests.ps1
+.\dev.ps1 test-inst -Serial emulator-5554
 
 # 仅运行指定测试类或方法
-.\scripts\run-connected-debug-tests.ps1 -Class "com.github.gbandszxc.lunariafiles.SettingsActivityTest"
+.\dev.ps1 test-inst -Serial emulator-5554 -Class "com.github.gbandszxc.lunariafiles.SettingsActivityTest"
 
 # Android Lint
 .\gradlew.bat :app:lintDebug
@@ -297,10 +297,10 @@ java.home=C\:\\path\\to\\jdk-17
 .\dev.ps1 start -Serial emulator-5554
 ```
 
-设备命令需要将 Android SDK 的 `platform-tools` 加入 `PATH`。仅连接一台设备时，`start` 可省略 `-Serial`。运行 `.\dev.ps1 -h` 查看日志等命令及选项。
+设备命令需要将 Android SDK 的 `platform-tools` 加入 `PATH`。仅连接一台设备时，`start` 和 `test-inst` 可省略 `-Serial`。运行 `.\dev.ps1 -h` 查看日志等命令及选项。
 
 Release 使用 `com.github.gbandszxc.lunariafiles` application ID，Debug 使用 `com.github.gbandszxc.lunariafiles.debug`，可与 Release 同时安装。Debug APK 位于 `app/build/outputs/apk/debug/`。
-设备测试脚本只使用 `adb install -r` 覆盖安装并直接调用 instrumentation，不执行 uninstall。
+`test-inst` 使用 `adb install -r` 覆盖安装 Debug 应用和测试 APK，执行 `am instrument -w` 并检查测试结果，结束后重新启动应用。全程保留 Room 数据与 Keystore 密钥。
 
 Release 默认启用 R8 代码压缩、混淆和资源压缩，生成 `arm64-v8a` APK 和通用 APK。通用 APK 包含 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64`，Debug 为这四种 ABI 分别生成 APK，同时生成通用包。
 
@@ -355,10 +355,10 @@ app/src/main/java/com/github/gbandszxc/lunariafiles/
 - 浏览模式：列表 / 网格切换，右侧快速预览当前焦点文件。
 - 文件查找：递归搜索当前目录树，支持按名称、大小或修改时间排序及直接输入路径。
 - 状态反馈：加载中、空目录、错误提示、刷新。
-- 图片：本地/SMB 图片预览、同类型媒体切换和胶卷缩略图懒加载。
+- 图片支持本机与 SMB 的单页和双页阅读，按目录保存方向、封面与配对起点。胶卷按需取缩略图，原图按屏幕像素预算采样。
 - 视频：本地/SMB 流式播放、自动匹配同名字幕、手动选择 ASS/SSA/SRT、内封 ASS/SSA 特效、倍速、进度控制与六种画面模式；缩略图通过范围读取取帧。
 - 文本按范围读取并自动选择纯文本、小说或代码，可手动切换、调整排版并恢复阅读进度。
-- 音频：本地/SMB 流式播放、同目录或内嵌封面、同名 LRC 或内嵌歌词、滚动/全屏歌词、四种播放模式与定时退出。
+- 音频可在浏览、看图和阅读时继续播放，支持系统控制、队列恢复、歌单、独立历史、全屏封面、全屏歌词与睡眠定时。
 
 ## 路线图
 
