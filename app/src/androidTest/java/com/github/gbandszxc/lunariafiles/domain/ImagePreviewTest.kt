@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.Animatable
+import android.util.Size
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,7 +19,6 @@ import coil3.size.Scale
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
-import com.radzivon.bartoshyk.avif.coder.Coder
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
@@ -100,18 +100,22 @@ class ImagePreviewTest {
     }
 
     @Test
-    fun softwarePhotoFallbackWorksEvenWhenPlatformDecoderIsAvailable() {
-        for (name in listOf("still.avif", "still.heic")) {
-            val bytes = copyFixture(name).readBytes()
-            val coder = Coder()
-            val size = checkNotNull(coder.getSize(bytes)) { name }
-            assertEquals(32, size.width)
-            assertEquals(48, size.height)
-            val sampled = coder.decodeSampled(bytes, 16, 24)
-            assertEquals(name, 16, sampled.width)
-            assertEquals(name, 24, sampled.height)
-            sampled.recycle()
-        }
+    fun softwareAvifWhenPlatformDecoderIsUnavailable() = verifySoftwarePhoto("still.avif", ImageFormat.AVIF)
+
+    @Test
+    fun softwareHeicWhenPlatformDecoderIsUnavailable() = verifySoftwarePhoto("still.heic", ImageFormat.HEIF)
+
+    private fun verifySoftwarePhoto(name: String, format: ImageFormat) = runBlocking {
+        val bytes = copyFixture(name).readBytes()
+        val size = checkNotNull(ExtendedImageDecoder.header(format, bytes)) { name }
+        assertEquals(32, size.width)
+        assertEquals(48, size.height)
+        val sampled = ExtendedImageDecoder.softwarePhoto(bytes, format, Size(16, 24), name)
+        assertEquals(name, 16, sampled.width)
+        assertEquals(name, 24, sampled.height)
+        val pixel = sampled.getPixel(8, 12)
+        assertTrue(name, Color.red(pixel) > Color.green(pixel))
+        sampled.recycle()
     }
 
     @Test

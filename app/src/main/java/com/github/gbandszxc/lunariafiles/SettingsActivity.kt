@@ -1123,8 +1123,8 @@ private val thirdPartyCredits = listOf(
         "https://github.com/awxkee/jxl-coder",
     ),
     ThirdPartyCredit(
-        "KiteImage", "Yuroyami 与贡献者 · TIFF 首图解码 · Apache 2.0",
-        "https://central.sonatype.com/artifact/io.github.yuroyami/kiteimage/0.1.0",
+        "ImageKodec", "Yuroyami 与贡献者 · TIFF、HEIC / AVIF 解码回退 · Apache 2.0",
+        "https://github.com/yuroyami/ImageKodec",
     ),
     ThirdPartyCredit(
         "SMBJ", "Jeroen van Erp 与贡献者 · SMB 文件访问 · Apache 2.0",
