@@ -18,14 +18,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** 浏览、历史和歌单共用同一个选曲入口。文件源的连接信息不参与持久化队列。 */
 internal class MusicCoordinator(
     app: Context,
     private val scope: CoroutineScope,
-    private val ui: () -> MainUiState,
+    private val ui: StateFlow<MainUiState>,
     private val source: suspend (String) -> FileSource?,
     private val show: (AudioSelection, String?) -> Unit,
     private val leave: () -> Unit,
@@ -34,9 +37,10 @@ internal class MusicCoordinator(
     val library = AudioLibraryRepository(app)
     private val binding = MusicConnection(
         app, scope, library,
+        videoActive = ui.map { it.screen is Screen.VideoPreview }.distinctUntilChanged(),
         onSelection = { selected ->
             // 后台切歌不打断文件浏览、看图和阅读。
-            if (ui().screen is Screen.AudioPreview) {
+            if (ui.value.screen is Screen.AudioPreview) {
                 if (selected != null) show(selected, null) else leave()
             }
         },
@@ -54,7 +58,6 @@ internal class MusicCoordinator(
     fun startTimer(minutes: Int) { service?.startTimer(minutes) }
     fun cancelTimer() { service?.cancelTimer() }
     fun stop() { service?.stopPlayback() }
-    fun pauseForVideo() { service?.pauseForVideo() }
     fun close() = binding.close()
 
     fun toggleFavorite() {
@@ -73,12 +76,12 @@ internal class MusicCoordinator(
     suspend fun open(item: FileItem, directory: List<FileItem>, anchor: String? = null) = request { music ->
         val fileSource = source(item.handle.sourceKey) ?: return@request hint("文件源不存在或已删除")
         val siblings = mediaDirectoryItems(fileSource, item, directory, listOf(item))
-        val queue = previewItems(siblings, ui().browserSort, item)
+        val queue = previewItems(siblings, ui.value.browserSort, item)
         play(music, queue, item, anchor = anchor)
     }
 
     suspend fun playDirectory(shuffle: Boolean) = request { music ->
-        val current = ui()
+        val current = ui.value
         if (current.screen !is Screen.Browser) return@request
         val queue = filterAndSortBrowserItems(current.browser.items.filter { it.kind == FileKind.Audio }, "", current.browserSort)
         if (queue.isEmpty()) return@request hint("当前目录没有可播放的音频")
@@ -136,7 +139,7 @@ internal class MusicCoordinator(
     ) {
         currentCoroutineContext().ensureActive()
         val key = item.handle.sourceKey
-        val smb = if (key == "local") null else ui().smbConnections.firstOrNull { "smb:${it.id}" == key }
+        val smb = if (key == "local") null else ui.value.smbConnections.firstOrNull { "smb:${it.id}" == key }
             ?: return hint("网络连接不存在或已删除")
         music.play(queue, item, smb, mode, position, tags, restoredQueueId)
         music.selection.value?.let { show(it, anchor) }

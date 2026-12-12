@@ -10,6 +10,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.AudioPlaylist
 import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlaybackState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -24,6 +25,7 @@ internal class MusicConnection(
     context: Context,
     scope: CoroutineScope,
     library: AudioLibraryRepository,
+    videoActive: Flow<Boolean>,
     onSelection: (AudioSelection?) -> Unit,
     onMessage: (String) -> Unit,
 ) : ServiceConnection {
@@ -43,6 +45,7 @@ internal class MusicConnection(
                     return@collectLatest
                 }
                 coroutineScope {
+                    launch { videoActive.collect(music::setVideoActive) }
                     launch { music.messages.collect { onMessage(it) } }
                     launch {
                         music.state.collect { playback ->

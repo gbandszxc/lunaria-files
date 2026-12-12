@@ -73,6 +73,7 @@ class MusicPlaybackService : MediaSessionService() {
     internal val state = _state.asStateFlow()
     internal val messages = _messages.asSharedFlow()
     private var player: AudioPlaybackController? = null
+    private var transport: QueuePlayer? = null
     private var session: MediaSession? = null
     private var playerJob: Job? = null
     private var sourceJob: Job? = null
@@ -105,6 +106,24 @@ class MusicPlaybackService : MediaSessionService() {
                 if (player === controller) stopPlayback()
             }
         }
+        this.transport = transport
+        attachSession(transport)
+        playerJob = scope.launch {
+            controller.state.collect { current ->
+                val prior = _state.value
+                _state.value = current
+                if (!switchingTrack && current.media != null && (
+                        prior.playing != current.playing || prior.playMode != current.playMode ||
+                            prior.title != current.title || prior.artist != current.artist || prior.album != current.album ||
+                            current.playing && SystemClock.elapsedRealtime() - lastSaveTime >= 5_000
+                        )
+                ) savePosition()
+            }
+        }
+        return controller
+    }
+
+    private fun attachSession(transport: QueuePlayer) {
         val openPlayer = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java).apply {
                 action = SHOW_PLAYER
@@ -132,19 +151,13 @@ class MusicPlaybackService : MediaSessionService() {
                 }
             })
             .build().also(::addSession)
-        playerJob = scope.launch {
-            controller.state.collect { current ->
-                val prior = _state.value
-                _state.value = current
-                if (!switchingTrack && current.media != null && (
-                        prior.playing != current.playing || prior.playMode != current.playMode ||
-                            prior.title != current.title || prior.artist != current.artist || prior.album != current.album ||
-                            current.playing && SystemClock.elapsedRealtime() - lastSaveTime >= 5_000
-                        )
-                ) savePosition()
-            }
-        }
-        return controller
+    }
+
+    private fun detachSession() {
+        val previous = session ?: return
+        session = null
+        removeSession(previous)
+        previous.release()
     }
 
     internal fun play(
@@ -200,6 +213,7 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     internal fun advance(step: QueueStep) {
+        if (session == null) return
         val current = _selection.value ?: return
         val index = current.queue.indexOfFirst { it.handle == current.media.item.handle }
         val next = order.destination(index, _state.value.playMode, step)
@@ -215,10 +229,17 @@ class MusicPlaybackService : MediaSessionService() {
     internal fun startTimer(minutes: Int) = player?.startSleepTimer(minutes)
     internal fun cancelTimer() = player?.cancelSleepTimer()
 
-    internal fun pauseForVideo() {
-        player?.player?.pause()
-        // 已切换播放任务，旧音乐定时不能在观看视频期间退出应用或锁屏。
-        cancelTimer()
+    internal fun setVideoActive(active: Boolean) {
+        val transport = transport ?: return
+        if (active) {
+            // 仅暂停仍会响应系统播放和切歌指令。让出媒体会话，保留原有队列、进度和解码器。
+            player?.player?.pause()
+            cancelTimer()
+            detachSession()
+        } else if (session == null) {
+            // 退出视频只恢复媒体键，由用户决定何时继续听歌。
+            attachSession(transport)
+        }
     }
 
     private fun savePosition(openedAt: Long? = null) {
@@ -278,11 +299,8 @@ class MusicPlaybackService : MediaSessionService() {
         savePosition()
         playerJob?.cancel()
         playerJob = null
-        session?.let {
-            removeSession(it)
-            it.release()
-        }
-        session = null
+        detachSession()
+        transport = null
         player?.release()
         player = null
         releaseSource()

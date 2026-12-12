@@ -424,7 +424,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private data class AudioOrigin(val screen: Screen, val anchor: String?, val refresh: Boolean = false)
     private var audioOrigin: AudioOrigin? = null
     internal val music = MusicCoordinator(
-        app, viewModelScope, { _state.value }, ::awaitSource, ::showMusic, ::leaveMusic,
+        app, viewModelScope, state, ::awaitSource, ::showMusic, ::leaveMusic,
         hint = { _uiMessages.tryEmit(it) },
     )
 
@@ -1224,7 +1224,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun prepareVideo(item: FileItem, items: List<FileItem>) {
         val source = sources[item.handle.sourceKey] ?: return showError("文件源不存在")
-        music.pauseForVideo()
         cancelThumbnailRequests()
         browserMetadataJob?.cancel()
         searchJob?.cancel()
