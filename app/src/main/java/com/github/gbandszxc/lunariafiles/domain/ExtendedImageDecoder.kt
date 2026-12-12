@@ -19,7 +19,9 @@ import com.github.penfeizhou.animation.loader.ByteBufferLoader
 import com.github.penfeizhou.animation.webp.WebPDrawable
 import com.radzivon.bartoshyk.avif.coder.Coder
 import com.radzivon.bartoshyk.avif.coder.PreferredColorConfig as HeifColor
-import io.github.yuroyami.kiteimage.KiteImage
+import io.github.yuroyami.imagekodec.ColorTarget
+import io.github.yuroyami.imagekodec.ImageKodec
+import io.github.yuroyami.imagekodec.heic.ImageKodecHeic
 import java.nio.ByteBuffer
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -37,6 +39,11 @@ internal object ExtendedImageDecoder {
     private const val MIB = 1024 * 1024
     private val heap = Runtime.getRuntime().maxMemory()
     private val capacity = Semaphore(if (heap <= 192L * MIB) 1 else 2)
+    private val portableSlots = Semaphore(1)
+
+    init {
+        ImageKodecHeic.install()
+    }
 
     fun needsDecoder(format: ImageFormat, prefix: ByteArray) =
         format.customDecoder || format == ImageFormat.APNG ||
@@ -46,9 +53,9 @@ internal object ExtendedImageDecoder {
         when (format) {
             ImageFormat.SVG -> StaticSvg.header(bytes)
             ImageFormat.ICO -> WindowsIcon.header(bytes)
-            ImageFormat.TIFF -> KiteImage.probeOrNull(bytes)?.let { ImageHeader(it.displayWidth, it.displayHeight, format.mime) }
+            ImageFormat.TIFF, ImageFormat.AVIF, ImageFormat.HEIF ->
+                ImageKodec.probeOrNull(bytes)?.let { ImageHeader(it.displayWidth, it.displayHeight, format.mime) }
             ImageFormat.JXL -> JxlCoder.getSize(bytes)?.header(format)
-            ImageFormat.AVIF, ImageFormat.HEIF -> Coder().getSize(bytes)?.header(format)
             else -> null
         }?.takeIf { it.width > 0 && it.height > 0 }
     } catch (_: LinkageError) {
@@ -89,7 +96,7 @@ internal object ExtendedImageDecoder {
                     }
                 }
                 ImageFormat.ICO -> WindowsIcon.decode(bytes)?.asImage()
-                ImageFormat.TIFF -> tiff(bytes, target, model.cacheKey).asImage()
+                ImageFormat.TIFF -> portableBitmap(bytes, target, format, model.cacheKey).asImage()
                 ImageFormat.JXL, ImageFormat.AVIF, ImageFormat.HEIF ->
                     photo(bytes, format, target, model.cacheKey).asImage()
                 ImageFormat.APNG, ImageFormat.WEBP -> animation(bytes, format, target, thumbnail)
@@ -126,11 +133,35 @@ internal object ExtendedImageDecoder {
         return bytes
     }
 
-    private fun photo(bytes: ByteArray, format: ImageFormat, target: Size, key: String): Bitmap {
+    private suspend fun photo(bytes: ByteArray, format: ImageFormat, target: Size, key: String): Bitmap {
         if (format != ImageFormat.JXL && Build.VERSION.SDK_INT >= 28) {
             systemPhoto(bytes, format, target, key)?.let { return it }
         }
-        val info = header(format, bytes) ?: throw ImageFormatException("无法读取 ${format.name} 图片尺寸")
+        return softwarePhoto(bytes, format, target, key)
+    }
+
+    // 常用 ARM 设备优先走原生采样。x86 也能装载 avif-coder，但缺少其中的 HEVC 后端，
+    // getSize 或 decodeSampled 会按容器内容抛异常，不能以能否加载 .so 判断能力。
+    internal suspend fun softwarePhoto(bytes: ByteArray, format: ImageFormat, target: Size, key: String): Bitmap {
+        if (format == ImageFormat.JXL) return nativePhoto(bytes, format, target, key)
+        try {
+            return nativePhoto(bytes, format, target, key)
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: ImageFormatException) {
+            throw failure
+        } catch (_: Exception) {
+            // 当前容器或位深不受该原生后端支持。
+        } catch (_: LinkageError) {
+            // 设备无法载入原生库。
+        }
+        return portableBitmap(bytes, target, format, key)
+    }
+
+    private fun nativePhoto(bytes: ByteArray, format: ImageFormat, target: Size, key: String): Bitmap {
+        val dimensions = if (format == ImageFormat.JXL) JxlCoder.getSize(bytes) else Coder().getSize(bytes)
+        val info = checkNotNull(dimensions).header(format)
+        check(info.width > 0 && info.height > 0)
         ImageHeaders.remember(key, info)
         if (info.width.toLong() * info.height > minOf(64_000_000L, heap / 4)) {
             throw ImageFormatException("${format.name} 分辨率超出软件解码预算")
@@ -157,27 +188,29 @@ internal object ExtendedImageDecoder {
         null
     }
 
-    private fun tiff(bytes: ByteArray, target: Size, key: String): Bitmap {
-        val info = KiteImage.probeOrNull(bytes) ?: throw ImageFormatException("无法读取 TIFF 首图")
-        ImageHeaders.remember(key, ImageHeader(info.displayWidth, info.displayHeight, ImageFormat.TIFF.mime))
-        if (!info.isDecodable) throw ImageFormatException("暂不支持此 TIFF 压缩方式")
-        // 纯 Kotlin 解码器需展开首个 IFD。先约束工作集，再按行输出目标尺寸，避免第二份全大位图。
-        if (info.width.toLong() * info.height > minOf(20_000_000L, (heap - bytes.size) / 20)) {
-            throw ImageFormatException("TIFF 首图过大，内存不足")
+    private suspend fun portableBitmap(
+        bytes: ByteArray,
+        target: Size,
+        format: ImageFormat,
+        key: String,
+    ): Bitmap = portableSlots.withPermit {
+        val info = ImageKodec.probeOrNull(bytes) ?: throw ImageFormatException("无法读取 ${format.name} 图片尺寸")
+        if (!info.isDecodable) throw ImageFormatException("暂不支持此 ${format.name} 编码")
+        ImageHeaders.remember(key, ImageHeader(info.displayWidth, info.displayHeight, format.mime))
+        // 网格照片按块解码，其他格式仍可能暂存全幅像素。只允许一张图占用这份工作集。
+        val maxPixels = minOf(20_000_000L, (heap - bytes.size) / 20)
+        if (info.width.toLong() * info.height > maxPixels) {
+            throw ImageFormatException("${format.name} 分辨率超出软件解码预算")
         }
-        val decoded = KiteImage.decode(bytes, applyOrientation = true)
-        val size = target.fit(decoded.width, decoded.height)
-        if (size.width == decoded.width && size.height == decoded.height) {
-            return Bitmap.createBitmap(decoded.argb, size.width, size.height, Bitmap.Config.ARGB_8888)
-        }
-        val result = Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
-        val row = IntArray(size.width)
-        for (y in 0 until size.height) {
-            val offset = (y.toLong() * decoded.height / size.height).toInt() * decoded.width
-            for (x in row.indices) row[x] = decoded.argb[offset + (x.toLong() * decoded.width / size.width).toInt()]
-            result.setPixels(row, 0, row.size, 0, y, row.size, 1)
-        }
-        return result
+        val context = currentCoroutineContext()
+        val decoded = ImageKodec.decodeScaled(
+            bytes, target.width, target.height,
+            applyOrientation = true,
+            colorTarget = ColorTarget.Srgb(),
+            cancellationCheck = { context.ensureActive() },
+        )
+        context.ensureActive()
+        Bitmap.createBitmap(decoded.argb, decoded.width, decoded.height, Bitmap.Config.ARGB_8888)
     }
 
     private fun animation(bytes: ByteArray, format: ImageFormat, target: Size, thumbnail: Boolean): Image? {

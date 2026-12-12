@@ -237,7 +237,8 @@ dependencies {
     // 只用编解码接口，沿用应用的 Kotlin、AndroidX 与 Material 版本。
     implementation("io.github.awxkee:avif-coder:3.0.2") { isTransitive = false }
     implementation("io.github.awxkee:jxl-coder:2.6.1") { isTransitive = false }
-    implementation("io.github.yuroyami:kiteimage-jvm:0.1.0") { isTransitive = false }
+    // avif-coder 的 x86 / x86_64 构件没有 HEVC 后端。保留四架构均可运行的 Kotlin 兜底。
+    implementation("io.github.yuroyami:imagekodec-heic:0.4.0") { exclude(group = "org.jetbrains.kotlin") }
     implementation("com.hierynomus:smbj:0.14.0")
     implementation("com.rapid7.client:dcerpc:0.12.13")
     implementation("net.lingala.zip4j:zip4j:2.11.6")

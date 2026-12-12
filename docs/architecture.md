@@ -187,7 +187,9 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 
 普通图片直接读流，缩略图沿用内嵌 EXIF 优先策略并校正旋转与镜像。GIF 与 Android 9 起的动态 WebP 交给 Coil 动图扩展。APNG 和旧版动态 WebP 由 APNG4Android 处理，超过动画像素预算时尝试静帧。静态 SVG 先限制文档结构，禁止脚本、外链和 DTD，再由 Coil SVG 渲染。
 
-`ExtendedImageDecoder` 在应用堆上限不超过 192 MiB 的设备只允许一个容器解码请求，其余最多两个。需要完整输入的格式限制为堆上限的五分之一，另设 SVG 4 MiB、APNG / 旧版动态 WebP / ICO 16 MiB、其他容器 64 MiB 上限。HEIC / AVIF 在 Android 9 及以上优先尝试系统 `ImageDecoder`，失败或系统版本较旧时使用 avif-coder。JPEG XL 走 jxl-coder。两组原生库覆盖构建中的四个 ABI，均按目标区域采样。TIFF 用 Kotlin 首图解码，预检像素与预计工作集，不支持 JPEG 压缩的 TIFF。ICO 从大到小尝试内嵌 PNG 及未压缩 DIB。
+`ExtendedImageDecoder` 在应用堆上限不超过 192 MiB 的设备只允许一个容器解码请求，其余最多两个。需要完整输入的格式限制为堆上限的五分之一，另设 SVG 4 MiB、APNG / 旧版动态 WebP / ICO 16 MiB、其他容器 64 MiB 上限。
+
+HEIC / AVIF 在 Android 9 及以上优先尝试系统 `ImageDecoder`，失败或系统版本较旧时使用 avif-coder 按目标区域采样。该库的 x86 和 x86_64 构件只含 AV1 后端，HEVC 容器可能在读取尺寸时抛错。因此尺寸探测和原生解码失败的照片共用 ImageKodec 的 Kotlin 实现，启用 HEIC 模块，TIFF 首图也复用该路径。此路径串行执行，预检像素与工作集，按目标大小缩放、校正方向、转换为 sRGB，并在分块解码时检查取消。JPEG XL 由 jxl-coder 采样。ICO 从大到小尝试内嵌 PNG 及未压缩 DIB。
 
 ## 媒体预览
 
