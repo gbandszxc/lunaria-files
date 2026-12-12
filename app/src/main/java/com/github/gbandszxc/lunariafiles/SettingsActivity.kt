@@ -1079,7 +1079,7 @@ private val thirdPartyCredits = listOf(
         "https://lucide.dev/license",
     ),
     ThirdPartyCredit(
-        "AndroidX", "Android Jetpack · Compose、Room 与 Media3 · Apache 2.0",
+        "AndroidX", "Android Jetpack · Compose、Room、Media3 与 ExifInterface · Apache 2.0",
         "https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt",
     ),
     ThirdPartyCredit(
@@ -1099,12 +1099,32 @@ private val thirdPartyCredits = listOf(
         "https://github.com/libass/libass/blob/bbb3c7f1570a4a021e52683f3fbdf74fe492ae84/COPYING",
     ),
     ThirdPartyCredit(
-        "Coil", "Coil 贡献者 · 图片加载 · Apache 2.0",
+        "Coil", "Coil 贡献者 · 图片加载、动图与 SVG · Apache 2.0",
         "https://github.com/coil-kt/coil/blob/3.4.0/LICENSE.txt",
     ),
     ThirdPartyCredit(
         "jsoup", "Jonathan Hedley 与贡献者 · 电子书与 HTML 正文解析 · MIT",
         "https://jsoup.org/license",
+    ),
+    ThirdPartyCredit(
+        "AndroidSVG", "Paul LeBeau 与贡献者 · 静态矢量图渲染 · Apache 2.0",
+        "https://github.com/BigBadaboom/androidsvg",
+    ),
+    ThirdPartyCredit(
+        "APNG4Android", "penfeizhou 与贡献者 · APNG 与动态 WebP · Apache 2.0",
+        "https://github.com/penfeizhou/APNG4Android/blob/master/LICENSE",
+    ),
+    ThirdPartyCredit(
+        "avif-coder", "Radzivon Bartoshyk 与贡献者 · AVIF / HEIF 软件解码 · MIT",
+        "https://github.com/awxkee/avif-coder",
+    ),
+    ThirdPartyCredit(
+        "jxl-coder", "Radzivon Bartoshyk 与贡献者 · JPEG XL 解码 · Apache 2.0、BSD 3-Clause",
+        "https://github.com/awxkee/jxl-coder",
+    ),
+    ThirdPartyCredit(
+        "KiteImage", "Yuroyami 与贡献者 · TIFF 首图解码 · Apache 2.0",
+        "https://central.sonatype.com/artifact/io.github.yuroyami/kiteimage/0.1.0",
     ),
     ThirdPartyCredit(
         "SMBJ", "Jeroen van Erp 与贡献者 · SMB 文件访问 · Apache 2.0",

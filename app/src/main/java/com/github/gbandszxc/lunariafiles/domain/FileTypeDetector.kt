@@ -5,7 +5,6 @@ import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.domain.reader.BookFormat
 
 object FileTypeDetector {
-    private val image = setOf("jpg", "jpeg", "png", "webp", "gif")
     private val text = setOf(
         "txt", "text", "log", "md", "markdown", "rst", "csv", "tsv", "nfo",
         "lrc", "srt", "ass", "ssa", "vtt", "gitignore", "editorconfig",
@@ -18,7 +17,7 @@ object FileTypeDetector {
         if (isDirectory) return FileKind.Directory
         val ext = name.substringAfterLast('.', "").lowercase()
         return when (ext) {
-            in image -> FileKind.Image
+            in ImageFormat.extensions -> FileKind.Image
             in text -> FileKind.Text
             in audio -> FileKind.Audio
             in video -> FileKind.Video

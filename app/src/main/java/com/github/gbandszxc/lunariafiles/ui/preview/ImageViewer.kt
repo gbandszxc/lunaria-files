@@ -65,6 +65,8 @@ import com.github.gbandszxc.lunariafiles.domain.ImageHeaders
 import com.github.gbandszxc.lunariafiles.domain.ImageSpread
 import com.github.gbandszxc.lunariafiles.domain.ImageSpreads
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
+import com.github.gbandszxc.lunariafiles.domain.PreviewMetadata
+import com.github.gbandszxc.lunariafiles.domain.PreviewMetadataRepository
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
@@ -83,6 +85,7 @@ import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
 import com.github.gbandszxc.lunariafiles.viewmodel.SortDirection
 import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -337,9 +340,23 @@ fun ImageViewer(
         }
     }
     if (showInfoDialog) {
+        val item = ordered[selectedIndex]
+        var metadata by remember(item) { mutableStateOf<PreviewMetadata?>(null) }
+        LaunchedEffect(source, item) {
+            if (source != null) {
+                metadata = try {
+                    PreviewMetadataRepository().read(source, item)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    PreviewMetadata()
+                }
+            }
+        }
         FileInfoDialog(
             visible = true,
-            info = FileInfoBuilder.build(item = ordered[selectedIndex]),
+            info = FileInfoBuilder.build(item = item, sourceName = source?.title, previewMetadata = metadata),
+            loading = source != null && metadata == null,
             onDismissRequest = { showInfoDialog = false },
         )
     }
