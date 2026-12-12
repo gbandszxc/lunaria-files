@@ -28,6 +28,10 @@ import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepositor
 import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
+import com.github.gbandszxc.lunariafiles.domain.reader.bookFormat
+import com.github.gbandszxc.lunariafiles.domain.reader.canOpenAsText
+import com.github.gbandszxc.lunariafiles.domain.reader.isTypeScript
+import com.github.gbandszxc.lunariafiles.domain.reader.sampleText
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
 import com.github.gbandszxc.lunariafiles.domain.VideoSidecarMatch
 import com.github.gbandszxc.lunariafiles.domain.matchVideoAudio
@@ -340,6 +344,7 @@ internal sealed interface HistoryOpenResolution {
 internal suspend fun resolveHistoryFile(
     source: FileSource,
     normalizedPath: String,
+    asText: Boolean = false,
 ): HistoryOpenResolution {
     val trimmed = normalizedPath.trim('/')
     if (trimmed.isEmpty()) return HistoryOpenResolution.NotFound
@@ -347,6 +352,9 @@ internal suspend fun resolveHistoryFile(
     val items = source.list(parentPath)
     val matched = items.firstOrNull { it.handle.path.trim('/') == trimmed }
         ?: return HistoryOpenResolution.NotFound
+    if (asText && matched.canOpenAsText() || matched.kind == FileKind.Video && source.isTypeScript(matched)) {
+        return HistoryOpenResolution.Found(parentPath, matched.copy(kind = FileKind.Text), items)
+    }
     if (matched.kind == FileKind.Directory || matched.kind == FileKind.Other) {
         return HistoryOpenResolution.Unsupported
     }
@@ -597,7 +605,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (source.kind == SourceKind.Smb) delay(120)
                 val metadata = previewMetadata.read(source, item)
-                val textSnippet = if (item.kind == FileKind.Text) source.readPrefix(item.handle.path, 1024).toString(Charsets.UTF_8).trim().take(240) else null
+                val textSnippet = if (item.kind == FileKind.Text && item.bookFormat == null) {
+                    sampleText(source.readPrefix(item.handle.path, 2048)).text.trim().take(240)
+                } else null
                 synchronized(previewMetadataCache) {
                     previewMetadataCache[key] = CachedPreviewMetadata(metadata, textSnippet)
                 }
@@ -676,7 +686,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun openHistoryItem(sourceKey: String, path: String, name: String) {
+    fun openHistoryItem(sourceKey: String, path: String, name: String, asText: Boolean = false) {
         navigationJob?.cancel()
         navigationJob = viewModelScope.launch {
             val source = awaitSource(sourceKey) ?: run {
@@ -692,7 +702,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _uiMessages.tryEmit("正在打开 $name…")
             }
             val resolution = try {
-                resolveHistoryFile(source, normalizedPath)
+                resolveHistoryFile(source, normalizedPath, asText)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -893,7 +903,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             FileKind.Image -> prepareImage(item, previewItems(_state.value.browser.items, _state.value.browserSort, item))
             FileKind.Text -> prepareText(item)
             FileKind.Audio -> prepareMedia(item, isAudio = true, items = previewItems(_state.value.browser.items, _state.value.browserSort, item))
-            FileKind.Video -> prepareMedia(item, isAudio = false, items = previewItems(_state.value.browser.items, _state.value.browserSort, item))
+            FileKind.Video -> {
+                val siblings = previewItems(_state.value.browser.items, _state.value.browserSort, item)
+                if (item.name.endsWith(".ts", true)) {
+                    navigationJob = viewModelScope.launch {
+                        val source = sources[item.handle.sourceKey] ?: return@launch showError("文件源不存在")
+                        if (withContext(Dispatchers.IO) { source.isTypeScript(item) }) {
+                            prepareText(item.copy(kind = FileKind.Text))
+                        } else {
+                            prepareMedia(item, isAudio = false, items = siblings)
+                        }
+                    }
+                } else {
+                    prepareMedia(item, isAudio = false, items = siblings)
+                }
+            }
             FileKind.Other -> showError("暂不支持打开此文件类型")
         }
     }

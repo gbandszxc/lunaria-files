@@ -1,6 +1,10 @@
 package com.github.gbandszxc.lunariafiles.domain.reader
 
+import com.github.gbandszxc.lunariafiles.data.cacheKey
+import com.github.gbandszxc.lunariafiles.domain.PreviewMetadataRepository
+import com.github.gbandszxc.lunariafiles.domain.ThumbnailRepository
 import java.io.ByteArrayOutputStream
+import java.nio.file.Files
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -93,6 +97,36 @@ class EpubDocumentTest {
             xml("OEBPS/text/b.xhtml", "<html><body><p>终章</p></body></html>")
         }
         return DocumentFixture(output.toByteArray(), readLimit = 8177)
+    }
+
+    @Test
+    fun bookMetadataAndCoverShareTheDiskCacheAcrossBrowserAndHistoryWithoutProbingOrdinaryText() = runBlocking {
+        val source = epub()
+        val book = source.media("book.epub").item
+        val ordinary = source.media("notes.txt").item
+        val cache = Files.createTempDirectory("book-covers").toFile()
+        try {
+            val repository = ThumbnailRepository(cache, { _, _ -> error("unexpected EXIF") }) { bytes, file ->
+                assertContentEquals(cover, bytes)
+                file.parentFile?.mkdirs()
+                file.writeBytes(bytes)
+                file
+            }
+            assertNull(repository.thumbnailFile(source, ordinary))
+            assertEquals(0L, source.read)
+            val entries = PreviewMetadataRepository().read(source, book).entries.associate { it.label to it.value }
+            assertEquals("长河", entries["书名"])
+            assertEquals("叶青", entries["作者"])
+            assertEquals("3 个章节", entries["目录"])
+            val result = repository.thumbnailFile(source, book)
+            assertTrue(result?.isFile == true)
+            val read = source.read
+            val history = ThumbnailRepository(cache) { _, _ -> null }
+            assertEquals(result, history.findCachedFiles(listOf(book))[book.cacheKey()])
+            assertEquals(read, source.read)
+        } finally {
+            cache.deleteRecursively()
+        }
     }
 
     @Test

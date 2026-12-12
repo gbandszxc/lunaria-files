@@ -28,7 +28,8 @@ internal enum class BookFormat {
 }
 
 internal fun FileItem.canOpenAsText(): Boolean =
-    kind == FileKind.Other || name.endsWith(".svg", true) || name.endsWith(".ts", true)
+    kind == FileKind.Other || kind == FileKind.Image && name.endsWith(".svg", true) ||
+        kind == FileKind.Video && name.endsWith(".ts", true)
 
 internal class ReaderError(message: String) : Exception(message)
 
@@ -150,7 +151,8 @@ private val codeDeclaration = Regex("""(?m)^\s*(?:(?:public|export|private|async
 
 internal fun detectMode(name: String, language: CodeLanguage, sample: String): ReadingMode {
     if (BookFormat.of(name) != null) return ReadingMode.Novel
-    if (name.substringAfterLast('.').lowercase() in setOf("log", "md", "markdown")) return ReadingMode.Plain
+    val extension = name.substringAfterLast('.').lowercase()
+    if (extension in setOf("log", "md", "markdown", "lrc", "srt", "ass", "ssa", "vtt")) return ReadingMode.Plain
     if (language != CodeLanguage.Auto) return ReadingMode.Code
     return if (hasChapterSequence(sample)) ReadingMode.Novel else ReadingMode.Plain
 }
