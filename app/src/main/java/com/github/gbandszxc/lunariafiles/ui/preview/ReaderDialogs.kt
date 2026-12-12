@@ -68,7 +68,9 @@ internal fun ReaderDialogs(dialog: ReaderDialog, state: ReaderState, controller:
             title = "字符编码",
             labels = TextEncoding.entries.map { it.label },
             selected = settings.encoding.ordinal,
-            detected = info?.encoding?.label,
+            detected = remember(info) {
+                info?.sample?.let { runCatching { sampleText(it).encoding.label }.getOrNull() } ?: info?.encoding?.label
+            },
             preview = info?.sample?.let { bytes ->
                 { index ->
                     runCatching { sampleText(bytes, TextEncoding.entries[index]).text.trim().take(96) }
