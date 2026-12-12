@@ -278,6 +278,7 @@ fun TvActionButton(
     elevated: Boolean = false,
     shape: Shape = TvPillShape,
     contentDescription: String? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     TvActionButtonImpl(
         icon = icon,
@@ -294,6 +295,7 @@ fun TvActionButton(
         contentDescription = contentDescription,
         contentAlignment = Alignment.Center,
         labelStyle = TvType.label,
+        onLongClick = onLongClick,
     )
 }
 
@@ -313,6 +315,7 @@ private fun TvActionButtonImpl(
     contentDescription: String?,
     contentAlignment: Alignment,
     labelStyle: TextStyle,
+    onLongClick: (() -> Unit)?,
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
     val density = LocalDensity.current
@@ -416,6 +419,8 @@ private fun TvActionButtonImpl(
                 enabled = enabled,
                 role = Role.Button,
                 onClick = onClick,
+                onLongClick = onLongClick,
+                menuOpensLongClick = false,
                 interactionSource = interactionSource,
                 onKeyPressChange = { keyPressed = it },
             )
@@ -472,6 +477,7 @@ fun Modifier.tvClickable(
     onClick: () -> Unit,
     onTouchClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    menuOpensLongClick: Boolean = true,
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     onKeyPressChange: ((Boolean) -> Unit)? = null,
 ): Modifier {
@@ -489,7 +495,8 @@ fun Modifier.tvClickable(
                     val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                     val onLongPress = currentOnLongClick.value
                     when {
-                        shortcuts.matches(ShortcutAction.BrowserMenu, event.nativeKeyEvent.keyCode) && onLongPress != null -> {
+                        menuOpensLongClick && onLongPress != null &&
+                            shortcuts.matches(ShortcutAction.BrowserMenu, event.nativeKeyEvent.keyCode) -> {
                             if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) onLongPress()
                             true
                         }

@@ -404,14 +404,16 @@ fun TvProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
     focused: Boolean = false,
+    fill: Brush? = null,
 ) {
     val glassTrack = remember { Modifier.tvLiquidGlass(TvPillShape, TvColors.GlassPill, drawRim = false) }
+    val brush = fill ?: remember(focused) { SolidColor(if (focused) TvColors.FocusRing else TvColors.Accent) }
     Canvas(modifier.fillMaxWidth().height(8.dp).then(glassTrack)) {
         val fraction = progress.coerceIn(0f, 1f)
         val cornerRadius = CornerRadius(size.height / 2f)
         if (fraction > 0f) {
             drawRoundRect(
-                color = if (focused) TvColors.FocusRing else TvColors.Accent,
+                brush = brush,
                 size = Size(size.width * fraction, size.height),
                 cornerRadius = cornerRadius,
             )
