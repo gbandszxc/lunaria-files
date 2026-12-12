@@ -7,6 +7,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.ReadingLocation
+import com.github.gbandszxc.lunariafiles.data.ReadingMode
+import com.github.gbandszxc.lunariafiles.data.ReadingOptions
+import com.github.gbandszxc.lunariafiles.data.ReadingState
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
@@ -109,6 +113,28 @@ class AppDatabaseTest {
         assertEquals(emptyList<SmbConnectionEntity>(), database.smbConnectionDao().observeAll().first())
         assertNull(database.browserNavigationDao().locationFor("smb:nas"))
         assertNull(database.browserNavigationDao().focusAnchorFor("smb:nas", ""))
+    }
+
+    @Test
+    fun document_reading_is_versioned_and_late_writes_cannot_restore_a_removed_source() = runBlocking {
+        val connections = SmbConnectionRepository(database)
+        connections.save(SmbConnectionInfo("nas", "NAS", "192.0.2.1", share = "books", username = "", password = ""))
+        val book = FileItem("a.epub", FileHandle("smb:nas", SourceKind.Smb, "a.epub"), FileKind.Text, 42L, 100L)
+        val local = book.copy(handle = FileHandle("local", SourceKind.Local, "a.epub"))
+        val saved = ReadingState(
+            ReadingOptions(mode = ReadingMode.Novel, novelFontSp = 27, widthPercent = 70),
+            ReadingLocation("content/ch01.xhtml", 130),
+        )
+        val reading = ReadingRepository(database)
+        reading.save(book, saved)
+        reading.save(local, saved.copy(location = ReadingLocation("content/preface.xhtml", 12)))
+        assertEquals(saved, ReadingRepository(database).read(book))
+        assertEquals(ReadingState(), reading.read(book.copy(size = 52L)))
+        assertEquals(ReadingState(), reading.read(book.copy(modifiedAtMillis = 102L)))
+        connections.delete("nas")
+        reading.save(book, saved)
+        assertEquals(ReadingState(), reading.read(book))
+        assertEquals(12, reading.read(local).location.offset)
     }
 
     @Test

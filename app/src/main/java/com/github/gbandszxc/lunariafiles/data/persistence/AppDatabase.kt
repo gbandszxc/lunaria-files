@@ -132,14 +132,16 @@ interface BrowserNavigationDao {
         SmbConnectionEntity::class, AppPreferenceEntity::class, BrowserLocationEntity::class,
         BrowserFocusAnchorEntity::class, FileOpenHistoryEntry::class, RecycledFile::class,
         PluginEntry::class, PluginOption::class, GitHubSessionEntity::class, VideoPlaybackPositionEntity::class,
+        DocumentReadingEntity::class,
     ],
-    version = 9,
+    version = 10,
     autoMigrations = [
         AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7, spec = AppDatabase.RemoveDanmakuSessions::class),
         AutoMigration(from = 7, to = 8),
         AutoMigration(from = 8, to = 9, spec = AppDatabase.MergeHistory::class),
+        AutoMigration(from = 9, to = 10),
     ],
     exportSchema = true,
 )
@@ -164,6 +166,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun pluginDao(): PluginDao
     abstract fun gitHubSessionDao(): GitHubSessionDao
     abstract fun videoPlaybackPositionDao(): VideoPlaybackPositionDao
+    abstract fun documentReadingDao(): DocumentReadingDao
 }
 
 object AppDatabaseProvider {
@@ -204,6 +207,7 @@ class SmbConnectionRepository internal constructor(
             navigation.deleteFocusAnchorsForSource("smb:$id")
             database.fileOpenHistoryDao().deleteForSource("smb:$id")
             database.videoPlaybackPositionDao().deleteForSource("smb:$id")
+            database.documentReadingDao().deleteForSource("smb:$id")
             database.appPreferenceDao().delete(PlaybackSettingsRepository.SCREENSHOT_DIRECTORY_KEY, "smb:$id/")
         }
     }
