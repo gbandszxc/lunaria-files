@@ -392,7 +392,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
     override suspend fun openStream(path: String): InputStream = openStream(path, null)
 
     override fun openRandomAccess(path: String, sizeHint: Long?): RandomAccessReader =
-        SmbRandomAccessReader(path)
+        SmbRandomAccessReader(path, sizeHint?.takeIf { it >= 0 })
 
     override suspend fun warmUp(path: String) = withContext(Dispatchers.IO) {
         try {
@@ -462,20 +462,15 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
 
     override suspend fun openStream(path: String, sizeHint: Long?): InputStream = openStream(path, sizeHint, null)
 
-    internal suspend fun openStreamFrom(path: String, startOffset: Long, sizeHint: Long?): InputStream {
-        if (startOffset <= 0L) return openStream(path, sizeHint)
-        val stream = SmbInputStream(path, sizeHint, null, currentCoroutineContext()[Job], initialOffset = startOffset)
-        return try {
-            withContext(Dispatchers.IO) { stream.open() }
-            stream
-        } catch (error: Throwable) {
-            withContext(NonCancellable + Dispatchers.IO) { stream.close() }
-            throw error
-        }
+    /** 原图与缩略图都只读目录记录的这一版。普通复制流仍会核对服务端实际长度。 */
+    internal suspend fun openImageStream(item: FileItem, startOffset: Long = 0L): InputStream {
+        val size = item.size?.takeIf { it >= 0L }
+        require(startOffset >= 0L && (size == null || startOffset <= size))
+        return openStream(item.handle.path, size, size, startOffset)
     }
 
-    private suspend fun openStream(path: String, sizeHint: Long?, length: Long?): InputStream {
-        val stream = SmbInputStream(path, sizeHint, length, currentCoroutineContext()[Job])
+    private suspend fun openStream(path: String, sizeHint: Long?, length: Long?, startOffset: Long = 0L): InputStream {
+        val stream = SmbInputStream(path, sizeHint, length, currentCoroutineContext()[Job], initialOffset = startOffset)
         return try {
             // Open on the fetch dispatcher before Coil enters its interruptible decoder.
             withContext(Dispatchers.IO) { stream.open() }
@@ -741,7 +736,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         .filter { it.isNotBlank() }
         .joinToString("/")
 
-    private inner class SmbRandomAccessReader(private val path: String) : AsyncChunkReader {
+    private inner class SmbRandomAccessReader(private val path: String, private val size: Long?) : AsyncChunkReader {
         private val openLock = Any()
         @Volatile private var opened: OpenedFile? = null
         @Volatile private var closed = false
@@ -782,7 +777,15 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
             }
         }
 
-        override fun readChunkAsync(offset: Long, maxBytes: Int): ChunkFuture? {
+        private fun availableBytes(offset: Long, maxBytes: Int): Int {
+            if (offset < 0 || maxBytes <= 0) return 0
+            return if (size == null) maxBytes else (size - offset).coerceIn(0L, maxBytes.toLong()).toInt()
+        }
+
+        override fun readChunkAsync(offset: Long, maxBytes: Int): ChunkFuture? =
+            requestChunk(offset, availableBytes(offset, maxBytes))
+
+        private fun requestChunk(offset: Long, maxBytes: Int): ChunkFuture? {
             val current = opened ?: return null
             if (closed || offset < 0L || maxBytes <= 0) return null
             val chunkSize = current.readBufferSize
@@ -910,14 +913,16 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         override fun readAtBlocking(offset: Long, target: ByteArray, targetOffset: Int, maxBytes: Int): Int {
             if (offset < 0L || maxBytes <= 0) return 0
             if (targetOffset < 0 || maxBytes > target.size - targetOffset) throw IndexOutOfBoundsException()
+            val limit = availableBytes(offset, maxBytes)
+            if (limit == 0) return 0
             return retryConnectionOnce(retryable = { !closed && isRetryableSmbFailure(it) }) {
                 val current = ensureOpen()
                 try {
                     var total = 0
                     val chunkSize = current.readBufferSize
-                    while (total < maxBytes) {
+                    while (total < limit) {
                         if (closed) throw IOException("SMB 读取器已关闭")
-                        val count = current.file.read(target, offset + total, targetOffset + total, minOf(maxBytes - total, chunkSize))
+                        val count = current.file.read(target, offset + total, targetOffset + total, minOf(limit - total, chunkSize))
                         if (count <= 0) break
                         total += count
                     }
@@ -930,10 +935,11 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         }
 
         override suspend fun readAt(offset: Long, maxBytes: Int): ByteArray = withContext(Dispatchers.IO) {
-            if (offset < 0L || maxBytes <= 0) return@withContext ByteArray(0)
-            val buffer = ByteArray(maxBytes)
-            val read = readAtBlocking(offset, buffer, 0, maxBytes)
-            if (read <= 0) ByteArray(0) else if (read == maxBytes) buffer else buffer.copyOf(read)
+            val limit = availableBytes(offset, maxBytes)
+            if (limit == 0) return@withContext ByteArray(0)
+            val buffer = ByteArray(limit)
+            val read = readAtBlocking(offset, buffer, 0, limit)
+            if (read == limit) buffer else buffer.copyOf(read)
         }
 
         override fun close() {
@@ -1037,7 +1043,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
             if (next === request) pending.removeFirst()
             job?.ensureActive()
             val bytes = decodeReadResponse(response, request.length)
-            if (bytes.isEmpty() && offset < readAheadEnd) throw EOFException("SMB 文件读取提前结束")
+            if (bytes.isEmpty() && offset < (length ?: readAheadEnd)) throw EOFException("SMB 文件读取提前结束")
             return bytes
         }
 

@@ -209,7 +209,7 @@ class ThumbnailRepository internal constructor(
     private suspend fun imageStream(source: FileSource, item: FileItem, prefix: ByteArray): java.io.InputStream {
         if (item.size != null && prefix.size.toLong() >= item.size) return prefix.inputStream()
         if (source is SmbFileSource) {
-            val tail = source.openStreamFrom(item.handle.path, prefix.size.toLong(), item.size)
+            val tail = source.openImageStream(item, prefix.size.toLong())
             return SequenceInputStream(prefix.inputStream(), tail)
         }
         return source.openStream(item.handle.path, item.size)
