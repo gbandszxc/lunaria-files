@@ -84,6 +84,12 @@ class ImagePreviewTest {
             assertEquals(item.name, FileKind.Image, item.kind)
             val image = render(item)
             assertTrue(item.name, image.width > 0 && image.height > 0)
+            if (item.name == "still.heic") {
+                // 编码帧为 64×64，clap 只显示左上角 32×48。旧系统可能返回整帧。
+                assertEquals(32, image.width)
+                assertEquals(48, image.height)
+                assertEquals(32f / 48f, ImageHeaders.read(source, item)!!.ratio, .001f)
+            }
             if (item.name.startsWith("motion")) {
                 assertTrue(item.name, (image as? DrawableImage)?.drawable is Animatable)
             }
@@ -120,6 +126,20 @@ class ImagePreviewTest {
         val corner = bitmap.getPixel(2, 2)
         assertTrue(Color.red(corner) > 210 && Color.green(corner) > 170 && Color.blue(corner) < 80)
         bitmap.recycle()
+    }
+
+    @Test
+    fun mirroredHeicKeepsTheSameCornerAfterRotationInPhotoAndThumbnail() = runBlocking {
+        // 有的系统只转 90°，返回的尺寸也正确，但左上角为绿色而不是黄色。
+        copyFixture("mirrored.heic")
+        val item = source.list("").single()
+        val image = render(item, 32, 48).toBitmap()
+        val thumb = thumbnail(item)
+        for (bitmap in listOf(image, thumb)) {
+            val pixel = bitmap.getPixel(3, 3)
+            assertTrue(Color.red(pixel) > 210 && Color.green(pixel) > 170 && Color.blue(pixel) < 80)
+        }
+        thumb.recycle()
     }
 
     @Test

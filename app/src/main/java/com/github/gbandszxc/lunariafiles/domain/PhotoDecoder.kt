@@ -72,8 +72,9 @@ internal object PhotoDecoder {
         return portable.probeOrNull(bytes)
     }
 
-    // 大图走原生缩放。部分系统读取 HEIC 时会直接抛弃透明通道。
+    // 部分系统读取 HEIC 时只应用旋转，忽略 imir 镜像，或者丢弃透明通道。
     private fun ImageInfo.preferNative(target: Size): Boolean {
+        if (orientation.toImageOrientation().flipped) return true
         if (bitDepth != 8) return false
         if (hasAlpha) return true
         if (width.toLong() * height < LARGE_PHOTO) return false
@@ -97,7 +98,7 @@ internal object PhotoDecoder {
         val platform = allowPlatform && format != ImageFormat.JXL
         val nativeFirst = info?.preferNative(target) == true
         if (platform && !nativeFirst && Build.VERSION.SDK_INT >= 28) {
-            systemPhoto(bytes, format, target, key)?.let { return it }
+            systemPhoto(bytes, format, target, key, info)?.let { return it }
         }
         currentCoroutineContext().ensureActive()
         try {
@@ -113,7 +114,7 @@ internal object PhotoDecoder {
         if (format == ImageFormat.JXL) throw ImageFormatException("无法解码 JPEG XL 图片")
         currentCoroutineContext().ensureActive()
         if (platform && nativeFirst && Build.VERSION.SDK_INT >= 28) {
-            systemPhoto(bytes, format, target, key)?.let { return it }
+            systemPhoto(bytes, format, target, key, info)?.let { return it }
         }
         return portableBitmap(bytes, target, format, key)
     }
@@ -138,7 +139,7 @@ internal object PhotoDecoder {
         } else NativePhotoDecoder.size(encoded, format) ?: return null
         if (dimensions.width <= 0 || dimensions.height <= 0) return null
         // libavif JNI 会裁剪，但不会应用 irot / imir。先按显示方向计算布局和采样比例。
-        val orientation = if (avif != null) avifOrientation(transform) else ImageOrientation()
+        val orientation = if (avif != null) transform.toImageOrientation() else ImageOrientation()
         val info = (if (orientation.swapAxes) dimensions.swapped() else dimensions).header(format)
         ImageHeaders.remember(key, info)
         if (info.width.toLong() * info.height > minOf(64_000_000L, heap / 4)) {
@@ -189,7 +190,7 @@ internal object PhotoDecoder {
     private fun Size.header(format: ImageFormat) = ImageHeader(width, height, format.mime)
     private fun Size.swapped() = Size(height, width)
 
-    private fun avifOrientation(transform: Orientation?): ImageOrientation = when (transform) {
+    private fun Orientation?.toImageOrientation(): ImageOrientation = when (this) {
         Orientation.FlipHorizontal -> ImageOrientation(0, true)
         Orientation.Rotate180 -> ImageOrientation(180)
         Orientation.FlipVertical -> ImageOrientation(180, true)
@@ -201,8 +202,19 @@ internal object PhotoDecoder {
     }
 
     @RequiresApi(28)
-    private fun systemPhoto(bytes: ByteArray, format: ImageFormat, target: Size, key: String): Bitmap? = try {
+    private fun systemPhoto(
+        bytes: ByteArray,
+        format: ImageFormat,
+        target: Size,
+        key: String,
+        expected: ImageInfo?,
+    ): Bitmap? = try {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+            // Android 11 部分 HEIC 解码器会忽略 clap 裁剪区域，返回含补边的编码尺寸。
+            // 在分配位图和更新双页尺寸缓存前停止，交给能应用容器变换的解码器。
+            if (expected != null &&
+                (info.size.width != expected.displayWidth || info.size.height != expected.displayHeight)
+            ) throw java.io.IOException("系统解码尺寸与图片显示区域不符")
             ImageHeaders.remember(key, info.size.header(format))
             val size = target.fit(info.size.width, info.size.height)
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
