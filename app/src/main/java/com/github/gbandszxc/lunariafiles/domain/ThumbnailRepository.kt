@@ -151,14 +151,15 @@ class ThumbnailRepository internal constructor(
         val format = ImageFormat.sniff(prefix, ImageFormat.fromName(item.name))
         val orientation = if (context == null) ImageOrientation() else ImageHeaders.orientation(prefix, format)
         embedded?.let { bytes ->
-            val thumbnail = exifThumbnailer?.invoke(bytes, target) ?: createExifThumbnail(bytes, target, orientation)
+            val thumbnail = if (exifThumbnailer != null) exifThumbnailer(bytes, target)
+                else createExifThumbnail(bytes, target, orientation)
             if (thumbnail != null) {
                 resolvedThumbnails[key] = thumbnail
                 return thumbnail
             }
         }
         val bitmap = when {
-            format?.customDecoder == true || (format == ImageFormat.WEBP && prefix.animatedWebP()) ->
+            format?.customDecoder == true || (format == ImageFormat.WEBP && prefix.animatedWebP() && Build.VERSION.SDK_INT < 28) ->
                 extendedThumbnail(source, item, prefix, format)
             else -> sampledImage(source, item, local, prefix, key, format, orientation)
         }

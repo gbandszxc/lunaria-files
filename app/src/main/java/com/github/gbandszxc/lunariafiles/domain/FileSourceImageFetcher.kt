@@ -30,8 +30,8 @@ class FileSourceImageFetcher(
             stream.request(if (fallback == ImageFormat.PNG || fallback == ImageFormat.APNG) 8192L else 32L)
             val prefix = stream.peek().use { it.readByteArray(stream.buffer.size.coerceAtMost(8192)) }
             val format = ImageFormat.sniff(prefix, fallback)
-            if (format != null && ExtendedImageDecoder.needsDecoder(format, prefix)) {
-                val image = ExtendedImageDecoder.decode(data, stream, format, options)
+            val image = format?.let { ExtendedImageDecoder.preview(data, stream, it, prefix, options) }
+            if (image != null) {
                 return ImageFetchResult(image, isSampled = true, dataSource = opened.dataSource)
             }
             return SourceFetchResult(

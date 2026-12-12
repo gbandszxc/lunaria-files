@@ -80,7 +80,7 @@ Android 14 及以上可能要求你选择允许访问的照片和视频范围。
 
 名称排序时漫画按 `1、2、10` 的自然顺序阅读，也遵循你在目录中指定的升降序、时间或大小排序。胶卷标出「当前」和「同屏」，切回单页、查看文件信息、返回目录都定位到「当前」。
 
-图片支持 JPEG（含 JFIF）、PNG、BMP、GIF、WebP、APNG、静态 SVG、HEIC / HEIF、AVIF、JPEG XL、TIFF 和 ICO。GIF、动态 WebP 和常见 APNG 可播放动画，缩略图使用静帧。TIFF 只读首图，ICO 优先使用大尺寸图标，HEIF、AVIF 和 JPEG XL 按静态图显示。SVG 限于本地静态内容。特殊编码、超大容器或超出设备内存预算时会提示失败，可单独重试。
+图片支持 JPEG（含 JFIF）、PNG、BMP、GIF、WebP、APNG、静态 SVG、HEIC / HEIF、AVIF、JPEG XL、TIFF 和 ICO。GIF、动态 WebP 和常见 APNG 可播放动画，缩略图使用静帧。动图超过设备预算时尝试显示静帧。TIFF 只读首图，ICO 优先使用大尺寸图标，HEIF、AVIF 和 JPEG XL 按静态图显示。SVG 仅渲染文件内的静态内容。特殊编码、超大容器或超出设备内存预算时会提示失败，可单独重试。
 
 ## 当前限制
 

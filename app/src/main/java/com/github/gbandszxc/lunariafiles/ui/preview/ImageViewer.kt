@@ -60,6 +60,7 @@ import coil3.size.Precision
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
+import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.domain.ComicNameOrder
 import com.github.gbandszxc.lunariafiles.domain.ImageHeaders
 import com.github.gbandszxc.lunariafiles.domain.ImageSpread
@@ -95,6 +96,14 @@ import kotlinx.coroutines.withContext
 private val FilmstripHeight = 96.dp
 private val FilmstripItemWidth = 112.dp
 private val FilmstripFallbackIconSize = 32.dp
+
+private fun ShortcutBindings.imageKey(action: ShortcutAction, rightToLeft: Boolean): Int? {
+    if (!rightToLeft || !isDefault(action)) return keyCode(action)
+    val opposite = if (action == ShortcutAction.ImagePrevious) ShortcutAction.ImageNext else ShortcutAction.ImagePrevious
+    val reversed = opposite.defaultKeyCode
+    val conflict = findConflict(action, reversed)
+    return if (conflict != null && !isDefault(conflict)) keyCode(action) else reversed
+}
 
 @Composable
 fun ImageViewer(
@@ -174,7 +183,10 @@ fun ImageViewer(
     val modeFocus = remember { FocusRequester() }
     val filmstripState = rememberLazyListState()
     LaunchedEffect(controlsVisible, stage.hasFailure) {
-        if (!controlsVisible && !stage.hasFailure) viewerFocus.requestFocus()
+        if (!controlsVisible) {
+            toolbarFocused = false
+            if (!stage.hasFailure) viewerFocus.requestFocus()
+        }
     }
     // 同屏伙伴和邻页只持有缩略图请求，不进入选中、历史或目录定位流程。
     LaunchedEffect(ordered, selectedIndex, spread, ready, options.doublePage) {
@@ -226,8 +238,8 @@ fun ImageViewer(
         if (showInfoDialog) showInfoDialog = false else controlsVisible = false
     }
     val shortcuts = LocalAppShortcuts.current
-    val reverseKeys = rightToLeft && shortcuts.isDefault(ShortcutAction.ImagePrevious) &&
-        shortcuts.isDefault(ShortcutAction.ImageNext)
+    val previousKey = shortcuts.imageKey(ShortcutAction.ImagePrevious, rightToLeft)
+    val nextKey = shortcuts.imageKey(ShortcutAction.ImageNext, rightToLeft)
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .onShortcutKey(shortcuts.keyCode(ShortcutAction.ImageInfo)) { if (state.image != null) showInfoDialog = true }
@@ -242,12 +254,12 @@ fun ImageViewer(
                         true
                     }
                     event.type != KeyEventType.KeyDown -> false
-                    shortcuts.matches(ShortcutAction.ImagePrevious, code) -> {
-                        turn(reverseKeys)
+                    previousKey == code -> {
+                        turn(false)
                         true
                     }
-                    shortcuts.matches(ShortcutAction.ImageNext, code) -> {
-                        turn(!reverseKeys)
+                    nextKey == code -> {
+                        turn(true)
                         true
                     }
                     event.key == Key.DirectionUp && stage.hasFailure -> {
