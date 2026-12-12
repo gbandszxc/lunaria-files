@@ -2,6 +2,8 @@
 
 2026-12-12 · [最初方案](plan/media-previews.md) · [操作说明](../README.md) · [数据和播放架构](architecture.md)
 
+以下记录对应首轮媒体预览改造。后续已替换图片解码库，各架构的干净构建大小、HEIC 分块内存和 AVIF / JPEG XL 实测见[大图解码对照](image-decoder-validation.md)。
+
 ## 实现范围
 
 - **音频**沿用 Lunaria 的主题、文件源、缓冲和音频解码路径，用 Compose 实现 TSM 播放布局和全屏交互。系统媒体键与播放页操作共用一个队列。返回浏览继续播放，打开视频暂停音乐并让出媒体键，切回时由用户恢复。

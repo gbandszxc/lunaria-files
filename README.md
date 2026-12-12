@@ -108,7 +108,7 @@ Android 14 及以上可能要求你选择允许访问的照片和视频范围。
 
 构建、测试、项目结构、数据流与实现约束统一记录在
 [`docs/architecture.md`](docs/architecture.md)。
-媒体预览的设备覆盖范围、性能对照和限制见[验收记录](docs/media-preview-validation.md)。
+媒体预览的设备覆盖范围、性能对照和限制见[验收记录](docs/media-preview-validation.md)。图片解码器的选型、各架构安装包大小和大图耗时见[大图解码对照](docs/image-decoder-validation.md)。
 
 - [`DESIGN.md`](DESIGN.md)：电视端 UI、焦点与交互规范
 - [`PRODUCT.md`](PRODUCT.md)：产品定位与设计原则
