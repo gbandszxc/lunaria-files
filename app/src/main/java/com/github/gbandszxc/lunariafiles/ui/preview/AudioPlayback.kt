@@ -180,7 +180,6 @@ class AudioPlaybackController(
         val mediaSource = DefaultMediaSourceFactory(factory, extractorsFactory)
             .createMediaSource(
                 MediaItem.Builder().setUri(media.uri).setMediaId(media.item.name)
-                    .setMediaMetadata(MediaMetadata.Builder().setDisplayTitle(tags?.title ?: media.item.name).build())
                     .build(),
             )
         player.setMediaSource(mediaSource, positionMs)
