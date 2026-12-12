@@ -73,9 +73,10 @@ internal class AudioFocusTargets {
     val controls = AudioControl.entries.associateWith { FocusRequester() }
     var lastControl by mutableStateOf(AudioControl.Play)
     var last = seek
-
-    fun track(target: FocusRequester) = Modifier.onFocusChanged { if (it.isFocused) last = target }
 }
+
+internal fun Modifier.trackAudioFocus(focus: AudioFocusTargets, target: FocusRequester) =
+    onFocusChanged { if (it.isFocused) focus.last = target }
 
 internal val KeyEvent.isAudioConfirm: Boolean
     get() = key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter

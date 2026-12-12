@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -277,7 +278,7 @@ internal fun FileOpenHistoryScreen(
     var category by rememberSaveable { mutableStateOf(FileKind.Audio.name.takeIf { initialAudio }) }
     var contextMenuEntry by remember { mutableStateOf<FileOpenHistoryEntry?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    var requestedPage by rememberSaveable { mutableStateOf(0) }
+    var requestedPage by rememberSaveable { mutableIntStateOf(0) }
     val musicActive = category == FileKind.Audio.name && music != null
     val audioEntries = if (musicActive) key(query) {
         remember(music, query) { music.history(query) }.collectAsState(initial = null).value

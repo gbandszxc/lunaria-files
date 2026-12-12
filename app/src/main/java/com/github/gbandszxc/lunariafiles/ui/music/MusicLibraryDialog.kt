@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +39,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.github.gbandszxc.lunariafiles.data.persistence.AudioLibraryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.AudioPlaylist
@@ -67,9 +69,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** 长按收藏时冻结发起操作的曲目，即使后台切歌也不会将下一首误加到歌单。 */
@@ -102,9 +102,10 @@ internal fun MusicLibraryDialog(
     val scope = rememberCoroutineScope()
     val summaries by library.summaries.collectAsState(initial = emptyList())
     val recent by library.lastTrack.collectAsState(initial = null)
+    val player by playback.collectAsStateWithLifecycle()
     val current by remember(playback) {
-        playback.map { it.track() to it.playing }.distinctUntilChanged()
-    }.collectAsState(initial = playback.value.track() to playback.value.playing)
+        derivedStateOf { player.track() to player.playing }
+    }
     var adding by remember(request) { mutableStateOf(request.add) }
     var selected by remember { mutableStateOf<AudioPlaylist?>(null) }
     var confirmation by remember { mutableStateOf<FileConfirmation?>(null) }
@@ -328,7 +329,8 @@ private fun LibraryOverview(
         }
     }
     val ready = showHistory || summaries.isNotEmpty()
-    LaunchedEffect(ready) { if (ready) first.requestFocus() }
+    // 冷启动时续播快照可能在历史入口之后到达，首个可用操作仍应是「继续上次播放」。
+    LaunchedEffect(ready, showPlayback) { if (ready) first.requestFocus() }
 }
 
 @Composable

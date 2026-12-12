@@ -78,7 +78,7 @@ internal fun AudioTopBar(
     val first = if (tracks.isNotEmpty()) focus.queue else focus.library
     val end = if (plugins.isNotEmpty()) focus.plugin else FocusRequester.Cancel
     fun item(current: FocusRequester, left: FocusRequester, right: FocusRequester): Modifier =
-        (if (hasMedia) focus.track(current) else Modifier).audioFocus(current, left, right, down = down)
+        (if (hasMedia) Modifier.trackAudioFocus(focus, current) else Modifier).audioFocus(current, left, right, down = down)
     Row(
         Modifier.fillMaxWidth().height(TvSizes.toolbar),
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
@@ -147,7 +147,7 @@ internal fun AudioBody(
             AudioCoverButton(
                 painter = painter,
                 onOpen = onOpenCover,
-                modifier = focus.track(focus.cover).audioFocus(
+                modifier = Modifier.trackAudioFocus(focus, focus.cover).audioFocus(
                     requester = focus.cover,
                     right = if (state.timedText.isNotEmpty()) focus.lyrics else focus.seek,
                     up = if (queueAvailable) focus.queue else focus.library,
@@ -169,7 +169,7 @@ internal fun AudioBody(
                     fullscreen = false,
                     onSeek = actions.onSeek,
                     modifier = Modifier.weight(1f).fillMaxWidth()
-                        .then(focus.track(focus.lyrics))
+                        .trackAudioFocus(focus, focus.lyrics)
                         .audioFocus(focus.lyrics, left = focus.cover),
                 )
             }
@@ -264,7 +264,7 @@ private fun AudioTimeline(
         onScrubPreview = { touchPreview = it },
         onScrubStateChanged = { if (!it) touchPreview = null },
         modifier = Modifier.fillMaxWidth()
-            .then(focus.track(focus.seek))
+            .trackAudioFocus(focus, focus.seek)
             .audioFocus(focus.seek, up = focus.cover, down = focus.controls.getValue(focus.lastControl))
             .onFocusChanged { if (!it.isFocused) finish() }
             .onPreviewKeyEvent { event ->
@@ -414,7 +414,7 @@ private fun AudioButton(
             control == AudioControl.Timer && selected -> "睡眠定时，剩余$label"
             else -> label
         },
-        modifier = focus.track(target)
+        modifier = Modifier.trackAudioFocus(focus, target)
             .bringIntoViewRequester(bringIntoView)
             .onFocusChanged {
                 focused = it.isFocused
