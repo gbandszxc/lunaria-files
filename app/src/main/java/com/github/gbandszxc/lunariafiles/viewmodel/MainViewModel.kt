@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.gbandszxc.lunariafiles.data.FileItem
+import com.github.gbandszxc.lunariafiles.domain.supportsThumbnail
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.FileSource
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
@@ -724,7 +725,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             thumbnails.rememberDirectory(sourceKey, parentPath, directoryItems)
             val preCached = thumbnails.findCachedFiles(directoryItems)
             val thumbnailKeys = directoryItems.asSequence()
-                .filter { it.kind in MEDIA_THUMBNAIL_KINDS }
+                .filter { it.supportsThumbnail() }
                 .map(::thumbKey)
                 .toSet()
 
@@ -851,7 +852,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 thumbnails.rememberDirectory(sourceKey, path, items)
                 val preCached = thumbnails.findCachedFiles(items)
                 if (_state.value.screen == screen) {
-                    val thumbnailKeys = items.asSequence().filter { it.kind in MEDIA_THUMBNAIL_KINDS }.map(::thumbKey).toSet()
+                    val thumbnailKeys = items.asSequence().filter { it.supportsThumbnail() }.map(::thumbKey).toSet()
                     val browser = BrowserState(items = items)
                     browserCache[screen] = browser
                     _state.update {
@@ -902,7 +903,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun requestThumbnailWork(item: FileItem): Boolean {
-        if (item.kind !in MEDIA_THUMBNAIL_KINDS) return false
+        if (!item.supportsThumbnail()) return false
         val key = thumbKey(item)
         if (_state.value.thumbnails.containsKey(key) || pendingThumbnails.containsKey(key)) return false
         val source = thumbnailSources[item.handle.sourceKey] ?: return false
@@ -1416,7 +1417,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val PREVIEW_METADATA_CACHE_LIMIT = 256
         private val PREVIEW_METADATA_KINDS = setOf(FileKind.Image, FileKind.Audio, FileKind.Video, FileKind.Text)
-        private val MEDIA_THUMBNAIL_KINDS = setOf(FileKind.Image, FileKind.Audio, FileKind.Video)
         fun thumbKey(item: FileItem): String = item.cacheKey()
     }
 

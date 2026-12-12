@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.gbandszxc.lunariafiles.data.FileItem
+import com.github.gbandszxc.lunariafiles.domain.supportsThumbnail
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
@@ -145,7 +146,6 @@ private val GridCellMinWidth = 144.dp
 private val ListThumbSize = 36.dp
 private val StateIconSize = 34.dp
 private val ThumbIconSize = 28.dp
-private val THUMBNAIL_FILE_KINDS = setOf(FileKind.Image, FileKind.Audio, FileKind.Video)
 private val CompactFocusedThumbBrush by lazy {
     Brush.verticalGradient(listOf(TvColors.OnFocus.copy(alpha = 0.08f), TvColors.OnFocus.copy(alpha = 0.12f)))
 }
@@ -1842,7 +1842,7 @@ internal fun MediaThumb(
     fitCover: Boolean = false,
 ) {
     DisposableEffect(item, thumbnail) {
-        val requested = item.kind in THUMBNAIL_FILE_KINDS && thumbnail == null
+        val requested = item.supportsThumbnail() && thumbnail == null
         if (requested) onThumbnailVisible(item)
         onDispose { if (requested) onThumbnailHidden(item) }
     }

@@ -71,7 +71,7 @@ class ThumbnailRepository internal constructor(
     /** O(1) 内存级命中检查（不触发磁盘或网络 I/O），供音频打开瞬间同步展示封面。 */
     fun peekCachedFile(item: FileItem): File? {
         invalidateIfCacheCleared()
-        if (item.kind !in MEDIA_KINDS) return null
+        if (!item.supportsThumbnail()) return null
         val key = item.cacheKey()
         resolvedThumbnails[key]?.takeIf { it.exists() && it.length() > 0L }?.let { return it }
         if (item.kind == FileKind.Audio) {
@@ -89,7 +89,7 @@ class ThumbnailRepository internal constructor(
         invalidateIfCacheCleared()
         val result = HashMap<String, File>(items.size)
         for (item in items) {
-            if (item.kind !in MEDIA_KINDS) continue
+            if (!item.supportsThumbnail()) continue
             val key = item.cacheKey()
             val cached = peekCachedFile(item) ?: diskCacheFile(item.kind, key)?.takeIf { it.exists() && it.length() > 0L }?.also {
                 resolvedThumbnails[key] = it
@@ -101,7 +101,7 @@ class ThumbnailRepository internal constructor(
 
     suspend fun thumbnailFile(source: FileSource, item: FileItem): File? = withContext(Dispatchers.IO) {
         invalidateIfCacheCleared()
-        if (item.kind !in MEDIA_KINDS) return@withContext null
+        if (!item.supportsThumbnail()) return@withContext null
         val key = item.cacheKey()
         peekCachedFile(item)?.let { return@withContext it }
         if (missingThumbnails.containsKey(key)) return@withContext null
@@ -640,7 +640,6 @@ class ThumbnailRepository internal constructor(
         const val FLAC_VORBIS_COMMENT_BLOCK = 4
         const val VIDEO_FRAME_TIME_US = 3_000_000L
         const val MAX_KNOWN_DIRECTORIES = 64
-        val MEDIA_KINDS = setOf(FileKind.Image, FileKind.Audio, FileKind.Video)
         val NO_COVER_SENTINEL = File("")
         val HEX_CHARS = "0123456789abcdef".toCharArray()
 
@@ -863,3 +862,8 @@ internal fun siblingCoverCandidates(names: List<String>): List<String> = SIBLING
 }
 
 internal fun pickSiblingCoverName(names: List<String>): String? = siblingCoverCandidates(names).firstOrNull()
+
+internal fun FileItem.supportsThumbnail(): Boolean = when (kind) {
+    FileKind.Image, FileKind.Audio, FileKind.Video -> true
+    else -> false
+}

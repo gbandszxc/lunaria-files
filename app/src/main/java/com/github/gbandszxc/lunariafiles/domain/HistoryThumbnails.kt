@@ -39,7 +39,7 @@ internal class HistoryThumbnails(context: Context) {
     private val sources = mutableMapOf<String, SmbFileSource>()
 
     suspend fun load(item: FileItem): File? {
-        if (item.kind !in setOf(FileKind.Image, FileKind.Audio, FileKind.Video)) return null
+        if (!item.supportsThumbnail()) return null
         return try {
             thumbnails.findCachedFiles(listOf(item))[item.cacheKey()]?.let { return it }
             if (item.handle.sourceKind == SourceKind.Local) {
