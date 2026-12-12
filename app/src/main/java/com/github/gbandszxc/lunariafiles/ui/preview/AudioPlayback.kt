@@ -17,7 +17,6 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import com.github.gbandszxc.lunariafiles.data.persistence.AudioTrack
 import com.github.gbandszxc.lunariafiles.domain.FileSourceDataSource
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
-import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -288,42 +287,6 @@ class AudioPlaybackController(
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
     }
-}
-
-/**
- * 计算队列中的下一首下标，null 表示顺序播放已到末尾、应当停止。
- *
- * @param size 队列长度
- * @param currentIndex 当前曲目下标
- * @param mode 播放模式
- * @param random 随机源，测试可传入固定种子
- */
-internal fun nextQueueIndex(
-    size: Int,
-    currentIndex: Int,
-    mode: AudioPlayMode,
-    random: Random = Random.Default,
-): Int? {
-    if (size <= 0 || currentIndex !in 0 until size) return null
-    return when (mode) {
-        AudioPlayMode.Sequential -> (currentIndex + 1).takeIf { it < size }
-        AudioPlayMode.RepeatOne -> currentIndex
-        AudioPlayMode.RepeatAll -> (currentIndex + 1) % size
-        AudioPlayMode.Shuffle -> when {
-            size == 1 -> currentIndex
-            else -> random.nextInt(size - 1).let { candidate ->
-                if (candidate >= currentIndex) candidate + 1 else candidate
-            }
-        }
-    }
-}
-
-/**
- * 计算队列中的上一首下标，null 表示没有可用的上一首。
- */
-internal fun previousQueueIndex(size: Int, currentIndex: Int): Int? {
-    if (size <= 0 || currentIndex !in 0 until size) return null
-    return if (currentIndex > 0) currentIndex - 1 else 0
 }
 
 private fun audioPlaybackErrorMessage(error: PlaybackException): String = when {

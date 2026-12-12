@@ -10,6 +10,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.AudioTrack
 import com.github.gbandszxc.lunariafiles.playback.AudioSelection
 import com.github.gbandszxc.lunariafiles.playback.MusicConnection
 import com.github.gbandszxc.lunariafiles.playback.MusicPlaybackService
+import com.github.gbandszxc.lunariafiles.playback.QueueStep
 import com.github.gbandszxc.lunariafiles.playback.track
 import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlayMode
 import kotlinx.coroutines.CancellationException
@@ -44,8 +45,8 @@ internal class MusicCoordinator(
     val state = binding.state
     private val service get() = binding.service
 
-    fun previous() { service?.advance(false) }
-    fun next() { service?.advance(true) }
+    fun previous() { service?.advance(QueueStep.Previous) }
+    fun next() { service?.advance(QueueStep.Next) }
     fun select(item: FileItem) { service?.select(item) }
     fun toggle() { service?.toggle() }
     fun seek(positionMs: Long) { service?.seek(positionMs) }
@@ -123,6 +124,7 @@ internal class MusicCoordinator(
             music, refreshed.takeIf { selected in it } ?: listOf(selected), selected, mode,
             position = if (valid) resume?.positionMs ?: 0L else 0L,
             tags = saved.takeIf { valid },
+            restoredQueueId = resume?.queueId?.takeIf { valid && selected in refreshed },
         )
         if (!valid && resume != null) hint("文件有变化，已从头播放")
     }
@@ -130,12 +132,13 @@ internal class MusicCoordinator(
     private suspend fun play(
         music: MusicPlaybackService, queue: List<FileItem>, item: FileItem,
         mode: AudioPlayMode? = null, position: Long = 0L, tags: AudioTrack? = null, anchor: String? = null,
+        restoredQueueId: String? = null,
     ) {
         currentCoroutineContext().ensureActive()
         val key = item.handle.sourceKey
         val smb = if (key == "local") null else ui().smbConnections.firstOrNull { "smb:${it.id}" == key }
             ?: return hint("网络连接不存在或已删除")
-        music.play(queue, item, smb, mode, position, tags)
+        music.play(queue, item, smb, mode, position, tags, restoredQueueId)
         music.selection.value?.let { show(it, anchor) }
     }
 

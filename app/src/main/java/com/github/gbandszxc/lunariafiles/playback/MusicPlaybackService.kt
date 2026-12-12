@@ -28,8 +28,6 @@ import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlayMode
 import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlaybackController
 import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlaybackState
-import com.github.gbandszxc.lunariafiles.ui.preview.nextQueueIndex
-import com.github.gbandszxc.lunariafiles.ui.preview.previousQueueIndex
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.UUID
@@ -81,6 +79,7 @@ class MusicPlaybackService : MediaSessionService() {
     private var source: FileSource? = null
     private var connection: SmbConnectionInfo? = null
     private var queueId = ""
+    private var order = AudioQueueOrder(0, queueId)
     private var lastSaveTime = 0L
     private var switchingTrack = false
 
@@ -97,7 +96,7 @@ class MusicPlaybackService : MediaSessionService() {
 
     private fun ensurePlayer(): AudioPlaybackController {
         player?.let { return it }
-        val controller = AudioPlaybackController(this, scope, onEnded = { advance(true) }, onSleepTimerExpired = ::expireTimer)
+        val controller = AudioPlaybackController(this, scope, onEnded = { advance(QueueStep.Ended) }, onSleepTimerExpired = ::expireTimer)
         player = controller
         val transport = QueuePlayer(controller.player, ::advance) {
             // 先让 Media3 处理完本次 stop，再移除会话。
@@ -155,6 +154,7 @@ class MusicPlaybackService : MediaSessionService() {
         mode: AudioPlayMode? = null,
         positionMs: Long = 0L,
         tags: AudioTrack? = null,
+        restoredQueueId: String? = null,
     ) {
         val key = if (smb == null) "local" else "smb:${smb.id}"
         require(queue.any { it.handle == selected.handle } && queue.all { it.handle.sourceKey == key })
@@ -171,7 +171,8 @@ class MusicPlaybackService : MediaSessionService() {
                 }
             }
         }
-        queueId = UUID.randomUUID().toString()
+        queueId = restoredQueueId ?: UUID.randomUUID().toString()
+        order = AudioQueueOrder(queue.size, queueId)
         startTrack(selected, queue, positionMs, tags, mode)
     }
 
@@ -198,11 +199,10 @@ class MusicPlaybackService : MediaSessionService() {
         current.queue.firstOrNull { it.handle == item.handle }?.let { startTrack(it, current.queue) }
     }
 
-    internal fun advance(forward: Boolean) {
+    internal fun advance(step: QueueStep) {
         val current = _selection.value ?: return
         val index = current.queue.indexOfFirst { it.handle == current.media.item.handle }
-        val next = if (forward) nextQueueIndex(current.queue.size, index, _state.value.playMode)
-        else previousQueueIndex(current.queue.size, index)
+        val next = order.destination(index, _state.value.playMode, step)
         if (next != null) startTrack(current.queue[next], current.queue)
     }
 
@@ -288,6 +288,7 @@ class MusicPlaybackService : MediaSessionService() {
         releaseSource()
         _state.value = AudioPlaybackState()
         _selection.value = null
+        order = AudioQueueOrder(0, "")
     }
 
     override fun onDestroy() {
@@ -306,7 +307,7 @@ class MusicPlaybackService : MediaSessionService() {
 @OptIn(UnstableApi::class)
 private class QueuePlayer(
     player: Player,
-    private val advance: (Boolean) -> Unit,
+    private val advance: (QueueStep) -> Unit,
     private val stopSession: () -> Unit,
 ) : ForwardingSimpleBasePlayer(player) {
     override fun getState(): State {
@@ -320,8 +321,8 @@ private class QueuePlayer(
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         when (seekCommand) {
-            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> advance(true)
-            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> advance(false)
+            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> advance(QueueStep.Next)
+            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> advance(QueueStep.Previous)
             else -> return super.handleSeek(mediaItemIndex, positionMs, seekCommand)
         }
         return Futures.immediateVoidFuture()
