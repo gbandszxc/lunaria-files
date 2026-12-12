@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.NovelPaper
 import com.github.gbandszxc.lunariafiles.data.ReadingLocation
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
 import com.github.gbandszxc.lunariafiles.data.ReadingOptions
@@ -197,7 +198,8 @@ class AppDatabaseTest {
         val book = FileItem("a.epub", FileHandle("smb:nas", SourceKind.Smb, "a.epub"), FileKind.Text, 42L, 100L)
         val local = book.copy(handle = FileHandle("local", SourceKind.Local, "a.epub"))
         val saved = ReadingState(
-            ReadingOptions(mode = ReadingMode.Novel, novelFontSp = 27, widthPercent = 70),
+            ReadingOptions(mode = ReadingMode.Novel, novelFontSp = 27, widthPercent = 70,
+                novelDoublePage = false, novelPaper = NovelPaper.Night),
             ReadingLocation("content/ch01.xhtml", 130),
         )
         val reading = ReadingRepository(database)

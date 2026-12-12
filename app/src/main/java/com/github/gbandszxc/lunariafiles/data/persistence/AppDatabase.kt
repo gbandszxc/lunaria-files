@@ -136,7 +136,7 @@ interface BrowserNavigationDao {
         ImageReadingEntity::class,
         DocumentReadingEntity::class,
     ],
-    version = 10,
+    version = 11,
     autoMigrations = [
         AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
@@ -144,12 +144,23 @@ interface BrowserNavigationDao {
         AutoMigration(from = 7, to = 8),
         AutoMigration(from = 8, to = 9, spec = AppDatabase.MergeHistory::class),
         AutoMigration(from = 9, to = 10, spec = AppDatabase.ImportAudioHistory::class),
+        AutoMigration(from = 10, to = 11, spec = AppDatabase.UpdateNovelDefaults::class),
     ],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     @DeleteTable(tableName = "danmaku_sessions")
     class RemoveDanmakuSessions : AutoMigrationSpec
+
+    class UpdateNovelDefaults : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            // 旧版每次打开文件都会写入全部默认值。只替换整套旧默认，保留调过的排版。
+            db.execSQL(
+                """UPDATE document_reading SET novelFontSp = 16, paragraphGapDp = 8, widthPercent = 90
+                    WHERE novelFontSp = 23 AND lineHeightPercent = 155 AND paragraphGapDp = 6 AND widthPercent = 85""",
+            )
+        }
+    }
 
     class ImportAudioHistory : AutoMigrationSpec {
         override fun onPostMigrate(db: SupportSQLiteDatabase) {

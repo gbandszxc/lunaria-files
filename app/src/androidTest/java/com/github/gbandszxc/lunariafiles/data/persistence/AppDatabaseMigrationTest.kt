@@ -12,6 +12,11 @@ import java.util.UUID
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.NovelPaper
+import com.github.gbandszxc.lunariafiles.data.ReadingLocation
+import com.github.gbandszxc.lunariafiles.data.ReadingMode
+import com.github.gbandszxc.lunariafiles.data.ReadingOptions
+import com.github.gbandszxc.lunariafiles.data.ReadingState
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -43,6 +48,36 @@ class AppDatabaseMigrationTest {
     fun tearDown() {
         context.deleteDatabase(databaseName)
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+    }
+
+    @Test
+    fun upgradingV10ReflowsOnlyOldDefaultsAndPreservesAnchorsAndCustomTypography() = runBlocking {
+        helper.createDatabase(databaseName, 10).use { old ->
+            for (width in listOf(85, 75)) {
+                old.execSQL(
+                    """INSERT INTO document_reading (sourceKey, path, size, modifiedAtMillis, resource, characterOffset,
+                        mode, encoding, language, novelFontSp, lineHeightPercent, paragraphGapDp, widthPercent,
+                        wrapCode, showLineNumbers)
+                        VALUES ('local', ?, 42, 100, 'ch03.xhtml', 903, 'Novel', 'Auto', 'Auto', 23, 155, 6, ?, 1, 0)""",
+                    arrayOf<Any>("$width.epub", width),
+                )
+            }
+        }
+        helper.runMigrationsAndValidate(databaseName, 11, true).close()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
+        try {
+            val reading = ReadingRepository(db)
+            fun item(path: String) = FileItem(path, FileHandle("local", SourceKind.Local, path), FileKind.Text, 42L, 100L)
+            val expected = ReadingState(
+                ReadingOptions(mode = ReadingMode.Novel, novelDoublePage = true, novelPaper = NovelPaper.Green),
+                ReadingLocation("ch03.xhtml", 903),
+            )
+            assertEquals(expected, reading.read(item("85.epub")))
+            val custom = expected.options.copy(novelFontSp = 23, paragraphGapDp = 6, widthPercent = 75)
+            assertEquals(expected.copy(options = custom), reading.read(item("75.epub")))
+        } finally {
+            db.close()
+        }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.github.gbandszxc.lunariafiles.data.persistence
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Insert
@@ -9,6 +10,7 @@ import androidx.room.Query
 import androidx.room.withTransaction
 import com.github.gbandszxc.lunariafiles.data.CodeLanguage
 import com.github.gbandszxc.lunariafiles.data.FileItem
+import com.github.gbandszxc.lunariafiles.data.NovelPaper
 import com.github.gbandszxc.lunariafiles.data.ReadingLocation
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
 import com.github.gbandszxc.lunariafiles.data.ReadingOptions
@@ -32,6 +34,8 @@ data class DocumentReadingEntity(
     val widthPercent: Int,
     val wrapCode: Boolean,
     val showLineNumbers: Boolean,
+    @ColumnInfo(defaultValue = "1") val novelDoublePage: Boolean,
+    @ColumnInfo(defaultValue = "'Green'") val novelPaper: String,
 )
 
 @Dao
@@ -66,6 +70,8 @@ internal class ReadingRepository(private val database: AppDatabase) {
                 widthPercent = saved.widthPercent,
                 wrapCode = saved.wrapCode,
                 showLineNumbers = saved.showLineNumbers,
+                novelDoublePage = saved.novelDoublePage,
+                novelPaper = NovelPaper.entries.find { it.name == saved.novelPaper } ?: NovelPaper.Green,
             ).normalized(),
             ReadingLocation(saved.resource, saved.characterOffset.coerceAtLeast(0)),
         )
@@ -85,6 +91,7 @@ internal class ReadingRepository(private val database: AppDatabase) {
                 settings.mode.name, settings.encoding.name, settings.language.name,
                 settings.novelFontSp, settings.lineHeightPercent, settings.paragraphGapDp,
                 settings.widthPercent, settings.wrapCode, settings.showLineNumbers,
+                settings.novelDoublePage, settings.novelPaper.name,
             ),
         )
     }
