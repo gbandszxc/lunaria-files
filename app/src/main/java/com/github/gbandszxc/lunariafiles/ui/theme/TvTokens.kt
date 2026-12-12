@@ -96,6 +96,17 @@ object TvFileKindColors {
     val OtherIcon = TvColors.TextSecondary
 }
 
+/** 代码阅读器在同一月夜紫曜色板上区分语法角色。 */
+object TvSyntaxColors {
+    val Keyword = TvFileKindColors.AudioIcon
+    val Type = TvFileKindColors.ImageIcon
+    val Function = TvFileKindColors.TextIcon
+    val StringLiteral = Color(0xFF9BDFC4)
+    val Number = TvFileKindColors.VideoIcon
+    val Property = TvColors.FocusBottom
+    val Comment = TvColors.TextSecondary
+}
+
 /** 间距 token，单位 dp。 */
 object TvSpacing {
     val xs = 4.dp
