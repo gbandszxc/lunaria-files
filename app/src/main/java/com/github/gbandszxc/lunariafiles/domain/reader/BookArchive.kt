@@ -128,17 +128,18 @@ internal class BookArchive private constructor(
         val inflater = Inflater(true)
         try {
             inflater.setInput(compressed)
-            // 额外保留一个字节，区分恰好填满缓冲区和伪造解压大小的条目。
-            val output = ByteArray(size + 1)
+            val output = ByteArray(size)
             var at = 0
-            while (!inflater.finished() && at <= size) {
+            while (!inflater.finished() && at < size) {
                 currentCoroutineContext().ensureActive()
                 val count = inflater.inflate(output, at, minOf(64 * 1024, output.size - at))
                 if (count <= 0) break
                 at += count
             }
-            requireDocument(at == size && inflater.finished(), "EPUB 资源解压大小异常")
-            return output.copyOf(size)
+            // 额外探测一个字节，防止条目伪造解压大小，避免为大图复制整份解压缓冲区。
+            val extra = if (inflater.finished()) 0 else inflater.inflate(ByteArray(1))
+            requireDocument(at == size && extra == 0 && inflater.finished(), "EPUB 资源解压大小异常")
+            return output
         } catch (_: DataFormatException) {
             throw ReaderError("EPUB 资源解压失败")
         } finally {

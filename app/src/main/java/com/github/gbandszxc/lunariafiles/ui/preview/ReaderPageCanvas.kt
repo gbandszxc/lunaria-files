@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -149,7 +151,7 @@ internal fun ReaderPageCanvas(content: ReaderContent, frame: PageLayout, pan: Fl
         ReaderIllustration(controller, image)
         return
     }
-    if (content.text.isEmpty()) {
+    if (content.text.isEmpty() || content.text.length <= 8 && content.text.isBlank()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("此页没有可显示的文字", style = TvType.body, color = TvColors.TextSecondary)
         }
@@ -191,16 +193,19 @@ internal fun ReaderPageCanvas(content: ReaderContent, frame: PageLayout, pan: Fl
 
 @Composable
 internal fun ReaderIllustration(controller: ReaderController, image: String, modifier: Modifier = Modifier) {
+    var failed by remember(controller, image) { mutableStateOf(false) }
     val bytes by produceState<ByteArray?>(null, controller, image) {
+        value = null
         value = controller.image(image) ?: ByteArray(0)
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         val data = bytes
         when {
             data == null -> TvSpinner(size = PreviewSpinnerSize)
-            data.isEmpty() -> Text("图片不可用", style = TvType.meta, color = TvColors.TextSecondary)
+            data.isEmpty() || failed -> Text("图片不可用", style = TvType.meta, color = TvColors.TextSecondary)
             else -> AsyncImage(
                 model = data,
+                onError = { failed = true },
                 contentDescription = "书中图片",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),

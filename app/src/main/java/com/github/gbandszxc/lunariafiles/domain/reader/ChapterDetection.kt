@@ -11,8 +11,9 @@ internal data class Chapter(
 
 private data class Heading(val number: Int?, val isVolume: Boolean)
 private val numbered = Regex(
-    """^(?:正文\s*)?第\s*([0-9零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟]{1,12})\s*([卷部篇章回节節集])(?:[\s:：·、.。—\-〈《【「（(].*)?$""",
+    """^(?:正文\s*)?第\s*([0-9零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟]{1,12})\s*([卷部篇章回节節集])(.*)$""",
 )
+private val compactTitle = Regex("""^(?!提到|提及|讲述|介绍|所述|里面|之后|之前|中的|亦然|[是有为的里中和])[\u3400-\u9fff]{1,14}$""")
 private val volume = Regex("""^(?:[上中下前后後][部篇卷]|[卷部][0-9一二三四五六七八九十百]{1,5})(?:[\s:：·、.。—\-].*)?$""")
 private val named = Regex(
     """^(?:楔子|前言|引子|序章?|序言|终章|終章|尾声|尾聲|后记|後記|番外(?:篇)?\s*[〇零一二三四五六七八九十0-9]*|prologue|epilogue)(?:[\s:：·、.。—\-〈《【「（(].*)?$""",
@@ -25,8 +26,14 @@ private val english = Regex(
 
 private fun heading(title: String): Heading? {
     if (title.isEmpty() || title.length > 72 || title.endsWith('。')) return null
-    val normalized = title.map { if (it in '０'..'９') '0' + (it - '０') else it }.joinToString("")
-    numbered.matchEntire(normalized)?.destructured?.let { (number, kind) ->
+    if (title.first() !in "正第上中下前后後卷部楔引序终終尾番CcBbPpVvEe") return null
+    val normalized = if (title.none { it in '０'..'９' }) title else buildString {
+        for (char in title) append(if (char in '０'..'９') '0' + (char - '０') else char)
+    }
+    numbered.matchEntire(normalized)?.destructured?.let { (number, kind, suffix) ->
+        if (suffix.isNotEmpty() && !suffix.first().isWhitespace() && suffix.first() !in ":：·、.。—-〈《【「（(" &&
+            !compactTitle.matches(suffix)
+        ) return null
         return Heading(number.toIntOrNull() ?: chineseNumber(number), kind in "部卷篇")
     }
     english.matchEntire(normalized)?.destructured?.let { (kind, number) ->
@@ -117,6 +124,7 @@ internal fun hasChapterSequence(sample: String): Boolean {
             val bodyLength = text.substring(before.end, current.offset).count { !it.isWhitespace() }
             val sequential = from != null && to != null && to == from + 1 && before.heading.isVolume == current.heading.isVolume
             if (sequential && bodyLength >= 12) return true
+            if (sequential && bodyLength >= 2 && ++weakPairs >= 2) return true
             if (bodyLength >= 24 && (from == null || to == null) && ++weakPairs >= 2) return true
         }
         previous = current

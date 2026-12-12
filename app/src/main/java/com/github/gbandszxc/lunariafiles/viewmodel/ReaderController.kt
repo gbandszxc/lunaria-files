@@ -77,7 +77,10 @@ class ReaderController internal constructor(
     private val io = Mutex()
     private var active: ReaderDocument? = null
     internal val supportsEncoding: Boolean
-        get() = view.value.info?.canChangeEncoding ?: (media.item.bookFormat == null || media.item.bookFormat == BookFormat.Html)
+        get() = view.value.info?.canChangeEncoding ?: when (media.item.bookFormat) {
+            BookFormat.Html, BookFormat.FictionBook, null -> true
+            else -> false
+        }
 
     internal suspend fun run(onOpen: () -> Unit) = coroutineScope {
         val initial = optionalResource { restore() } ?: ReadingState()

@@ -103,7 +103,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
                 .onShortcutKey(shortcuts.keyCode(ShortcutAction.TextInfo)) { dialog = ReaderDialog.Info }
                 .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.md),
         ) {
-            ReaderToolbar(name, reader, controller, toolbar, body, onBack) { dialog = it }
+            ReaderToolbar(name, reader, controller, toolbar, body, ready, onBack) { dialog = it }
             Spacer(Modifier.height(TvSpacing.md))
             when {
                 reader.error != null -> {
@@ -141,6 +141,7 @@ private fun ReaderToolbar(
     controller: ReaderController,
     buttons: List<FocusRequester>,
     body: FocusRequester,
+    canFocusBody: Boolean,
     onBack: () -> Unit,
     open: (ReaderDialog) -> Unit,
 ) {
@@ -192,7 +193,7 @@ private fun ReaderToolbar(
                 labelMode = if (action.showLabel) TvLabelMode.Always else TvLabelMode.OnFocus,
                 modifier = Modifier.focusRequester(buttons[index]).focusProperties {
                     up = FocusRequester.Cancel
-                    down = if (reader.section != null && reader.error == null) body else FocusRequester.Default
+                    down = if (canFocusBody) body else FocusRequester.Default
                     left = buttons.getOrNull(index - 1) ?: FocusRequester.Cancel
                     right = when {
                         index < actions.lastIndex -> buttons[index + 1]
@@ -206,7 +207,7 @@ private fun ReaderToolbar(
             plugins, PluginSurface.Text, name, controller.media.item.handle.path,
             Modifier.focusRequester(pluginFocus).focusProperties {
                 left = buttons[actions.lastIndex]
-                down = if (reader.section != null && reader.error == null) body else FocusRequester.Default
+                down = if (canFocusBody) body else FocusRequester.Default
             },
             media = controller.media,
         )
