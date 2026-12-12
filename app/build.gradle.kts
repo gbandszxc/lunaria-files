@@ -229,6 +229,7 @@ dependencies {
     implementation("io.github.peerless2012:ass-kt:0.5.1")
     implementation("androidx.lifecycle:lifecycle-livedata-core:2.10.0")
     implementation("io.coil-kt.coil3:coil-compose:3.4.0")
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
     implementation("com.hierynomus:smbj:0.14.0")
     implementation("com.rapid7.client:dcerpc:0.12.13")
     implementation("net.lingala.zip4j:zip4j:2.11.6")

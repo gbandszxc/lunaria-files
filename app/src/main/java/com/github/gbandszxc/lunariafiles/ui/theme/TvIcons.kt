@@ -262,6 +262,26 @@ object TvIcons {
         )
     }
 
+    val SinglePage: ImageVector by lazy {
+        tvIcon("TvIcon.SinglePage", stroke("M7 3h10a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"))
+    }
+
+    val DoublePage: ImageVector by lazy {
+        tvIcon("TvIcon.DoublePage", stroke("M12 5Q7 3 2 5v15q5-2 10 0 5-2 10 0V5Q17 3 12 5v15"))
+    }
+
+    val ReadFromLeft: ImageVector by lazy {
+        tvIcon("TvIcon.ReadFromLeft", stroke("M3 5v14M7 12h14m-5-5 5 5-5 5"))
+    }
+
+    val ReadFromRight: ImageVector by lazy {
+        tvIcon("TvIcon.ReadFromRight", stroke("M21 5v14M17 12H3m5-5-5 5 5 5"))
+    }
+
+    val PagePair: ImageVector by lazy {
+        tvIcon("TvIcon.PagePair", stroke("M3 5h6v14H3zM15 5h6v14h-6zM7 12h10"))
+    }
+
     val FileText: ImageVector by lazy {
         tvIcon(
             "TvIcon.FileText",
