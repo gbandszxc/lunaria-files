@@ -98,5 +98,8 @@ class FileOpenHistoryRepository internal constructor(private val database: AppDa
         }
     }
 
-    suspend fun clear() = history.clear()
+    suspend fun clear() = database.withTransaction {
+        history.clear()
+        database.audioLibraryDao().clearHistory()
+    }
 }

@@ -46,6 +46,26 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun upgradingV9AddsAnEmptyLibraryWithoutReplacingHistoryOrDisplayPreferences() = runBlocking {
+        helper.createDatabase(databaseName, 9).use { old ->
+            old.execSQL("INSERT INTO app_preferences (`key`, value) VALUES ('font_scale', '1.1')")
+            old.execSQL(
+                "INSERT INTO file_open_history (sourceKey,sourceTitle,path,name,kind,openedAtMillis) " +
+                    "VALUES ('local','本机','Music/track.mp3','track.mp3','Audio',123)",
+            )
+        }
+        helper.runMigrationsAndValidate(databaseName, 10, true).close()
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
+        try {
+            assertEquals("1.1", db.appPreferenceDao().observeValue("font_scale").first())
+            assertEquals("Music/track.mp3", db.fileOpenHistoryDao().observeAll().first().single().entry.path)
+            assertTrue(AudioLibraryRepository(db).restore() == null)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun upgradingV4KeepsPreferencesAndMakesBuiltinAvailableDisabled() = runBlocking {
         helper.createDatabase(databaseName, 4).use { old ->
             old.execSQL("INSERT INTO app_preferences (`key`, value) VALUES ('font_scale', '1.15')")

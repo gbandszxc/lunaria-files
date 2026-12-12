@@ -127,6 +127,41 @@ class AppDatabaseTest {
     }
 
     @Test
+    fun audioLibraryKeepsSourcesSeparateAndDoesNotRestoreClearedHistoryFromLateMetadata() = runBlocking {
+        val sources = SmbConnectionRepository(database)
+        sources.save(SmbConnectionInfo("nas", "NAS", "192.168.1.2", share = "media", username = "", password = ""))
+        val remote = AudioTrack("smb:nas", "NAS", "Music/track.mp3", "track.mp3", 42L, 9L, "同名曲", "", "")
+        val local = remote.copy(sourceKey = "local", sourceTitle = "本机")
+        val library = AudioLibraryRepository(database)
+        val id = library.createPlaylist("夜间", remote)
+        assertTrue(library.add(id, local))
+        assertTrue(library.toggleFavorite(remote))
+        assertTrue(library.memberships(local.asFileItem()).first().none { it == AudioPlaylist.favorites.id })
+        val queue = listOf(remote.asFileItem(), remote.copy(path = "Music/next.mp3", name = "next.mp3").asFileItem())
+        val saved = AudioResume(remote, "queue-1", 1_250L, "Shuffle")
+        library.save(saved, queue, openedAtMillis = 123L)
+        val tagged = saved.copy(track = remote.copy(artist = "Moonlight"), positionMs = 8_000L)
+        library.save(tagged, queue)
+        assertEquals(tagged to queue, library.restore())
+        assertEquals(tagged.track, library.history("moOn").first().single().track)
+        val history = FileOpenHistoryRepository(database)
+        assertEquals(remote.path, history.entries.first().single().entry.path)
+        history.clear()
+        library.save(tagged.copy(track = tagged.track.copy(album = "Late tag")), queue)
+        assertTrue(library.history("").first().isEmpty())
+        assertTrue(history.entries.first().isEmpty())
+        assertEquals(8_000L, library.restore()?.first?.positionMs)
+        sources.delete("nas")
+        library.save(tagged, queue, openedAtMillis = 999L)
+        assertNull(library.restore())
+        assertTrue(database.audioLibraryDao().queue().isEmpty())
+        assertEquals(listOf(local), library.playlist(id).first().map { it.track })
+        assertTrue(library.playlist(AudioPlaylist.favorites.id).first().isEmpty())
+        library.deletePlaylist(id)
+        assertTrue(library.memberships(local.asFileItem()).first().isEmpty())
+    }
+
+    @Test
     fun playback_position_is_specific_to_the_file_version_and_removed_at_completion() = runBlocking {
         val positions = VideoPlaybackPositionRepository(database)
         val video = FileItem("clip.mp4", FileHandle("local", SourceKind.Local, "Movies/clip.mp4"), FileKind.Video, 10L, 20L)
