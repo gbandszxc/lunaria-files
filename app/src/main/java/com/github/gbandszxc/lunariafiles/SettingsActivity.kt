@@ -1103,6 +1103,10 @@ private val thirdPartyCredits = listOf(
         "https://github.com/coil-kt/coil/blob/3.4.0/LICENSE.txt",
     ),
     ThirdPartyCredit(
+        "jsoup", "Jonathan Hedley 与贡献者 · 电子书与 HTML 正文解析 · MIT",
+        "https://jsoup.org/license",
+    ),
+    ThirdPartyCredit(
         "SMBJ", "Jeroen van Erp 与贡献者 · SMB 文件访问 · Apache 2.0",
         "https://www.apache.org/licenses/LICENSE-2.0",
     ),
