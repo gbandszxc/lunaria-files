@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 10,
-    "identityHash": "2b4d8738d5f15389ab6fc64db196b484",
+    "identityHash": "177fa84053fcd69445d09a7752a689e2",
     "entities": [
       {
         "tableName": "smb_connections",
@@ -836,11 +836,112 @@
             "parentPath"
           ]
         }
+      },
+      {
+        "tableName": "document_reading",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sourceKey` TEXT NOT NULL, `path` TEXT NOT NULL, `size` INTEGER, `modifiedAtMillis` INTEGER, `resource` TEXT NOT NULL, `characterOffset` INTEGER NOT NULL, `mode` TEXT NOT NULL, `encoding` TEXT NOT NULL, `language` TEXT NOT NULL, `novelFontSp` INTEGER NOT NULL, `lineHeightPercent` INTEGER NOT NULL, `paragraphGapDp` INTEGER NOT NULL, `widthPercent` INTEGER NOT NULL, `wrapCode` INTEGER NOT NULL, `showLineNumbers` INTEGER NOT NULL, PRIMARY KEY(`sourceKey`, `path`))",
+        "fields": [
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "sourceKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "path",
+            "columnName": "path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "size",
+            "columnName": "size",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "modifiedAtMillis",
+            "columnName": "modifiedAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "resource",
+            "columnName": "resource",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "characterOffset",
+            "columnName": "characterOffset",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mode",
+            "columnName": "mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "encoding",
+            "columnName": "encoding",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "language",
+            "columnName": "language",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "novelFontSp",
+            "columnName": "novelFontSp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lineHeightPercent",
+            "columnName": "lineHeightPercent",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "paragraphGapDp",
+            "columnName": "paragraphGapDp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "widthPercent",
+            "columnName": "widthPercent",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wrapCode",
+            "columnName": "wrapCode",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "showLineNumbers",
+            "columnName": "showLineNumbers",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sourceKey",
+            "path"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2b4d8738d5f15389ab6fc64db196b484')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '177fa84053fcd69445d09a7752a689e2')"
     ]
   }
 }

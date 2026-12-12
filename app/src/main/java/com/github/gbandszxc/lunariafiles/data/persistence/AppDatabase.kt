@@ -134,6 +134,7 @@ interface BrowserNavigationDao {
         PluginEntry::class, PluginOption::class, GitHubSessionEntity::class, VideoPlaybackPositionEntity::class,
         AudioPlaylist::class, PlaylistTrack::class, AudioHistoryEntry::class, AudioResume::class, AudioQueueEntry::class,
         ImageReadingEntity::class,
+        DocumentReadingEntity::class,
     ],
     version = 10,
     autoMigrations = [
@@ -169,6 +170,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun videoPlaybackPositionDao(): VideoPlaybackPositionDao
     abstract fun audioLibraryDao(): AudioLibraryDao
     abstract fun imageReadingDao(): ImageReadingDao
+    abstract fun documentReadingDao(): DocumentReadingDao
 }
 
 object AppDatabaseProvider {
@@ -216,6 +218,7 @@ class SmbConnectionRepository internal constructor(
                 removeResumeSource("smb:$id")
             }
             database.imageReadingDao().deleteForSource("smb:$id")
+            database.documentReadingDao().deleteForSource("smb:$id")
             database.appPreferenceDao().delete(PlaybackSettingsRepository.SCREENSHOT_DIRECTORY_KEY, "smb:$id/")
         }
     }
