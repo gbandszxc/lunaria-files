@@ -70,11 +70,13 @@ internal object ImageHeaders {
     private fun decode(key: String, bytes: ByteArray, format: ImageFormat?): ImageHeader? {
         if (bytes.isEmpty()) return null
         format?.animationHeader(bytes)?.let { return remember(key, it) }
+        // BitmapFactory 在部分设备上返回 irot 之前的尺寸，双页判断应与实际显示方向一致。
+        if (format?.customDecoder == true) {
+            ExtendedImageDecoder.header(format, bytes)?.let { return remember(key, it) }
+            if (format == ImageFormat.ICO) return null
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (format != null && (bounds.outWidth <= 0 || bounds.outHeight <= 0 || format == ImageFormat.ICO)) {
-            return ExtendedImageDecoder.header(format, bytes)?.let { remember(key, it) }
-        }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val orientation = orientation(bytes, format)
         return remember(key, bounds, orientation, format)

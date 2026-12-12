@@ -50,16 +50,32 @@ internal enum class ImageFormat(val mime: String, vararg val suffixes: String) {
             prefix.ascii(0, "II*\u0000") || prefix.ascii(0, "MM\u0000*") -> TIFF
             prefix.ascii(0, "\u0000\u0000\u0001\u0000") -> ICO
             prefix.ascii(0, "\u00ff\n") || prefix.ascii(4, "JXL \r\n\u0087\n") -> JXL
-            prefix.ascii(4, "ftyp") -> when {
-                prefix.ascii(8, "avif") || prefix.ascii(8, "avis") -> AVIF
-                prefix.ascii(8, "hei") || prefix.ascii(8, "hev") -> HEIF
-                fallback == AVIF -> AVIF
-                else -> HEIF
-            }
+            prefix.ascii(4, "ftyp") -> prefix.photoFormat() ?: if (fallback == AVIF) AVIF else HEIF
             prefix.isXml() -> SVG
             else -> fallback
         }
     }
+}
+
+// mif1 / msf1 是通用容器标记。跳过次版本字段，仅读取 ftyp 内对齐的兼容品牌。
+private fun ByteArray.photoFormat(): ImageFormat? {
+    fun brand(offset: Int) = when {
+        ascii(offset, "avif") || ascii(offset, "avis") -> ImageFormat.AVIF
+        ascii(offset, "hei") || ascii(offset, "hev") -> ImageFormat.HEIF
+        else -> null
+    }
+    val input = ByteBuffer.wrap(this)
+    val length = input.int.toLong() and 0xffff_ffffL
+    val major = if (length == 1L) 16 else 8
+    if (size < major + 4) return null
+    val boxSize = if (length == 1L) input.getLong(8) else length
+    if (boxSize < major + 8) return null
+    brand(major)?.let { return it }
+    val end = minOf(boxSize, size.toLong()).toInt()
+    for (offset in major + 8..end - 4 step 4) {
+        brand(offset)?.let { return it }
+    }
+    return null
 }
 
 private fun ByteArray.isXml(): Boolean {
