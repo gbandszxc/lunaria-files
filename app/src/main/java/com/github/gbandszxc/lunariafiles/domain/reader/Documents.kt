@@ -21,7 +21,7 @@ internal suspend fun openDocument(
     coverOnly: Boolean = false,
 ): ReaderDocument = when (media.item.bookFormat) {
     BookFormat.Epub -> EpubDocument.open(media, coverOnly)
-    BookFormat.FictionBook -> MarkupDocument.open(media, options, fictionBook = true)
+    BookFormat.FictionBook -> MarkupDocument.open(media, options, fictionBook = true, coverOnly = coverOnly)
     BookFormat.Html -> MarkupDocument.open(media, options, fictionBook = false)
     BookFormat.Mobipocket -> openMobipocket(media, coverOnly)
     null -> TextDocument.open(media, options)

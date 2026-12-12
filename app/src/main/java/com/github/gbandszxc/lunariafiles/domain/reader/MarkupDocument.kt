@@ -31,7 +31,12 @@ internal class MarkupDocument(
     override fun close() = cleanup()
 
     companion object {
-        suspend fun open(media: StreamingMedia, options: ReadingOptions, fictionBook: Boolean): MarkupDocument {
+        suspend fun open(
+            media: StreamingMedia,
+            options: ReadingOptions,
+            fictionBook: Boolean,
+            coverOnly: Boolean = false,
+        ): MarkupDocument {
             val item = media.item
             val limit = if (fictionBook) MaxFictionBookBytes else MaxStandaloneHtmlBytes
             requireDocument((item.size ?: 0L) <= limit,
@@ -41,7 +46,7 @@ internal class MarkupDocument(
             }
             requireDocument(bytes.size <= limit, "单文件电子书过大，无法安全载入")
             val sample = decodeMarkup(bytes, options.encoding)
-            return if (fictionBook) fictionBook(item.name, sample) else html(item.name, sample, bytes)
+            return if (fictionBook) fictionBook(item.name, sample, bytes, coverOnly) else html(item.name, sample, bytes)
         }
 
         private fun html(name: String, sample: TextSample, bytes: ByteArray): MarkupDocument {
@@ -64,13 +69,14 @@ internal class MarkupDocument(
             return MarkupDocument(info, body, sample.text, loadImage = { embedded[it]?.let(::base64) })
         }
 
-        private fun fictionBook(name: String, sample: TextSample): MarkupDocument {
+        private fun fictionBook(name: String, sample: TextSample, bytes: ByteArray, coverOnly: Boolean): MarkupDocument {
             val source = parseMarkup(sample.text)
             val root = source.child("fictionbook") ?: throw ReaderError("FB2 根节点无效")
             val metadata = root.child("description")?.child("title-info")
-            val pictures = root.children().filter { it.tag == "binary" && it.attr("content-type").startsWith("image/") }
-                .associate { it.id() to it.wholeText() }
             val cover = metadata?.child("coverpage")?.child("image")?.ref()?.removePrefix("#")
+            val pictures = root.children().filter {
+                it.tag == "binary" && (!coverOnly || it.id() == cover) && it.attr("content-type").startsWith("image/")
+            }.associate { it.id() to it.wholeText() }
             val info = DocumentInfo(
                 title = metadata?.child("book-title")?.text()?.take(512)?.ifBlank { null } ?: name,
                 author = metadata?.elements("author").orEmpty().take(8).joinToString("、") { writer ->
@@ -81,7 +87,12 @@ internal class MarkupDocument(
                 encoding = sample.encoding,
                 canChangeEncoding = true,
                 cover = cover?.takeIf { it in pictures },
+                sample = bytes.copyOf(minOf(bytes.size, 768)),
             )
+            if (coverOnly) {
+                return MarkupDocument(info, MarkupBody("", emptyList(), emptyMap(), emptyMap()), "",
+                    loadImage = { pictures[it]?.let(::base64) })
+            }
             val bodies = root.children().filter { it.tag == "body" }
             requireDocument(bodies.isNotEmpty(), "FB2 缺少正文")
             val wrapper = Element("div")
