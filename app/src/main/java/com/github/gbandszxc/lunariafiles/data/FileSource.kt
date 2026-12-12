@@ -26,6 +26,13 @@ interface FileSource {
     suspend fun list(path: String): List<FileItem>
     suspend fun readRange(path: String, offset: Long, maxBytes: Int): ByteArray
     suspend fun readPrefix(path: String, maxBytes: Int): ByteArray = readRange(path, 0, maxBytes)
+
+    /** 目录已有长度时不向 SMB 预发越过文件尾的并行请求。 */
+    suspend fun readPrefix(item: FileItem, maxBytes: Int): ByteArray {
+        val length = minOf(item.size ?: Long.MAX_VALUE, maxBytes.toLong())
+        return if (length <= 0L) ByteArray(0) else readPrefix(item.handle.path, length.toInt())
+    }
+
     suspend fun openStream(path: String): InputStream
     suspend fun openStream(path: String, sizeHint: Long?): InputStream = openStream(path)
     fun openRandomAccess(path: String, sizeHint: Long? = null): RandomAccessReader =

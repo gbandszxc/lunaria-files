@@ -46,7 +46,7 @@ internal data class TextSample(val encoding: TextEncoding, val skip: Int, val te
 internal suspend fun FileSource.isTypeScript(item: FileItem): Boolean {
     if (!item.name.endsWith(".ts", ignoreCase = true)) return false
     return try {
-        looksLikeTypeScript(readPrefix(item.handle.path, 4096))
+        looksLikeTypeScript(readPrefix(item, 4096))
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {

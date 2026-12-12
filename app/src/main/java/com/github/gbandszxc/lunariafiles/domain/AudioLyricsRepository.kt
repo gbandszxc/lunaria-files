@@ -17,30 +17,35 @@ data class AudioLyrics(val cues: List<TimedTextCue> = emptyList(), val source: A
 
 class AudioLyricsRepository {
     suspend fun load(source: FileSource, item: FileItem, externalLrc: FileItem?): AudioLyrics = withContext(Dispatchers.IO) {
+        val external = externalLrc?.let { file ->
+            readLyrics(AudioLyricsSource.ExternalLrc) {
+                decodeLyricsText(source.readPrefix(file, EXTERNAL_LRC_BYTES))
+            }
+        }
+        external ?: readLyrics(AudioLyricsSource.Embedded) { loadEmbeddedLyricsSelective(source, item) } ?: AudioLyrics()
+    }
+
+    private suspend fun readLyrics(origin: AudioLyricsSource, read: suspend () -> String?): AudioLyrics? {
         try {
-            if (externalLrc != null) {
-                val text = decodeLyricsText(source.readPrefix(externalLrc.handle.path, EXTERNAL_LRC_BYTES))
-                val cues = parseLrc(text)
-                if (cues.isNotEmpty()) return@withContext AudioLyrics(cues, AudioLyricsSource.ExternalLrc)
-            }
-            val text = loadEmbeddedLyricsSelective(source, item)
-            if (text == null) return@withContext AudioLyrics()
+            val text = read()?.takeIf { it.isNotBlank() && '\u0000' !in it } ?: return null
             val cues = parseLrc(text)
-            when {
-                cues.isNotEmpty() -> AudioLyrics(cues, AudioLyricsSource.Embedded)
-                text.isNotBlank() -> AudioLyrics(listOf(TimedTextCue(0, Long.MAX_VALUE, text.trim())), AudioLyricsSource.Embedded)
-                else -> AudioLyrics()
-            }
-        } catch (error: CancellationException) {
-            throw error
+            if (cues.isNotEmpty()) return if (cues.any { it.text.isNotBlank() }) AudioLyrics(cues, origin) else null
+
+            // 无时间轴歌词仍可逐行滚动。只有标签的空文件应让位给内嵌歌词。
+            val plain = text.lineSequence().filterNot { LRC_METADATA.matches(it.trim()) }.joinToString("\n").trim()
+            if (plain.isBlank()) return null
+            return AudioLyrics(listOf(TimedTextCue(0, Long.MAX_VALUE, plain)), origin)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            AudioLyrics()
+            return null
         }
     }
 
     private suspend fun loadEmbeddedLyricsSelective(source: FileSource, item: FileItem): String? =
         source.openRandomAccess(item.handle.path, item.size).use { reader ->
-            val prefix = reader.readAt(0L, PROBE_INITIAL_BYTES)
+            val length = minOf(item.size ?: Long.MAX_VALUE, PROBE_INITIAL_BYTES.toLong()).coerceAtLeast(0)
+            val prefix = reader.readAt(0L, length.toInt())
             when {
                 AudioBinaryTags.startsWithAscii(prefix, "ID3") -> {
                     val tagLength = AudioBinaryTags.id3TagLength(prefix)?.coerceAtMost(EMBEDDED_HEADER_BYTES)
@@ -87,6 +92,7 @@ class AudioLyricsRepository {
     }
 
     private companion object {
+        val LRC_METADATA = Regex("""\[(?:ar|al|ti|au|by|re|ve|offset|length|tool):.*]""", RegexOption.IGNORE_CASE)
         const val EXTERNAL_LRC_BYTES = 1024 * 1024
         const val PROBE_INITIAL_BYTES = 16 * 1024
         const val EMBEDDED_HEADER_BYTES = 512 * 1024

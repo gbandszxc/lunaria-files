@@ -18,16 +18,11 @@ class PreviewMetadataRepository {
     suspend fun read(source: FileSource, item: FileItem): PreviewMetadata = withContext(Dispatchers.IO) {
         when (item.kind) {
             FileKind.Image -> imageMetadata(source, item)
-            FileKind.Audio -> audioMetadata(readPrefix(source, item, MEDIA_PROBE_BYTES), item.size, item.name)
+            FileKind.Audio -> audioMetadata(source.readPrefix(item, MEDIA_PROBE_BYTES), item.size, item.name)
             FileKind.Video -> videoMetadata(source, item)
             FileKind.Text -> readBookMetadata(StreamingMedia(source, item))
             FileKind.Directory, FileKind.Other -> PreviewMetadata()
         }
-    }
-
-    private suspend fun readPrefix(source: FileSource, item: FileItem, maximum: Int): ByteArray {
-        val length = item.size?.coerceAtMost(maximum.toLong())?.toInt() ?: maximum
-        return if (length <= 0) ByteArray(0) else source.readRange(item.handle.path, 0, length)
     }
 
     private suspend fun imageMetadata(source: FileSource, item: FileItem): PreviewMetadata {

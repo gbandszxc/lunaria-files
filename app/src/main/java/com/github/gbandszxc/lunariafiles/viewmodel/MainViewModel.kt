@@ -602,7 +602,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (source.kind == SourceKind.Smb) delay(120)
                 val metadata = previewMetadata.read(source, item)
                 val textSnippet = if (item.kind == FileKind.Text && item.bookFormat == null) {
-                    sampleText(source.readPrefix(item.handle.path, 2048)).text.trim().take(240)
+                    sampleText(source.readPrefix(item, 2048)).text.trim().take(240)
                 } else null
                 synchronized(previewMetadataCache) {
                     previewMetadataCache[key] = CachedPreviewMetadata(metadata, textSnippet)

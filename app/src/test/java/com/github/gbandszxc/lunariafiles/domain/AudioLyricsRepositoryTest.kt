@@ -58,6 +58,31 @@ class AudioLyricsRepositoryTest {
     }
 
     @Test
+    fun `同名纯文本歌词按真实长度读取并移除元数据 后续内嵌歌词不覆盖正文`() = runBlocking {
+        val bytes = "[ti:夜航]\r\n[ar:白昼]\r\n海岸\r\n\r\n归来".encodeToByteArray()
+        val file = lrcItem.copy(size = bytes.size.toLong())
+        val source = FakeSource(mapOf(file.handle.path to bytes, audioItem.handle.path to id3v23Uslt("内嵌")))
+        val lyrics = AudioLyricsRepository().load(source, audioItem, file)
+        assertEquals(listOf(file.handle.path to bytes.size), source.requests)
+        assertEquals(AudioLyricsSource.ExternalLrc, lyrics.source)
+        assertEquals(listOf(TimedTextCue(0, Long.MAX_VALUE, "海岸\n\n归来")), lyrics.cues)
+    }
+
+    @Test
+    fun `同名歌词只含标签或已不可读时仍能加载内嵌时间轴`() = runBlocking {
+        val source = FakeSource(mapOf(
+            audioItem.handle.path to id3v23Uslt("[00:05.23]归来"),
+            lrcItem.handle.path to "[ti:夜航]\n[offset:5]".encodeToByteArray(),
+        ))
+        val stale = lrcItem.copy(handle = lrcItem.handle.copy(path = "Music/missing.lrc"))
+        for (lrc in listOf(lrcItem, stale)) {
+            val lyrics = AudioLyricsRepository().load(source, audioItem, lrc)
+            assertEquals(AudioLyricsSource.Embedded, lyrics.source)
+            assertEquals(listOf(TimedTextCue(5230, Long.MAX_VALUE, "归来")), lyrics.cues)
+        }
+    }
+
+    @Test
     fun `非 LRC 内嵌文本降级为单行歌词`() = runBlocking {
         val source = FakeSource(mapOf("Music/song.mp3" to id3v23Uslt("只是歌词")))
 
@@ -129,6 +154,7 @@ class AudioLyricsRepositoryTest {
     }
 
     private class FakeSource(private val files: Map<String, ByteArray>) : FileSource {
+        val requests = mutableListOf<Pair<String, Int>>()
         override val key = "smb:test"
         override val kind = SourceKind.Smb
         override val title = "test"
@@ -136,7 +162,8 @@ class AudioLyricsRepositoryTest {
         override suspend fun list(path: String) = emptyList<FileItem>()
 
         override suspend fun readRange(path: String, offset: Long, maxBytes: Int): ByteArray {
-            val bytes = files[path] ?: return ByteArray(0)
+            requests += path to maxBytes
+            val bytes = files.getValue(path)
             val start = offset.toInt().coerceAtMost(bytes.size)
             return bytes.copyOfRange(start, (start + maxBytes).coerceAtMost(bytes.size))
         }
