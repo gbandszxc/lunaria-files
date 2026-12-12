@@ -56,11 +56,11 @@ Lunaria Files 开发脚本
   logs           查看当前 Debug 应用进程的最近 100 条日志
   build <子命令> 构建 Debug 或 Release APK，运行 build -h 查看打包帮助
   test           运行 Debug JVM 单元测试
-  test-inst      在设备上运行 instrumentation 测试；结束后自动重新覆盖
-                 安装并启动 Debug 应用（AGP 跑完连接测试会卸载应用包）
+  test-inst      覆盖安装 Debug 应用和测试 APK，保留数据运行设备测试，
+                 结束后重新启动应用。不会卸载应用或测试包
 
   -Serial <序列号>   用于 start、logs、test-inst；多设备时用 devices 查找序列号
-  -Class <完整类名>  用于 test-inst；只运行指定 instrumentation 测试类
+  -Class <完整类名>  用于 test-inst，多个类用逗号分隔，可用 "类名#方法名" 定位单项
   -Follow            用于 logs；持续输出，按 Ctrl+C 结束
   -VersionName x.y.z 用于构建；覆盖 Gradle 的 appVersionName
   -VersionCode <整数> 用于构建；覆盖 Gradle 的 appVersionCode
@@ -89,8 +89,11 @@ if ($Class -and $Command -ne 'test-inst') {
 if ($Follow -and $Command -ne 'logs') {
     throw '-Follow 仅用于 logs。'
 }
-if (($VersionName -or $VersionCode) -and $Command -notin 'start', 'build') {
-    throw '-VersionName 和 -VersionCode 仅用于 start 和 build。'
+if ($Class -and $Class -notmatch '^[\w.]+(#[\w]+)?(,[\w.]+(#[\w]+)?)*$') {
+    throw '测试类参数应为完整类名或类名#方法名，多个目标用英文逗号分隔。'
+}
+if (($VersionName -or $VersionCode) -and $Command -notin 'start', 'build', 'test-inst') {
+    throw '-VersionName 和 -VersionCode 仅用于 start、build 和 test-inst。'
 }
 
 function Invoke-Native {
@@ -133,11 +136,8 @@ if ($Command -in 'start', 'logs', 'test-inst') {
     $deviceArgs = @('-s', $targetSerial)
 }
 
-function Install-DebugAndLaunch {
-    # AGP 的 connectedDebugAndroidTest 结束后会卸载应用包与测试包；
-    # 验收设备必须保持应用可用，测试后统一走这里的覆盖安装与启动。
+function Install-DebugApplication {
     $abi = (Invoke-Native $adb @deviceArgs shell getprop ro.product.cpu.abi).Trim()
-    Invoke-Gradle ':app:assembleDebug'
     $metadata = Get-Content -LiteralPath (Join-Path $debugDirectory 'output-metadata.json') -Raw -Encoding UTF8 |
         ConvertFrom-Json
     $apk = $metadata.elements | Where-Object { $_.filters.value -contains $abi } | Select-Object -First 1
@@ -147,6 +147,9 @@ function Install-DebugAndLaunch {
     if (-not $apk) { throw "找不到适用于 $abi 的 Debug APK。" }
 
     Invoke-Native $adb @deviceArgs install -r (Join-Path $debugDirectory $apk.outputFile)
+}
+
+function Start-DebugApplication {
     Invoke-Native $adb @deviceArgs shell am start -W -n "$debugPackage/$namespace.MainActivity"
 }
 
@@ -155,7 +158,9 @@ switch ($Command) {
         Invoke-Native $adb devices -l
     }
     'start' {
-        Install-DebugAndLaunch
+        Invoke-Gradle ':app:assembleDebug'
+        Install-DebugApplication
+        Start-DebugApplication
     }
     'logs' {
         $processIds = & $adb @deviceArgs shell pidof $debugPackage
@@ -188,12 +193,27 @@ switch ($Command) {
         Invoke-Gradle ':app:testDebugUnitTest'
     }
     'test-inst' {
-        # ANDROID_SERIAL 让 Gradle 只在选定设备上跑连接测试。
-        $env:ANDROID_SERIAL = $targetSerial
+        # connectedDebugAndroidTest 会卸载目标应用。直接调用 runner 保留 Room 和 Keystore。
+        Invoke-Gradle ':app:assembleDebug' ':app:assembleDebugAndroidTest'
+        $testDirectory = Join-Path $apkDirectory 'androidTest/debug'
+        $testMetadata = Get-Content -LiteralPath (Join-Path $testDirectory 'output-metadata.json') -Raw -Encoding UTF8 |
+            ConvertFrom-Json
+        $testApk = $testMetadata.elements | Where-Object type -eq 'SINGLE' | Select-Object -First 1
+        if (-not $testApk) { throw '找不到 Debug 测试 APK。' }
         $runnerArgs = @()
-        if ($Class) { $runnerArgs += "-Pandroid.testInstrumentationRunnerArguments.class=$Class" }
-        Invoke-Gradle ':app:connectedDebugAndroidTest' @runnerArgs
-        Write-Host 'instrumentation 测试结束；AGP 已卸载应用包，正在重新覆盖安装并启动……'
-        Install-DebugAndLaunch
+        if ($Class) { $runnerArgs += @('-e', 'class', $Class) }
+        $runner = "$($testMetadata.applicationId)/androidx.test.runner.AndroidJUnitRunner"
+        Install-DebugApplication
+        try {
+            Invoke-Native $adb @deviceArgs install -r -t (Join-Path $testDirectory $testApk.outputFile)
+            Invoke-Native $adb @deviceArgs shell am instrument -w @runnerArgs $runner |
+                Tee-Object -Variable testOutput
+            # adb 在断言失败甚至进程崩溃时也可能返回零，必须确认 JUnit 成功执行了测试。
+            if (-not ($testOutput -match '^OK \([1-9]\d* tests?\)\s*$')) {
+                throw '设备测试失败或未执行任何测试，请检查上方的 instrumentation 结果。'
+            }
+        } finally {
+            Start-DebugApplication
+        }
     }
 }
