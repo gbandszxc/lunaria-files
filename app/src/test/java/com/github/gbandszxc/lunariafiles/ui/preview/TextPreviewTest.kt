@@ -60,5 +60,10 @@ class TextPreviewTest {
             }
         }
         assertEquals(listOf(0, 9, 15, 16), pageRanges(lines, original.length, 40f, 8f).map { it.start })
+        // 章名之前即便还有空间也应断页，起始行本身是章名时不能产生空白页。
+        val chapters = pageRanges(lines, original.length, 400f, 8f, setOf(0, 16))
+        assertEquals(listOf(0, 16), chapters.map { it.start })
+        assertEquals(original, chapters.joinToString("") { original.substring(it.start, it.end) })
+        assertEquals(0f, lines.last().top + chapters.last().offsets.first())
     }
 }

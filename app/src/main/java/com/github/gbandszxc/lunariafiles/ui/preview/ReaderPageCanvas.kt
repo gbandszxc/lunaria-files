@@ -25,6 +25,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,9 +111,31 @@ internal fun rememberPageLayout(
         )
         else -> TvType.body.copy(color = TvColors.TextPrimary)
     }
-    val text = remember(content, window, code, state.language) {
+    val resource = state.section?.resource
+    val headings = remember(novel, resource, state.catalog.chapters) {
+        if (novel) state.catalog.chapters.asSequence()
+            .filter { it.location.resource == resource }
+            .associate { it.location.offset to it.title }
+        else emptyMap()
+    }
+    val text = remember(content, window, code, state.language, headings) {
         val plain = content.text.substring(window.start, window.end)
-        if (code) annotatedCode(plain, window, state.language) else AnnotatedString(plain)
+        when {
+            code -> annotatedCode(plain, window, state.language)
+            headings.isEmpty() -> AnnotatedString(plain)
+            else -> buildAnnotatedString {
+                append(plain)
+                for ((offset, title) in headings) {
+                    if (offset !in window.start until window.end) continue
+                    val start = offset - window.start
+                    val end = plain.indexOf('\n', start).takeIf { it >= 0 } ?: plain.length
+                    // EPUB 的回退目录可能直接指向首段，只强调页面中实际存在的章名。
+                    if (plain.substring(start, end).trim() == title) {
+                        addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), start, end)
+                    }
+                }
+            }
+        }
     }
     val gutter = remember(measurer, text, numbers, window, numberGap) {
         if (!numbers) 0 else {
@@ -136,7 +159,9 @@ internal fun rememberPageLayout(
             VisualLine(window.start + start, result.getLineTop(index), result.getLineBottom(index), number, logicalStart)
         }
     }
-    val pages = remember(lines, height, spacing, window) { pageRanges(lines, window.end, height.toFloat(), spacing) }
+    val pages = remember(lines, height, spacing, window, headings) {
+        pageRanges(lines, window.end, height.toFloat(), spacing, headings.keys)
+    }
     val pageIndex = pages.indexOfLast { it.start <= state.location.offset }.coerceAtLeast(0)
     val limit = if (wrap) 0f else pages[pageIndex].rows.maxOf { result.getLineRight(it) - bodyWidth }.coerceAtLeast(0f)
     return PageLayout(window, lines, pages, pageIndex, result, gutter, numberGap, content.text.length, limit)

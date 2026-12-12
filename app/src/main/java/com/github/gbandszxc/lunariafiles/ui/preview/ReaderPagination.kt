@@ -98,6 +98,7 @@ internal fun pageRanges(
     textLength: Int,
     height: Float,
     paragraphSpacing: Float,
+    chapterStarts: Set<Int> = emptySet(),
 ): List<ReaderPage> {
     val pages = mutableListOf<ReaderPage>()
     var first = 0
@@ -107,6 +108,8 @@ internal fun pageRanges(
         val offsets = mutableListOf<Float>()
         while (i < lines.size) {
             val row = lines[i]
+            // 翻页、查目录和恢复进度使用同一组页边界，跳章后上一章末段不会挤在标题上方。
+            if (i != first && row.start in chapterStarts) break
             if (i != first && row.startsParagraph) extra += paragraphSpacing
             val shift = extra - lines[first].top
             if (i != first && row.bottom + shift > height) break
