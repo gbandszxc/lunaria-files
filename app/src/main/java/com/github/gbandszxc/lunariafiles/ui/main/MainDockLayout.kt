@@ -208,6 +208,7 @@ internal fun MainDockLayout(
     onOpenSmb: (String) -> Unit,
     onNetworkHub: () -> Unit,
     onConnections: () -> Unit,
+    onMusic: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
     browserViewMode: BrowserViewMode?,
@@ -224,7 +225,6 @@ internal fun MainDockLayout(
     clipboardCount: Int = 0,
     onClipboard: (() -> Unit)? = null,
     onCreateFolder: (() -> Unit)? = null,
-    onMusic: (() -> Unit)? = null,
     currentPath: String = "",
     content: @Composable (MainFocusNavigation) -> Unit,
 ) {
@@ -335,16 +335,14 @@ internal fun MainDockLayout(
                     },
                 )
             }
-            if (onMusic != null) {
-                TvMenuItem(
-                    icon = TvIcons.AudioLibrary,
-                    label = "音乐",
-                    onClick = {
-                        showQuickActions = false
-                        onMusic()
-                    },
-                )
-            }
+            TvMenuItem(
+                icon = TvIcons.AudioLibrary,
+                label = "音乐",
+                onClick = {
+                    showQuickActions = false
+                    onMusic()
+                },
+            )
             TvMenuItem(
                 icon = TvIcons.History,
                 label = "打开历史",
@@ -381,7 +379,7 @@ private fun TopNavigationIsland(
     onSortChange: (BrowserSort) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onConnections: () -> Unit,
-    onMusic: (() -> Unit)?,
+    onMusic: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
     recycleSelected: Boolean,
@@ -558,26 +556,24 @@ private fun TopNavigationIsland(
                     up = FocusRequester.Cancel
                     down = downToPathOrContent
                     left = if (onClipboard != null) navigation.clipboard else if (browserMode) navigation.search else lastSource
-                    right = if (onMusic == null) navigation.history else navigation.music
+                    right = navigation.music
                 }
                 .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.connections) },
         )
-        if (onMusic != null) {
-            TvActionButton(
-                icon = TvIcons.AudioLibrary,
-                label = "音乐",
-                onClick = onMusic,
-                modifier = Modifier
-                    .focusRequester(navigation.music)
-                    .focusProperties {
-                        up = FocusRequester.Cancel
-                        down = downToPathOrContent
-                        left = navigation.connections
-                        right = navigation.history
-                    }
-                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.music) },
-            )
-        }
+        TvActionButton(
+            icon = TvIcons.AudioLibrary,
+            label = "音乐",
+            onClick = onMusic,
+            modifier = Modifier
+                .focusRequester(navigation.music)
+                .focusProperties {
+                    up = FocusRequester.Cancel
+                    down = downToPathOrContent
+                    left = navigation.connections
+                    right = navigation.history
+                }
+                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.music) },
+        )
         TvActionButton(
             icon = TvIcons.History,
             label = "历史",
@@ -587,7 +583,7 @@ private fun TopNavigationIsland(
                 .focusProperties {
                     up = FocusRequester.Cancel
                     down = downToPathOrContent
-                    left = if (onMusic == null) navigation.connections else navigation.music
+                    left = navigation.music
                     right = navigation.settings
                 }
                 .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.history) },
