@@ -56,7 +56,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
@@ -457,6 +456,11 @@ private fun SmbConnectionForm(
         val position = visibleNodes.indexOf(node)
         return focusRequester(requesterFor(node))
             .focusProperties {
+                // 左右键保留给光标，到行首或行尾时也不跳到相邻字段。
+                if (node != 4) {
+                    left = FocusRequester.Cancel
+                    right = FocusRequester.Cancel
+                }
                 if (position > 0) up = requesterFor(visibleNodes[position - 1])
                 when {
                     downOverride != null -> down = downOverride
@@ -560,7 +564,6 @@ private fun SmbConnectionForm(
                     label = "密码",
                     containerModifier = Modifier.weight(1f).formKeys(),
                     modifier = Modifier.formFocus(6),
-                    visualTransformation = PasswordVisualTransformation(),
                     keyboardType = KeyboardType.Password,
                     inlineLabel = true,
                 )

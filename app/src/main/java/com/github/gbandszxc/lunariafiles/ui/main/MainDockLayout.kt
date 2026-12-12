@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -41,8 +40,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -74,6 +71,7 @@ import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.displayTarget
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
+import com.github.gbandszxc.lunariafiles.ui.components.rememberTvTextEditor
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenu
@@ -679,20 +677,11 @@ private fun TopSearchField(
     rightFocus: FocusRequester,
     onQueryChange: (String) -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
+    val editor = rememberTvTextEditor(query, onQueryChange)
+    val focused = editor.focused
     val motionEnabled = LocalTvMotionEnabled.current
-    val queryValue = rememberTextFieldState(query)
+    val queryValue = editor.field
     val keyboard = LocalSoftwareKeyboardController.current
-    val latestQuery by rememberUpdatedState(query)
-    val updateQuery by rememberUpdatedState(onQueryChange)
-    LaunchedEffect(query) {
-        if (query != queryValue.text.toString()) queryValue.setTextAndPlaceCursorAtEnd(query)
-    }
-    LaunchedEffect(queryValue) {
-        snapshotFlow { queryValue.text.toString() }.collect { text ->
-            if (text != latestQuery) updateQuery(text)
-        }
-    }
     val expanded = focused || query.isNotEmpty()
     val width by animateDpAsState(
         targetValue = if (expanded) SearchExpandedWidth else TvSizes.action,
@@ -733,14 +722,14 @@ private fun TopSearchField(
             .pointerInput(navigation) {
                 detectTapGestures {
                     navigation.search.requestFocus()
-                    keyboard?.show()
+                    editor.requestKeyboard(keyboard)
                 }
             }
             .padding(horizontal = TvSpacing.sm),
     ) {
         BasicTextField(
             state = queryValue,
-            keyboardOptions = KeyboardOptions(showKeyboardOnFocus = false, imeAction = ImeAction.Search),
+            keyboardOptions = KeyboardOptions(showKeyboardOnFocus = editor.keyboardRequested, imeAction = ImeAction.Search),
             onKeyboardAction = {
                 keyboard?.hide()
                 navigation.contentOrPathTarget.requestFocus()
@@ -756,16 +745,13 @@ private fun TopSearchField(
                     right = rightFocus
                 }
                 .onFocusChanged {
-                    focused = it.isFocused
+                    editor.onFocusChanged(it.isFocused)
                     if (it.isFocused) navigation.focusTopBar(navigation.search)
                 }
                 .onPreviewKeyEvent { event ->
+                    if (editor.handleConfirm(event, keyboard)) return@onPreviewKeyEvent true
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                            keyboard?.show()
-                            true
-                        }
                         Key.DirectionLeft ->
                             if (queryValue.selection.min <= 0) {
                                 navigation.sort.requestFocus()

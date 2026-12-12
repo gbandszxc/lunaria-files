@@ -117,7 +117,7 @@ internal fun DanmakuSettings(
         var words by remember { mutableStateOf(options.keywords) }
         val first = remember { FocusRequester() }
         TvDialog(true, { editWords = false }, "屏蔽词", content = {
-            TvTextField(words, { words = it.take(512) }, "多个词用逗号分隔", Modifier.focusRequester(first))
+            TvTextField(words, { words = it }, "多个词用逗号分隔", Modifier.focusRequester(first), maxLength = 512)
             LaunchedEffect(Unit) { first.requestFocus() }
         }, actions = {
             TvActionButton(null, "取消", { editWords = false }, labelMode = TvLabelMode.Always)

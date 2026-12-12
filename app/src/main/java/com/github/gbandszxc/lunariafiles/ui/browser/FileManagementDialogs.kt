@@ -38,8 +38,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -193,7 +191,6 @@ internal fun FileInputDialog(
                 enabled = !submitting,
                 keyboardType = keyboard,
                 imeAction = ImeAction.Done,
-                visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
                 containerModifier = Modifier.onPreviewKeyEvent { event ->
                     when (event.key) {
                         Key.DirectionDown -> {

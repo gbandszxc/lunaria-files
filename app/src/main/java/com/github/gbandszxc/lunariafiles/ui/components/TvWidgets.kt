@@ -32,8 +32,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,7 +50,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,7 +73,15 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -75,7 +92,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -210,9 +226,53 @@ internal fun TvToggleTrack(
     }
 }
 
-/**
- * 光学玻璃输入框：静止态沉入式低噪深槽，聚焦态亮起柔和冰白高光棱线，无顶部硬切反光带。
- */
+/** 遥控器移焦只选中输入框，确认后才建立输入法会话。触屏点击由文本控件处理。 */
+@Stable
+internal class TvTextEditor(initial: String) {
+    val field = TextFieldState(initial)
+    var focused by mutableStateOf(false)
+        private set
+    var keyboardRequested by mutableStateOf(false)
+        private set
+
+    fun onFocusChanged(focused: Boolean) {
+        this.focused = focused
+        if (!focused) keyboardRequested = false
+    }
+
+    fun requestKeyboard(keyboard: SoftwareKeyboardController?) {
+        // 未创建会话前直接 show() 无效。首次由 KeyboardOptions 启动，之后可再次唤起。
+        if (keyboardRequested) keyboard?.show() else keyboardRequested = true
+    }
+
+    fun handleConfirm(event: KeyEvent, keyboard: SoftwareKeyboardController?): Boolean {
+        if (event.key != Key.DirectionCenter && event.key != Key.Enter && event.key != Key.NumPadEnter) return false
+        if (event.type == KeyEventType.KeyUp && !event.nativeKeyEvent.isCanceled) requestKeyboard(keyboard)
+        return true
+    }
+}
+
+@Composable
+internal fun rememberTvTextEditor(value: String, onValueChange: (String) -> Unit): TvTextEditor {
+    // 未提交的表单可能包含密码，不能写入 savedInstanceState。
+    val editor = remember { TvTextEditor(value) }
+    val externalValue by rememberUpdatedState(value)
+    val change by rememberUpdatedState(onValueChange)
+    LaunchedEffect(value) {
+        // 连续按键时上层回传值可能落后一帧，编辑中的正文和光标由输入框持有。
+        if (!editor.focused && editor.field.text.toString() != value) {
+            editor.field.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+    LaunchedEffect(editor) {
+        snapshotFlow { editor.field.text.toString() }.collect { text ->
+            if (text != externalValue) change(text)
+        }
+    }
+    return editor
+}
+
+/** 光学玻璃输入框，聚焦态亮起柔和冰白高光棱线。 */
 @Composable
 fun TvTextField(
     value: String,
@@ -222,14 +282,16 @@ fun TvTextField(
     containerModifier: Modifier = Modifier,
     placeholder: String = "",
     enabled: Boolean = true,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+    maxLength: Int = Int.MAX_VALUE,
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Next,
-    singleLine: Boolean = true,
     inlineLabel: Boolean = false,
 ) {
+    val editor = rememberTvTextEditor(value, onValueChange)
+    val field = editor.field
+    val keyboard = LocalSoftwareKeyboardController.current
     val motionEnabled = LocalTvMotionEnabled.current
-    var focused by remember { mutableStateOf(false) }
+    val focused = editor.focused
     val tint by animateColorAsState(
         targetValue = if (focused) TvColors.Surface else TvColors.GlassSunken,
         animationSpec = TvMotion.colorSpec(motionEnabled),
@@ -263,52 +325,34 @@ fun TvTextField(
                 .clip(TvInputShape),
             contentAlignment = Alignment.CenterStart,
         ) {
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { focused = it.isFocused },
-                enabled = enabled,
-                textStyle = TvType.body.copy(color = TvColors.TextPrimary),
-                cursorBrush = SolidColor(TvColors.Accent),
-                singleLine = singleLine,
-                visualTransformation = visualTransformation,
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
-                decorationBox = { innerTextField ->
-                    if (inlineLabel) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = TvSpacing.md, vertical = 4.dp),
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (focused) TvColors.Accent else TvColors.TextMuted,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                            )
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (value.isEmpty() && placeholder.isNotEmpty()) {
-                                    Text(
-                                        text = placeholder,
-                                        color = TvColors.TextMuted,
-                                        style = TvType.body,
-                                        maxLines = 1,
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        }
-                    } else {
+            val input = modifier
+                .fillMaxWidth()
+                .onFocusChanged { editor.onFocusChanged(it.isFocused) }
+                .onPreviewKeyEvent { editor.handleConfirm(it, keyboard) }
+            val style = TvType.body.copy(color = TvColors.TextPrimary)
+            val cursor = SolidColor(TvColors.Accent)
+            val options = KeyboardOptions(
+                keyboardType = keyboardType,
+                imeAction = imeAction,
+                autoCorrectEnabled = if (keyboardType == KeyboardType.Password) false else null,
+                showKeyboardOnFocus = editor.keyboardRequested,
+            )
+            val decoration = TextFieldDecorator { innerTextField ->
+                if (inlineLabel) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = TvSpacing.md, vertical = 4.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (focused) TvColors.Accent else TvColors.TextMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                        )
                         Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = TvSpacing.md),
+                            modifier = Modifier.fillMaxWidth(),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             if (value.isEmpty() && placeholder.isNotEmpty()) {
@@ -322,8 +366,51 @@ fun TvTextField(
                             innerTextField()
                         }
                     }
-                },
-            )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = TvSpacing.md),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (value.isEmpty() && placeholder.isNotEmpty()) {
+                            Text(
+                                text = placeholder,
+                                color = TvColors.TextMuted,
+                                style = TvType.body,
+                                maxLines = 1,
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            }
+            if (keyboardType == KeyboardType.Password) {
+                BasicSecureTextField(
+                    state = field,
+                    modifier = input,
+                    enabled = enabled,
+                    textStyle = style,
+                    cursorBrush = cursor,
+                    keyboardOptions = options,
+                    textObfuscationMode = TextObfuscationMode.Hidden,
+                    decorator = decoration,
+                )
+            } else {
+                BasicTextField(
+                    state = field,
+                    modifier = input,
+                    enabled = enabled,
+                    textStyle = style,
+                    cursorBrush = cursor,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    keyboardOptions = options,
+                    inputTransformation = if (maxLength == Int.MAX_VALUE) null else InputTransformation {
+                        if (length > maxLength) replace(maxLength, length, "")
+                    },
+                    decorator = decoration,
+                )
+            }
         }
     }
 }

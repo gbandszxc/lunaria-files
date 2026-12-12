@@ -157,12 +157,12 @@ internal fun DanmakuDialog(
                     Modifier.fillMaxWidth().padding(vertical = TvSpacing.sm),
                     verticalArrangement = Arrangement.spacedBy(TvSpacing.md),
                 ) {
-                    TvTextField(query.title, { query = query.copy(title = it.take(180)) }, "动画名",
+                    TvTextField(query.title, { query = query.copy(title = it) }, "动画名", maxLength = 180,
                         modifier = Modifier.focusRequester(first), placeholder = "中文、日文或英文名")
                     Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.md)) {
-                        TvTextField(query.season, { query = query.copy(season = it.take(2)) }, "季数（可选）",
+                        TvTextField(query.season, { query = query.copy(season = it) }, "季数（可选）", maxLength = 2,
                             containerModifier = Modifier.weight(1f), keyboardType = KeyboardType.Number)
-                        TvTextField(query.episode, { query = query.copy(episode = it.take(5)) }, "集数（可选）",
+                        TvTextField(query.episode, { query = query.copy(episode = it) }, "集数（可选）", maxLength = 5,
                             containerModifier = Modifier.weight(1f))
                     }
                 }
