@@ -58,33 +58,49 @@ internal object ImageHeaders {
             if (maxBytes <= 0) return@withContext null
             source.openRandomAccess(item.handle.path, item.size).use { reader ->
                 val initial = readUpTo(reader, 0, minOf(INITIAL_BYTES, maxBytes))
-                decode(key, initial)?.let { return@use it }
+                val format = ImageFormat.sniff(initial, ImageFormat.fromName(item.name))
+                decode(key, initial, format)?.let { return@use it }
                 if (initial.size < INITIAL_BYTES || initial.size >= maxBytes) return@use null
                 val extra = readUpTo(reader, initial.size.toLong(), maxBytes - initial.size)
-                if (extra.isEmpty()) null else decode(key, initial + extra)
+                if (extra.isEmpty()) null else decode(key, initial + extra, format)
             }
         }
     }
 
-    private fun decode(key: String, bytes: ByteArray): ImageHeader? {
+    private fun decode(key: String, bytes: ByteArray, format: ImageFormat?): ImageHeader? {
         if (bytes.isEmpty()) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (format != null && (bounds.outWidth <= 0 || bounds.outHeight <= 0 || format == ImageFormat.ICO)) {
+            return ExtendedImageDecoder.header(format, bytes)?.let { remember(key, it) }
+        }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        return remember(key, bounds, orientation(bytes))
+        val orientation = orientation(bytes, format)
+        return remember(key, bounds, orientation, format)
     }
 
-    fun remember(key: String, bounds: BitmapFactory.Options, orientation: ImageOrientation): ImageHeader {
+    fun remember(
+        key: String,
+        bounds: BitmapFactory.Options,
+        orientation: ImageOrientation,
+        format: ImageFormat?,
+    ): ImageHeader {
+        val mime = if (format == ImageFormat.APNG) format.mime else bounds.outMimeType ?: format?.mime
         val header = if (orientation.swapAxes) {
-            ImageHeader(bounds.outHeight, bounds.outWidth, bounds.outMimeType)
+            ImageHeader(bounds.outHeight, bounds.outWidth, mime)
         } else {
-            ImageHeader(bounds.outWidth, bounds.outHeight, bounds.outMimeType)
+            ImageHeader(bounds.outWidth, bounds.outHeight, mime)
         }
+        return remember(key, header)
+    }
+
+    fun remember(key: String, header: ImageHeader): ImageHeader {
         synchronized(cache) { cache[key] = header }
         return header
     }
 
-    fun orientation(prefix: ByteArray): ImageOrientation {
+    fun orientation(prefix: ByteArray, format: ImageFormat?): ImageOrientation {
+        if (format != ImageFormat.JPEG && format != ImageFormat.PNG && format != ImageFormat.WEBP) return ImageOrientation()
         return try {
             val exif = ExifInterface(prefix.inputStream())
             ImageOrientation(exif.rotationDegrees, exif.isFlipped)

@@ -35,6 +35,7 @@ import coil3.size.Size
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileSource
 import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.domain.ImageFormatException
 import com.github.gbandszxc.lunariafiles.domain.ImageModel
 import com.github.gbandszxc.lunariafiles.domain.ImageSpread
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
@@ -60,6 +61,7 @@ internal class ImageStageState {
     fun fail(index: Int, item: FileItem, cause: Throwable) {
         val format = item.name.substringAfterLast('.', "").uppercase().take(12)
         failures[index] = when {
+            cause is ImageFormatException -> cause.message ?: "无法解码此图片"
             cause is OutOfMemoryError -> "图片过大，内存不足"
             cause is IOException && item.handle.sourceKind == SourceKind.Smb -> "网络图片读取失败"
             else -> "$format 图片损坏或设备不支持"

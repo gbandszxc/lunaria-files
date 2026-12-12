@@ -229,7 +229,15 @@ dependencies {
     implementation("io.github.peerless2012:ass-kt:0.5.1")
     implementation("androidx.lifecycle:lifecycle-livedata-core:2.10.0")
     implementation("io.coil-kt.coil3:coil-compose:3.4.0")
+    implementation("io.coil-kt.coil3:coil-gif:3.4.0")
+    implementation("io.coil-kt.coil3:coil-svg:3.4.0")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
+    implementation("com.github.penfeizhou.android.animation:apng:3.0.5")
+    implementation("com.github.penfeizhou.android.animation:awebp:3.0.5")
+    // 只用编解码接口，沿用应用的 Kotlin、AndroidX 与 Material 版本。
+    implementation("io.github.awxkee:avif-coder:3.0.2") { isTransitive = false }
+    implementation("io.github.awxkee:jxl-coder:2.6.1") { isTransitive = false }
+    implementation("io.github.yuroyami:kiteimage-jvm:0.1.0") { isTransitive = false }
     implementation("com.hierynomus:smbj:0.14.0")
     implementation("com.rapid7.client:dcerpc:0.12.13")
     implementation("net.lingala.zip4j:zip4j:2.11.6")

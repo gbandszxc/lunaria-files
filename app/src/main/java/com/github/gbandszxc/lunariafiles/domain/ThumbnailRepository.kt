@@ -6,6 +6,12 @@ import android.graphics.BitmapFactory
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import android.os.Build
+import coil3.request.Options
+import coil3.size.Scale
+import coil3.size.Size
+import coil3.toBitmap
+import okio.buffer
+import okio.source
 import com.github.gbandszxc.lunariafiles.data.BufferedRandomAccessReader
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
@@ -23,10 +29,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.OutputStream
-import java.io.RandomAccessFile
 import java.io.SequenceInputStream
 import java.security.MessageDigest
 import java.util.Locale
@@ -35,8 +39,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 class ThumbnailRepository internal constructor(
     private val cacheDir: File,
-    private val exifThumbnailer: (ByteArray, File) -> File?,
+    private val exifThumbnailer: ((ByteArray, File) -> File?)?,
     private val coverWriter: (ByteArray, File) -> File?,
+    private val context: Context? = null,
 ) {
     internal constructor(
         cacheDir: File,
@@ -57,7 +62,7 @@ class ThumbnailRepository internal constructor(
     private val cacheInvalidationLock = Any()
     @Volatile private var lastCacheGeneration = CacheRepository.currentGeneration()
 
-    constructor(context: Context) : this(context.cacheDir, ::createExifThumbnail, ::writeCoverWithBitmapFactory)
+    constructor(context: Context) : this(context.cacheDir, null, ::writeCoverWithBitmapFactory, context.applicationContext)
 
     fun rememberDirectory(sourceKey: String, parentPath: String, items: List<FileItem>) {
         invalidateIfCacheCleared()
@@ -118,22 +123,17 @@ class ThumbnailRepository internal constructor(
     }
 
     private suspend fun thumbnailFileLocked(source: FileSource, item: FileItem, key: String): File? {
-        val file = File(cacheDir, "image-thumbs/${hash(key)}.jpg")
-        if (file.exists() && file.length() > 0L) {
-            resolvedThumbnails[key] = file
-            return file
+        val target = imageThumbnailFile(key)
+        if (target.exists() && target.length() > 0L) {
+            resolvedThumbnails[key] = target
+            return target
         }
         val path = item.handle.path
-        if (source is LocalFileSource) {
-            val localFile = runCatching { source.resolveExistingFile(path) }.getOrNull()
-            if (localFile != null && localFile.isFile) {
-                return localImageThumbnail(localFile, file, key)
-            }
-        }
-        var prefix = ByteArray(0)
-        var incomplete = false
-        var embedded: ByteArray? = null
+        val local = (source as? LocalFileSource)?.resolveExistingFile(path)?.takeIf { it.isFile }
+        var prefix: ByteArray
+        var embedded: ByteArray?
         source.openRandomAccess(path, item.size).use { reader ->
+            var incomplete = false
             prefix = reader.readAt(0L, EXIF_INITIAL_BYTES)
             embedded = extractExifThumbnail(prefix) { incomplete = true }
             if (incomplete && prefix.size == EXIF_INITIAL_BYTES) {
@@ -144,101 +144,19 @@ class ThumbnailRepository internal constructor(
                 }
             }
         }
-        embedded?.let { exifBytes ->
-            exifThumbnailer(exifBytes, file)?.let { thumbnail ->
+        val format = ImageFormat.sniff(prefix, ImageFormat.fromName(item.name))
+        val orientation = if (context == null) ImageOrientation() else ImageHeaders.orientation(prefix, format)
+        embedded?.let { bytes ->
+            val thumbnail = exifThumbnailer?.invoke(bytes, target) ?: createExifThumbnail(bytes, target, orientation)
+            if (thumbnail != null) {
                 resolvedThumbnails[key] = thumbnail
                 return thumbnail
             }
         }
-        return streamThumbnail(source, item, file, prefix, key)?.also { resolvedThumbnails[key] = it }
-    }
-
-    private fun localImageThumbnail(localFile: File, target: File, key: String): File? {
-        var prefix = readFilePrefix(localFile, EXIF_INITIAL_BYTES)
-        var incomplete = false
-        var embedded = extractExifThumbnail(prefix) { incomplete = true }
-        if (incomplete && prefix.size == EXIF_INITIAL_BYTES) {
-            prefix = readFilePrefix(localFile, EXIF_MAX_BYTES)
-            embedded = extractExifThumbnail(prefix)
-        }
-        embedded?.let { exifBytes ->
-            exifThumbnailer(exifBytes, target)?.let { thumbnail ->
-                resolvedThumbnails[key] = thumbnail
-                return thumbnail
-            }
-        }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(prefix, 0, prefix.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-            BitmapFactory.decodeFile(localFile.path, bounds)
-        }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-            missingThumbnails[key] = true
-            return null
-        }
-        val bitmap = BitmapFactory.decodeFile(localFile.path, thumbnailOptions(bounds))
-        if (bitmap == null) {
-            missingThumbnails[key] = true
-            return null
-        }
-        return try {
-            writeThumbnail(target) { bitmap.compress(Bitmap.CompressFormat.JPEG, 70, it) }
-                ?.also { resolvedThumbnails[key] = it }
-        } finally {
-            bitmap.recycle()
-        }
-    }
-
-    private fun readFilePrefix(file: File, maxBytes: Int): ByteArray = RandomAccessFile(file, "r").use { raf ->
-        val toRead = minOf(maxBytes.toLong(), raf.length().coerceAtLeast(0L)).toInt()
-        if (toRead <= 0) return@use ByteArray(0)
-        val buffer = ByteArray(toRead)
-        var total = 0
-        while (total < toRead) {
-            val read = raf.read(buffer, total, toRead - total)
-            if (read <= 0) break
-            total += read
-        }
-        if (total == toRead) buffer else buffer.copyOf(total)
-    }
-
-    private fun lockFor(key: String): Mutex = imageLocks[key] ?: Mutex().let { imageLocks.putIfAbsent(key, it) ?: it }
-
-    private suspend fun streamThumbnail(
-        source: FileSource,
-        item: FileItem,
-        target: File,
-        prefix: ByteArray,
-        key: String,
-    ): File? {
-        val path = item.handle.path
-        val fullInPrefix = item.size != null && prefix.size.toLong() >= item.size
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(prefix, 0, prefix.size, bounds)
-        val hadBoundsInPrefix = bounds.outWidth > 0 && bounds.outHeight > 0
-        if (!hadBoundsInPrefix) {
-            if (fullInPrefix) {
-                missingThumbnails[key] = true
-                return null
-            }
-            source.openStream(path, item.size).use { BitmapFactory.decodeStream(it, null, bounds) }
-        }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-            missingThumbnails[key] = true
-            return null
-        }
-        val options = thumbnailOptions(bounds)
         val bitmap = when {
-            fullInPrefix -> BitmapFactory.decodeByteArray(prefix, 0, prefix.size, options)
-            hadBoundsInPrefix && source is SmbFileSource -> {
-                val tailStream = source.openStreamFrom(path, prefix.size.toLong(), item.size)
-                SequenceInputStream(ByteArrayInputStream(prefix), tailStream).use { combined ->
-                    BitmapFactory.decodeStream(combined, null, options)
-                }
-            }
-            else -> source.openStream(path, item.size).use { input ->
-                BitmapFactory.decodeStream(input, null, options)
-            }
+            format?.customDecoder == true || (format == ImageFormat.WEBP && prefix.animatedWebP()) ->
+                extendedThumbnail(source, item, prefix, format)
+            else -> sampledImage(source, item, local, prefix, key, format, orientation)
         }
         if (bitmap == null) {
             missingThumbnails[key] = true
@@ -246,9 +164,61 @@ class ThumbnailRepository internal constructor(
         }
         return try {
             currentCoroutineContext().ensureActive()
-            writeThumbnail(target) { bitmap.compress(Bitmap.CompressFormat.JPEG, 70, it) }
+            writeImageBitmap(target, bitmap, orientation)?.also { resolvedThumbnails[key] = it }
         } finally {
             bitmap.recycle()
+        }
+    }
+
+    private suspend fun extendedThumbnail(
+        source: FileSource,
+        item: FileItem,
+        prefix: ByteArray,
+        format: ImageFormat,
+    ): Bitmap? {
+        val options = Options(context ?: return null, size = Size(THUMBNAIL_EDGE_PX, THUMBNAIL_EDGE_PX), scale = Scale.FIT)
+        return imageStream(source, item, prefix).source().buffer().use { stream ->
+            ExtendedImageDecoder.decode(ImageModel(source, item), stream, format, options, thumbnail = true).toBitmap()
+        }
+    }
+
+    private suspend fun imageStream(source: FileSource, item: FileItem, prefix: ByteArray): java.io.InputStream {
+        if (item.size != null && prefix.size.toLong() >= item.size) return prefix.inputStream()
+        if (source is SmbFileSource) {
+            val tail = source.openStreamFrom(item.handle.path, prefix.size.toLong(), item.size)
+            return SequenceInputStream(prefix.inputStream(), tail)
+        }
+        return source.openStream(item.handle.path, item.size)
+    }
+
+    private fun lockFor(key: String): Mutex = imageLocks[key] ?: Mutex().let { imageLocks.putIfAbsent(key, it) ?: it }
+
+    private suspend fun sampledImage(
+        source: FileSource,
+        item: FileItem,
+        local: File?,
+        prefix: ByteArray,
+        key: String,
+        format: ImageFormat?,
+        orientation: ImageOrientation,
+    ): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(prefix, 0, prefix.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            when {
+                item.size != null && prefix.size.toLong() >= item.size -> return null
+                local != null -> BitmapFactory.decodeFile(local.path, bounds)
+                else -> imageStream(source, item, prefix).use { BitmapFactory.decodeStream(it, null, bounds) }
+            }
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        ImageHeaders.remember(key, bounds, orientation, format)
+        val options = thumbnailOptions(bounds)
+        return when {
+            item.size != null && prefix.size.toLong() >= item.size ->
+                BitmapFactory.decodeByteArray(prefix, 0, prefix.size, options)
+            local != null -> BitmapFactory.decodeFile(local.path, options)
+            else -> imageStream(source, item, prefix).use { BitmapFactory.decodeStream(it, null, options) }
         }
     }
 
@@ -558,8 +528,10 @@ class ThumbnailRepository internal constructor(
         return Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
     }
 
+    private fun imageThumbnailFile(key: String) = File(cacheDir, "image-thumbs/${hash(key)}.thumb")
+
     private fun diskCacheFile(kind: FileKind, key: String): File? = when (kind) {
-        FileKind.Image -> File(cacheDir, "image-thumbs/${hash(key)}.jpg")
+        FileKind.Image -> imageThumbnailFile(key)
         FileKind.Audio -> File(cacheDir, "covers/${hash(key)}.jpg")
         FileKind.Video -> File(cacheDir, "video-frames/${hash(key)}.jpg")
         FileKind.Directory, FileKind.Text, FileKind.Other -> null
@@ -709,11 +681,23 @@ class ThumbnailRepository internal constructor(
             }
         }
 
-        fun createExifThumbnail(bytes: ByteArray, target: File): File? {
+        fun writeImageBitmap(target: File, bitmap: Bitmap, orientation: ImageOrientation): File? {
+            val corrected = orientation.correct(bitmap)
+            return try {
+                val format = if (corrected.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+                writeThumbnail(target) { corrected.compress(format, 70, it) }
+            } finally {
+                if (corrected !== bitmap) corrected.recycle()
+            }
+        }
+
+        fun createExifThumbnail(bytes: ByteArray, target: File, orientation: ImageOrientation): File? {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            if (maxOf(bounds.outWidth, bounds.outHeight) <= THUMBNAIL_EDGE_PX && bounds.outMimeType == "image/jpeg") {
+            if (orientation == ImageOrientation() && maxOf(bounds.outWidth, bounds.outHeight) <= THUMBNAIL_EDGE_PX &&
+                bounds.outMimeType == "image/jpeg"
+            ) {
                 val probe = BitmapFactory.decodeByteArray(
                     bytes,
                     0,
@@ -731,7 +715,7 @@ class ThumbnailRepository internal constructor(
             }
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, thumbnailOptions(bounds)) ?: return null
             return try {
-                writeThumbnail(target) { bitmap.compress(Bitmap.CompressFormat.JPEG, 70, it) }
+                writeImageBitmap(target, bitmap, orientation)
             } finally {
                 bitmap.recycle()
             }

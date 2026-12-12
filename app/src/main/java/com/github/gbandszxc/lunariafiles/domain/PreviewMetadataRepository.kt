@@ -32,7 +32,12 @@ class PreviewMetadataRepository {
         val header = ImageHeaders.read(source, item) ?: return PreviewMetadata()
         return PreviewMetadata(buildList {
             add(PreviewMetadataEntry("分辨率", "${header.width} × ${header.height}"))
-            header.mimeType?.substringAfterLast('/')?.uppercase(Locale.ROOT)?.let { add(PreviewMetadataEntry("格式", it)) }
+            val format = when (header.mimeType) {
+                ImageFormat.SVG.mime -> "SVG"
+                ImageFormat.ICO.mime, "image/vnd.microsoft.icon" -> "ICO"
+                else -> header.mimeType?.substringAfterLast('/')?.uppercase(Locale.ROOT)
+            }
+            if (format != null) add(PreviewMetadataEntry("格式", format))
         })
     }
 

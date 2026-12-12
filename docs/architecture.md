@@ -134,7 +134,7 @@ interface FileSource {
 
 当前识别的扩展名：
 
-- 图片：JPG / JPEG / PNG / WebP / GIF
+- 图片：`ImageFormat` 统一 JPEG（含 JFIF）、PNG、APNG、WebP、GIF、BMP、SVG、HEIC / HEIF、AVIF、JPEG XL、TIFF、ICO 的扩展名、文件头识别与 MIME 映射
 - 文本：TXT / LOG / MD / JSON / XML / YML / YAML / INI / CONF
 - 音频：MP3 / FLAC / WAV / M4A / AAC / OGG
 - 视频：MP4 / MKV / WebM / AVI / MOV / M4V / TS / RMVB
@@ -166,7 +166,7 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 
 | 目录 | 用途 |
 |------|------|
-| `image-thumbs/` | 图片缩略图（JPEG，降采样目标边长 640px） |
+| `image-thumbs/` | 图片缩略图（`.thumb` 按内容识别为 JPEG 或透明 PNG，降采样目标边长 640px） |
 | `covers/` | 音频封面（同目录封面或内嵌封面） |
 | `video-frames/` | 视频关键帧缩略图 |
 
@@ -184,6 +184,10 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 `ImageHeaders` 以文件版本键共享最多 512 项方向校正后的尺寸，使用 64 KiB 前缀，必要时扩到 256 KiB。`ImageStage` 按可见区域共同分配采样像素预算，低内存电视串行处理原图。SMB 连续快翻先显示已有缩略图，停留后再请求原图。胶卷、文件信息、插件、打开历史及回到目录的焦点都以实际选中的单张图片为准，同屏伙伴和相邻项只请求缩略图及必要的尺寸。
 
 自定义 Coil3 Fetcher `FileSourceImageFetcher` 直接通过 `FileSource.openStream()` 为图片提供 `ImageSource`；Coil 磁盘缓存已禁用，SMB 原图不会写入 App cache。全屏查看器的原图请求同时禁用 Coil 内存缓存和硬件位图，切图后只保留当前画面，避免低内存电视连续浏览时累积大尺寸图形缓冲。
+
+普通图片直接读流，缩略图沿用内嵌 EXIF 优先策略并校正旋转与镜像。GIF 与 Android 9 起的动态 WebP 交给 Coil 动图扩展。APNG 和旧版动态 WebP 由 APNG4Android 处理，超过动画像素预算时尝试静帧。静态 SVG 先限制文档结构，禁止脚本、外链和 DTD，再由 Coil SVG 渲染。
+
+`ExtendedImageDecoder` 在应用堆上限不超过 192 MiB 的设备只允许一个容器解码请求，其余最多两个。需要完整输入的格式限制为堆上限的五分之一，另设 SVG 4 MiB、APNG / 旧版动态 WebP / ICO 16 MiB、其他容器 64 MiB 上限。HEIC / AVIF 在 Android 9 及以上优先尝试系统 `ImageDecoder`，失败或系统版本较旧时使用 avif-coder。JPEG XL 走 jxl-coder。两组原生库覆盖构建中的四个 ABI，均按目标区域采样。TIFF 用 Kotlin 首图解码，预检像素与预计工作集，不支持 JPEG 压缩的 TIFF。ICO 从大到小尝试内嵌 PNG 及未压缩 DIB。
 
 ## 媒体预览
 
