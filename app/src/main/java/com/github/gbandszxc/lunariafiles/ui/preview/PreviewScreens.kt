@@ -1,10 +1,5 @@
 package com.github.gbandszxc.lunariafiles.ui.preview
 
-import com.github.gbandszxc.lunariafiles.plugins.PluginActions
-import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
-import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
-import com.github.gbandszxc.lunariafiles.plugins.VideoPluginSession
-
 import android.Manifest
 import android.content.Context
 import android.graphics.Rect
@@ -27,13 +22,11 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,8 +35,6 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
@@ -52,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -60,17 +50,15 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
@@ -92,7 +80,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.keepScreenOn
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
@@ -128,14 +115,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
-import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
-import coil3.request.ImageRequest
-import coil3.request.allowHardware
-import coil3.request.transformations
-import coil3.size.Precision
 import com.github.gbandszxc.lunariafiles.R
-import com.github.gbandszxc.lunariafiles.isExitConfirmed
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
@@ -144,9 +124,9 @@ import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
-import com.github.gbandszxc.lunariafiles.data.persistence.VideoScreenshotSettings
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
+import com.github.gbandszxc.lunariafiles.data.persistence.VideoScreenshotSettings
 import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
 import com.github.gbandszxc.lunariafiles.domain.ExternalVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
@@ -159,10 +139,14 @@ import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
 import com.github.gbandszxc.lunariafiles.domain.VideoSidecarMatch
 import com.github.gbandszxc.lunariafiles.domain.mediaTrackLanguage
 import com.github.gbandszxc.lunariafiles.domain.saveVideoScreenshot
+import com.github.gbandszxc.lunariafiles.isExitConfirmed
+import com.github.gbandszxc.lunariafiles.plugins.PluginActions
+import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
+import com.github.gbandszxc.lunariafiles.plugins.VideoPluginSession
+import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
 import com.github.gbandszxc.lunariafiles.ui.components.FileInfoDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
-import com.github.gbandszxc.lunariafiles.ui.components.TvChip
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
@@ -172,13 +156,10 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvSeekBar
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
-import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvModalBlurController
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
-import com.github.gbandszxc.lunariafiles.ui.theme.TvControlShape
-import com.github.gbandszxc.lunariafiles.ui.theme.TvFocusStyle
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvMotion
 import com.github.gbandszxc.lunariafiles.ui.theme.TvPanelShape
@@ -186,33 +167,25 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvPillShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSizes
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
-import com.github.gbandszxc.lunariafiles.ui.theme.tvBackdrop
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
-import com.github.gbandszxc.lunariafiles.ui.theme.tvLuminousFocus
-import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
 import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
 import io.github.peerless2012.ass.AssTrack
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Locale
-import kotlin.math.roundToInt
 
 private const val PreviewControlsFadeMs = 200
-private val FilmstripHeight = 96.dp
-private val FilmstripItemWidth = 112.dp
 private val PreviewErrorFontSize = 27.sp
-private val PreviewSpinnerSize = 36.dp
-private val FilmstripFallbackIconSize = 32.dp
-private const val DefaultTextLinesPerPage = 14
+internal val PreviewSpinnerSize = 36.dp
 
 internal fun swipeStep(distance: Float, threshold: Float): Int = when {
     distance > threshold -> -1
@@ -240,7 +213,7 @@ internal fun Modifier.horizontalSwipe(onPrevious: () -> Unit, onNext: () -> Unit
 }
 
 @Composable
-private fun PreviewControlsVisibility(
+internal fun PreviewControlsVisibility(
     visible: Boolean,
     content: @Composable () -> Unit,
 ) {
@@ -256,7 +229,7 @@ private fun PreviewControlsVisibility(
 }
 
 @Composable
-private fun PreviewErrorPanel(
+internal fun PreviewErrorPanel(
     message: String,
     modifier: Modifier = Modifier,
     onInfo: (() -> Unit)? = null,
@@ -310,597 +283,6 @@ private fun PreviewErrorPanel(
         }
     }
 }
-
-@Composable
-private fun ImageLoadingIndicator(modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .tvLiquidGlass(TvPillShape, TvColors.GlassOverlay, elevationShadow = true)
-            .padding(TvSpacing.md),
-    ) {
-        TvSpinner(size = PreviewSpinnerSize)
-    }
-}
-
-@Composable
-fun ImageViewer(
-    name: String,
-    selectedPath: String,
-    state: PreviewState,
-    images: List<FileItem>,
-    thumbnails: Map<String, java.io.File>,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onSelect: (FileItem) -> Unit,
-    onThumbnailVisible: (FileItem) -> Unit,
-    onThumbnailHidden: (FileItem) -> Unit,
-    onBack: () -> Unit,
-) {
-    var retryAttempt by remember(state.image) { mutableIntStateOf(0) }
-    var loaded by remember(state.image, retryAttempt) { mutableStateOf(false) }
-    var loadFailed by remember(state.image, retryAttempt) { mutableStateOf(false) }
-    var controlsVisible by remember { mutableStateOf(false) }
-    var showInfoDialog by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val imageRequest = remember(context, state.image, retryAttempt) {
-        state.image?.let {
-            ImageRequest.Builder(context)
-                .data(it)
-                .memoryCachePolicy(CachePolicy.DISABLED)
-                .allowHardware(false)
-                .build()
-        }
-    }
-    val viewerFocusRequester = remember { FocusRequester() }
-    val selectedFilmFocusRequester = remember(selectedPath) { FocusRequester() }
-    val imageBackFocus = remember { FocusRequester() }
-    val imageInfoFocus = remember { FocusRequester() }
-    val plugins = enabledPlugins(PluginSurface.Image)
-    val pluginFocus = remember { FocusRequester() }
-    val filmstripState = rememberLazyListState()
-    val selectedFilmIndex = remember(images, selectedPath) { images.indexOfFirst { it.handle.path == selectedPath } }
-    val filmstripFocus = if (selectedFilmIndex >= 0) selectedFilmFocusRequester else FocusRequester.Cancel
-    val placeholder = images.getOrNull(selectedFilmIndex)?.let { thumbnails[MainViewModel.thumbKey(it)] }
-
-    LaunchedEffect(controlsVisible, loadFailed) {
-        if (!controlsVisible && !loadFailed) viewerFocusRequester.requestFocus()
-    }
-    LaunchedEffect(controlsVisible, selectedFilmIndex) {
-        if (!controlsVisible) return@LaunchedEffect
-        if (selectedFilmIndex < 0) {
-            imageBackFocus.requestFocus()
-        } else if (filmstripState.layoutInfo.visibleItemsInfo.none { it.index == selectedFilmIndex }) {
-            filmstripState.scrollToItem(selectedFilmIndex)
-        }
-    }
-    DisposableEffect(selectedFilmIndex, images) {
-        val adjacent = listOfNotNull(
-            images.getOrNull(selectedFilmIndex - 1),
-            images.getOrNull(selectedFilmIndex + 1),
-        )
-        adjacent.forEach(onThumbnailVisible)
-        onDispose { adjacent.forEach(onThumbnailHidden) }
-    }
-    LaunchedEffect(controlsVisible, filmstripState, images) {
-        if (!controlsVisible) return@LaunchedEffect
-        val heldItems = mutableMapOf<String, FileItem>()
-        try {
-            snapshotFlow { filmstripState.layoutInfo.visibleItemsInfo.map { it.index }.toSet() }
-                .distinctUntilChanged()
-                .collect { visibleIndices ->
-                    val visibleItems = visibleIndices.mapNotNull(images::getOrNull)
-                    val visibleKeys = visibleItems.mapTo(mutableSetOf()) { MainViewModel.thumbKey(it) }
-                    (heldItems.keys - visibleKeys).forEach { key ->
-                        heldItems.remove(key)?.let(onThumbnailHidden)
-                    }
-                    visibleItems.forEach { item ->
-                        val key = MainViewModel.thumbKey(item)
-                        heldItems.getOrPut(key) {
-                            onThumbnailVisible(item)
-                            item
-                        }
-                    }
-                }
-        } finally {
-            heldItems.values.forEach(onThumbnailHidden)
-        }
-    }
-    BackHandler(enabled = showInfoDialog || controlsVisible) {
-        if (showInfoDialog) showInfoDialog = false else controlsVisible = false
-    }
-    val shortcuts = LocalAppShortcuts.current
-    Box(
-        Modifier.fillMaxSize().background(Color.Black)
-            .onShortcutKey(shortcuts.keyCode(ShortcutAction.ImageInfo)) { if (state.image != null) showInfoDialog = true }
-            .focusRequester(viewerFocusRequester)
-            .onPreviewKeyEvent { event ->
-                val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
-                val keyCode = event.nativeKeyEvent.keyCode
-                when {
-                    event.type == KeyEventType.KeyUp && isOk && !controlsVisible && !loadFailed -> { controlsVisible = true; true }
-                    event.type == KeyEventType.KeyDown && isOk && !controlsVisible && !loadFailed -> true
-                    event.type == KeyEventType.KeyDown && !controlsVisible && shortcuts.matches(ShortcutAction.ImagePrevious, keyCode) -> {
-                        onPrevious()
-                        true
-                    }
-                    event.type == KeyEventType.KeyDown && !controlsVisible && shortcuts.matches(ShortcutAction.ImageNext, keyCode) -> {
-                        onNext()
-                        true
-                    }
-                    event.type == KeyEventType.KeyDown && controlsVisible && event.key == Key.Back -> {
-                        controlsVisible = false
-                        true
-                    }
-                    else -> false
-                }
-            }
-            .focusable(),
-    ) {
-        if (!loaded && placeholder != null) {
-            AsyncImage(model = placeholder, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        }
-        if (!loaded && placeholder == null && !loadFailed) ImageLoadingIndicator(Modifier.align(Alignment.Center))
-        if (imageRequest != null) {
-            key(state.image, retryAttempt) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = name,
-                    modifier = Modifier.fillMaxSize().alpha(if (loaded) 1f else 0f),
-                    contentScale = ContentScale.Fit,
-                    onSuccess = { loaded = true },
-                    onError = { loadFailed = true },
-                )
-            }
-        }
-        Box(
-            Modifier.matchParentSize()
-                .horizontalSwipe(onPrevious, onNext)
-                .pointerInput(Unit) { detectTapGestures { controlsVisible = !controlsVisible } }
-                .semantics {
-                    contentDescription = "图片预览，点击显示控制栏，左右滑动切换图片"
-                    onClick {
-                        controlsVisible = !controlsVisible
-                        true
-                    }
-                },
-        )
-        if (loadFailed) {
-            PreviewErrorPanel("图片加载失败", Modifier.align(Alignment.Center), onInfo = { showInfoDialog = true }) {
-                retryAttempt++
-            }
-        }
-        PreviewControlsVisibility(visible = controlsVisible) {
-            Column(Modifier.fillMaxSize()) {
-                // 电影级顶部渐隐暗幕，彻底取消长条框套按钮
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.78f),
-                                1f to Color.Transparent,
-                            ),
-                        )
-                        .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TvActionButton(
-                        icon = TvIcons.ArrowLeft,
-                        label = "返回",
-                        onClick = onBack,
-                        contentDescription = "返回",
-                        modifier = Modifier.focusRequester(imageBackFocus).focusProperties {
-                            left = FocusRequester.Cancel
-                            right = imageInfoFocus
-                            up = FocusRequester.Cancel
-                            down = filmstripFocus
-                        },
-                    )
-                    Spacer(Modifier.width(TvSpacing.lg))
-                    Text(
-                        text = name,
-                        modifier = Modifier.weight(1f),
-                        color = TvColors.TextPrimary,
-                        style = TvType.sectionTitle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.width(TvSpacing.md))
-                    TvChip("${selectedFilmIndex + 1} / ${images.size}")
-                    Spacer(Modifier.width(TvSpacing.md))
-                    TvActionButton(
-                        icon = TvIcons.Info,
-                        label = "信息",
-                        onClick = { showInfoDialog = true },
-                        modifier = Modifier.focusRequester(imageInfoFocus).focusProperties {
-                            left = imageBackFocus
-                            right = if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus
-                            up = FocusRequester.Cancel
-                            down = filmstripFocus
-                        },
-                    )
-                    PluginActions(plugins, PluginSurface.Image, name, selectedPath,
-                        Modifier.padding(start = TvSpacing.sm).focusRequester(pluginFocus).focusProperties { left = imageInfoFocus; down = filmstripFocus },
-                        media = state.image?.let { StreamingMedia(it.source, it.item) })
-                }
-                Spacer(Modifier.weight(1f))
-                // 底部渐隐暗幕直接托举圆角缩略图胶卷，无多余外层边框
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.86f),
-                            ),
-                        )
-                        .padding(top = TvSpacing.md, bottom = TvSpacing.md),
-                ) {
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth().height(FilmstripHeight),
-                        state = filmstripState,
-                        contentPadding = PaddingValues(horizontal = TvSpacing.xl, vertical = TvSpacing.sm),
-                        horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
-                    ) {
-                        items(images, key = { it.handle.sourceKey + it.handle.path }) { item ->
-                            ImageFilmstripItem(
-                                item = item,
-                                thumbnail = thumbnails[MainViewModel.thumbKey(item)],
-                                selected = item.handle.path == selectedPath,
-                                focusRequester = if (item.handle.path == selectedPath) selectedFilmFocusRequester else null,
-                                infoFocus = imageInfoFocus,
-                                onSelect = { onSelect(item) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (showInfoDialog) {
-        val currentItem = images.firstOrNull { it.handle.path == selectedPath }
-        if (currentItem != null) {
-            FileInfoDialog(
-                visible = true,
-                info = FileInfoBuilder.build(item = currentItem),
-                onDismissRequest = { showInfoDialog = false },
-            )
-        }
-    }
-}
-
-@Composable
-private fun ImageFilmstripItem(
-    item: FileItem,
-    thumbnail: java.io.File?,
-    selected: Boolean,
-    focusRequester: FocusRequester?,
-    infoFocus: FocusRequester,
-    onSelect: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focusRequester) { focusRequester?.requestFocus() }
-    Box(
-        Modifier
-            .width(FilmstripItemWidth)
-            .fillMaxHeight()
-            .tvLuminousFocus(
-                shape = TvControlShape,
-                focused = focused,
-                style = TvFocusStyle.OpticalFrame,
-                idleTint = TvColors.Surface,
-                idleRimColor = if (selected) TvColors.Accent else TvColors.OutlineVariant,
-                idleRimWidth = if (selected) 1.5.dp else 0.75.dp,
-                scaleOnFocus = 1.07f,
-                focusFrameWidth = 2.dp,
-                elevationShadow = true,
-            )
-            .clip(TvControlShape)
-            .onFocusChanged { focused = it.isFocused }
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .focusProperties { up = infoFocus }
-            .focusable()
-            .tvClickable(onClick = onSelect)
-            .semantics { contentDescription = item.name },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (thumbnail != null) {
-            val context = LocalContext.current
-            val request = remember(context, thumbnail) {
-                ImageRequest.Builder(context)
-                    .data(thumbnail)
-                    .precision(Precision.INEXACT)
-                    .allowHardware(false)
-                    .transformations(FilmstripThumbnailCrop)
-                    .build()
-            }
-            AsyncImage(
-                model = request,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
-            )
-        } else {
-            Icon(
-                imageVector = TvIcons.Image,
-                contentDescription = null,
-                tint = if (focused) Color.White else TvColors.TextSecondary,
-                modifier = Modifier.size(FilmstripFallbackIconSize),
-            )
-        }
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(6.dp)
-                    .background(Color.Black.copy(alpha = 0.65f), TvPillShape)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = "当前",
-                    color = TvColors.Accent,
-                    fontSize = 12.sp,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
-    val plugins = enabledPlugins(PluginSurface.Text)
-    val pluginFocus = remember { FocusRequester() }
-    var page by remember(state.text) { mutableIntStateOf(0) }
-    var linesPerPage by remember(state.text) { mutableIntStateOf(DefaultTextLinesPerPage) }
-    val pages = remember(state.text, linesPerPage) { textPages(state.text, linesPerPage) }
-    val currentPage = page.coerceIn(0, pages.lastIndex)
-    LaunchedEffect(pages.size) { page = page.coerceIn(0, pages.lastIndex) }
-    val latestPage by rememberUpdatedState(currentPage)
-    val latestPages by rememberUpdatedState(pages)
-    val pageFocus = remember { FocusRequester() }
-    val textBackFocus = remember { FocusRequester() }
-    val prevPageFocus = remember { FocusRequester() }
-    val nextPageFocus = remember { FocusRequester() }
-    var bodyFocused by remember { mutableStateOf(false) }
-    var showInfoDialog by remember { mutableStateOf(false) }
-    val textInfoFocus = remember { FocusRequester() }
-    val shortcuts = LocalAppShortcuts.current
-    BackHandler(enabled = showInfoDialog) { showInfoDialog = false }
-    LaunchedEffect(state.loading, state.error) {
-        if (state.loading) return@LaunchedEffect
-        if (state.error != null) textBackFocus.requestFocus() else pageFocus.requestFocus()
-    }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .onShortcutKey(shortcuts.keyCode(ShortcutAction.TextInfo)) { showInfoDialog = true }
-            .tvBackdrop()
-            .padding(horizontal = TvSpacing.xxl, vertical = TvSpacing.md),
-    ) {
-        // 无外框悬浮顶栏
-        Row(
-            Modifier.fillMaxWidth().height(TvSizes.toolbar),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TvActionButton(
-                icon = TvIcons.ArrowLeft,
-                label = "返回",
-                onClick = onBack,
-                contentDescription = "返回",
-                modifier = Modifier.focusRequester(textBackFocus).focusProperties {
-                    right = textInfoFocus
-                },
-            )
-            Spacer(Modifier.width(TvSpacing.lg))
-            Text(
-                text = name,
-                modifier = Modifier.weight(1f),
-                color = TvColors.TextPrimary,
-                style = TvType.sectionTitle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(TvSpacing.md))
-            AutoWrapHint()
-            Spacer(Modifier.width(TvSpacing.md))
-            TvActionButton(
-                icon = TvIcons.Info,
-                label = "信息",
-                onClick = { showInfoDialog = true },
-                modifier = Modifier.focusRequester(textInfoFocus).focusProperties {
-                    left = textBackFocus
-                    right = if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus
-                },
-            )
-            PluginActions(plugins, PluginSurface.Text, name, state.media?.item?.handle?.path.orEmpty(),
-                Modifier.padding(start = TvSpacing.sm).focusRequester(pluginFocus).focusProperties { left = textInfoFocus; down = pageFocus }, media = state.media)
-        }
-        when {
-            state.loading -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TvSpinner(size = PreviewSpinnerSize)
-            }
-            state.error != null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                PreviewErrorPanel(state.error)
-            }
-            else -> Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(top = TvSpacing.md)
-                    .focusRequester(pageFocus)
-                    .onFocusChanged { bodyFocused = it.isFocused }
-                    .focusProperties { up = textBackFocus; down = prevPageFocus }
-                    .focusable()
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        if (!bodyFocused) return@onPreviewKeyEvent false
-                        val keyCode = event.nativeKeyEvent.keyCode
-                        when {
-                            shortcuts.matches(ShortcutAction.TextPageUp, keyCode) -> { page = (currentPage - 1).coerceAtLeast(0); true }
-                            shortcuts.matches(ShortcutAction.TextPageDown, keyCode) -> { page = (currentPage + 1).coerceAtMost(pages.lastIndex); true }
-                            else -> false
-                        }
-                    }
-                    .horizontalSwipe(
-                        onPrevious = { page = (latestPage - 1).coerceAtLeast(0) },
-                        onNext = { page = (latestPage + 1).coerceAtMost(latestPages.lastIndex) },
-                    ),
-            ) {
-                if (state.truncated) {
-                    Text(
-                        text = "仅显示前 1MB",
-                        color = TvColors.Accent,
-                        style = TvType.meta,
-                    )
-                    Spacer(Modifier.height(TvSpacing.sm))
-                }
-                BoxWithConstraints(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .tvLuminousFocus(
-                            shape = TvPanelShape,
-                            focused = bodyFocused,
-                            style = TvFocusStyle.OpticalFrame,
-                            idleTint = TvColors.GlassPanel,
-                            idleRimColor = TvColors.OutlineVariant,
-                            idleRimWidth = 0.75.dp,
-                            scaleOnFocus = 1f,
-                            focusFrameWidth = 1.25.dp,
-                            focusRingAlpha = 0.45f,
-                            glowAlphaMultiplier = 0.25f,
-                            elevationShadow = true,
-                        )
-                        .clip(TvPanelShape)
-                        .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md),
-                ) {
-                    val lineHeightDp = with(LocalDensity.current) { TvType.body.lineHeight.toDp() }
-                    val computedLinesPerPage = (maxHeight / lineHeightDp).toInt().coerceIn(6, 30)
-                    SideEffect {
-                        if (computedLinesPerPage != linesPerPage) linesPerPage = computedLinesPerPage
-                    }
-                    Column(Modifier.fillMaxSize()) {
-                        pages[currentPage].forEach { line ->
-                            Row(Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = "${line.number}",
-                                    modifier = Modifier.width(48.dp),
-                                    color = TvColors.TextMuted,
-                                    style = TvType.body,
-                                )
-                                Text(
-                                    text = line.text.ifEmpty { " " },
-                                    modifier = Modifier.weight(1f),
-                                    color = TvColors.TextPrimary,
-                                    style = TvType.body,
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(TvSpacing.md))
-                // 右下角精致悬浮翻页胶囊，取代整行空旷带框长条
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    Row(
-                        Modifier
-                            .tvLiquidGlass(TvPillShape, TvColors.GlassOverlay, elevationShadow = true)
-                            .padding(horizontal = TvSpacing.sm, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
-                    ) {
-                        TvActionButton(
-                            icon = TvIcons.ChevronLeft,
-                            label = "上一页",
-                            onClick = { page = (currentPage - 1).coerceAtLeast(0) },
-                            enabled = currentPage > 0,
-                            compact = true,
-                            modifier = Modifier.focusRequester(prevPageFocus).focusProperties {
-                                up = textBackFocus
-                                down = FocusRequester.Cancel
-                                left = FocusRequester.Cancel
-                                right = nextPageFocus
-                            },
-                        )
-                        Text(
-                            text = "${currentPage + 1} / ${pages.size}",
-                            color = TvColors.TextSecondary,
-                            style = TvType.meta,
-                            modifier = Modifier.padding(horizontal = TvSpacing.xs),
-                        )
-                        TvActionButton(
-                            icon = TvIcons.ChevronRight,
-                            label = "下一页",
-                            onClick = { page = (currentPage + 1).coerceAtMost(pages.lastIndex) },
-                            enabled = currentPage < pages.lastIndex,
-                            compact = true,
-                            modifier = Modifier.focusRequester(nextPageFocus).focusProperties {
-                                up = textBackFocus
-                                down = FocusRequester.Cancel
-                                left = prevPageFocus
-                                right = FocusRequester.Cancel
-                            },
-                        )
-                    }
-                }
-            }
-        }
-    }
-    if (showInfoDialog) {
-        val bytes = state.text.toByteArray(Charsets.UTF_8).size.toLong()
-        val textItem = FileItem(
-            name = name,
-            handle = FileHandle("", SourceKind.Local, name),
-            kind = FileKind.Text,
-            size = bytes,
-            modifiedAtMillis = null,
-        )
-        val textLines = state.text.lines().size
-        val textChars = state.text.length
-        val extraProps = listOf(
-            FileProperty("行数", "$textLines 行"),
-            FileProperty("字数", "$textChars 字"),
-            FileProperty("编码", "UTF-8"),
-        )
-        FileInfoDialog(
-            visible = true,
-            info = FileInfoBuilder.build(
-                item = textItem,
-                extraMediaProperties = extraProps,
-            ),
-            onDismissRequest = { showInfoDialog = false },
-        )
-    }
-}
-
-@Composable
-private fun AutoWrapHint() {
-    Row(
-        modifier = Modifier
-            .tvLiquidGlass(TvPillShape, TvColors.GlassItem, drawRim = false)
-            .padding(horizontal = TvSpacing.md, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TvSpacing.xs),
-    ) {
-        Icon(
-            imageVector = TvIcons.WrapText,
-            contentDescription = null,
-            tint = TvColors.TextSecondary,
-            modifier = Modifier.size(18.dp),
-        )
-        Text(
-            text = "自动换行",
-            color = TvColors.TextSecondary,
-            style = TvType.caption,
-            maxLines = 1,
-        )
-    }
-}
-
-internal data class NumberedLine(val number: Int, val text: String)
-
-internal fun textPages(text: String, linesPerPage: Int = 14): List<List<NumberedLine>> =
-    text.split('\n').mapIndexed { index, line -> NumberedLine(index + 1, line.trimEnd('\r')) }
-        .chunked(linesPerPage).ifEmpty { listOf(listOf(NumberedLine(1, ""))) }
 
 @Composable
 fun VideoPreview(
