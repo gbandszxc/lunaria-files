@@ -547,6 +547,7 @@ private fun TopNavigationIsland(
         TvActionButton(
             icon = TvIcons.Server,
             label = "连接管理",
+            labelMode = TvLabelMode.OnFocus,
             onClick = onConnections,
             modifier = Modifier
                 .focusRequester(navigation.connections)

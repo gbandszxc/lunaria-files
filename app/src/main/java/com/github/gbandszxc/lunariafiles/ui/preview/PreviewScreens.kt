@@ -1590,6 +1590,7 @@ private fun VideoPlayer(
                     TvActionButton(
                         icon = TvIcons.List,
                         label = "选集",
+                        labelMode = TvLabelMode.OnFocus,
                         onClick = onOpenEpisodes,
                         modifier = Modifier.focusRequester(episodesFocus).focusProperties {
                             left = backFocus
@@ -1602,6 +1603,7 @@ private fun VideoPlayer(
                     TvActionButton(
                         icon = TvIcons.Music,
                         label = "音轨",
+                        labelMode = TvLabelMode.OnFocus,
                         onClick = { trackPicker = VideoTrackKind.Audio },
                         modifier = Modifier.focusRequester(audioFocus).focusProperties {
                             left = episodesFocus
@@ -1614,6 +1616,7 @@ private fun VideoPlayer(
                     TvActionButton(
                         icon = TvIcons.FileText,
                         label = "字幕",
+                        labelMode = TvLabelMode.OnFocus,
                         onClick = { trackPicker = VideoTrackKind.Subtitle },
                         modifier = Modifier.focusRequester(subtitleFocus).focusProperties {
                             left = audioFocus
@@ -1650,6 +1653,7 @@ private fun VideoPlayer(
                     )
                     sessions.forEachIndexed { index, session ->
                         TvActionButton(session.actionIcon, session.actionLabel, { openPlugin = session },
+                            labelMode = TvLabelMode.OnFocus,
                             modifier = Modifier.padding(start = TvSpacing.sm).focusRequester(pluginFocus[index]).focusProperties {
                                 left = pluginFocus.getOrNull(index - 1) ?: infoFocus
                                 right = pluginFocus.getOrNull(index + 1) ?: if (externalPlugins.isNotEmpty()) extensionFocus else FocusRequester.Cancel
@@ -2219,6 +2223,7 @@ private fun MediaControls(
             TvActionButton(
                 icon = playMode.icon,
                 label = playMode.label,
+                labelMode = TvLabelMode.OnFocus,
                 contentDescription = "连播方式，${playMode.label}",
                 onClick = onOpenPlayMode,
                 modifier = Modifier.focusRequester(playModeFocus).focusProperties {
@@ -2231,6 +2236,7 @@ private fun MediaControls(
             TvActionButton(
                 icon = TvIcons.Gauge,
                 label = "${speed}×",
+                labelMode = TvLabelMode.OnFocus,
                 onClick = onSpeed,
                 modifier = Modifier.focusRequester(speedFocus).focusProperties {
                     left = playModeFocus
@@ -2242,6 +2248,7 @@ private fun MediaControls(
             TvActionButton(
                 icon = TvIcons.AspectRatio,
                 label = scaleMode.label,
+                labelMode = TvLabelMode.OnFocus,
                 onClick = onScaleMode,
                 modifier = Modifier.focusRequester(modeFocus).focusProperties {
                     left = speedFocus

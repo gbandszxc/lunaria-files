@@ -156,7 +156,7 @@ internal fun PluginActions(
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { release() }
     DisposableEffect(Unit) { onDispose { release() } }
     var failed by remember { mutableStateOf(false) }
-    TvActionButton(TvIcons.Grid, "扩展", { open = true }, modifier = modifier)
+    TvActionButton(TvIcons.Grid, "扩展", { open = true }, modifier = modifier, labelMode = TvLabelMode.OnFocus)
     if (!open) return
     val first = remember { FocusRequester() }
     fun close() { open = false; failed = false }

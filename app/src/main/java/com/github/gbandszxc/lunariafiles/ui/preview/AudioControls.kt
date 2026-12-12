@@ -88,6 +88,7 @@ internal fun AudioTopBar(
         TvActionButton(
             icon = TvIcons.Stop,
             label = "停止并退出",
+            labelMode = TvLabelMode.OnFocus,
             tone = TvActionTone.Destructive,
             onClick = actions.onStopAndExit,
             modifier = item(focus.stop, FocusRequester.Cancel, first),
@@ -101,15 +102,18 @@ internal fun AudioTopBar(
             overflow = TextOverflow.Ellipsis,
         )
         if (tracks.isNotEmpty()) {
-            TvActionButton(TvIcons.List, "选曲", onQueue, item(focus.queue, focus.stop, focus.library))
+            TvActionButton(TvIcons.List, "选曲", onQueue, item(focus.queue, focus.stop, focus.library),
+                labelMode = TvLabelMode.OnFocus)
         }
         TvActionButton(
             TvIcons.AudioLibrary, "歌单", actions.onOpenLibrary,
             item(focus.library, if (tracks.isEmpty()) focus.stop else focus.queue, focus.settings),
+            labelMode = TvLabelMode.OnFocus,
         )
         TvActionButton(
             TvIcons.Settings, "音频显示", onSettings,
             item(focus.settings, focus.library, if (hasMedia) focus.info else end),
+            labelMode = TvLabelMode.OnFocus,
         )
         if (hasMedia) {
             TvActionButton(TvIcons.Info, "信息", onInfo, item(focus.info, focus.settings, end))
@@ -384,7 +388,7 @@ private fun AudioButton(
 ) {
     val target = focus.controls.getValue(control)
     val labelMode = when (control) {
-        AudioControl.Previous, AudioControl.Play, AudioControl.Next -> TvLabelMode.Never
+        AudioControl.Previous, AudioControl.Play, AudioControl.Next, AudioControl.Favorite -> TvLabelMode.Never
         AudioControl.Timer -> if (selected) TvLabelMode.Always else TvLabelMode.OnFocus
         else -> TvLabelMode.OnFocus
     }
@@ -394,6 +398,7 @@ private fun AudioButton(
     LaunchedEffect(focused, label, motion) {
         if (focused) {
             bringIntoView.bringIntoView()
+            if (labelMode != TvLabelMode.OnFocus) return@LaunchedEffect
             if (motion) {
                 // 交给公共按钮完成展开，方向键连续移焦会取消上一次补偿。
                 delay(TvMotion.expandMs.toLong())

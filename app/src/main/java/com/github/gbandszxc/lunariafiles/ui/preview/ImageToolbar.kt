@@ -97,6 +97,7 @@ internal fun ImageToolbar(
         TvActionButton(
             icon = if (options.doublePage) TvIcons.DoublePage else TvIcons.SinglePage,
             label = if (options.doublePage) "双页" else "单页",
+            labelMode = TvLabelMode.OnFocus,
             contentDescription = if (options.doublePage) "双页，切换到单页" else "单页，切换到双页",
             selected = options.doublePage,
             onClick = { onReadingOptionsChange(options.copy(doublePage = !options.doublePage)) },
@@ -106,6 +107,7 @@ internal fun ImageToolbar(
             TvActionButton(
                 icon = if (options.rightToLeft) TvIcons.ReadFromRight else TvIcons.ReadFromLeft,
                 label = if (options.rightToLeft) "右起" else "左起",
+                labelMode = TvLabelMode.OnFocus,
                 contentDescription = if (options.rightToLeft) "从右向左，切换到左起" else "从左向右，切换到右起",
                 onClick = { onReadingOptionsChange(options.copy(rightToLeft = !options.rightToLeft)) },
                 modifier = button(direction, modeFocus, pairing),
@@ -113,6 +115,7 @@ internal fun ImageToolbar(
             TvActionButton(
                 icon = TvIcons.PagePair,
                 label = "配对",
+                labelMode = TvLabelMode.OnFocus,
                 onClick = { showPairing = true },
                 modifier = button(pairing, direction, info),
             )

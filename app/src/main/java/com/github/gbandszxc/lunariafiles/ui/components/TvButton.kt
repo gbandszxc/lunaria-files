@@ -61,7 +61,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,6 +73,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvFocusStyle
 import com.github.gbandszxc.lunariafiles.ui.theme.TvMotion
 import com.github.gbandszxc.lunariafiles.ui.theme.TvPillShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSizes
+import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLuminousFocus
@@ -81,7 +81,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.tvLuminousFocus
 /** 动作按钮的视觉语气。 */
 enum class TvActionTone { Neutral, Primary, Destructive, Ghost }
 
-/** 标签显示策略：仅聚焦时展开，或始终显示。 */
+/** 图标含义明确时固定尺寸，需要说明动作或当前值时才使用 OnFocus。 */
 enum class TvLabelMode { OnFocus, Always, Never }
 
 /** 分段液态胶囊选项描述。 */
@@ -259,7 +259,7 @@ fun TvSegmentedPill(
 /**
  * TV 光学液态玻璃动作按钮。
  *
- * - 未聚焦且 `labelMode == OnFocus` 时呈现圆形/紧凑玻璃按钮；
+ * - 默认只显示定宽图标，标签仍提供给读屏。无图标时常显文字。
  * - 聚焦时平滑过渡为冰白光学胶囊（[TvFocusStyle.LuminousPill]）或珊瑚红危险胶囊（[TvFocusStyle.DangerPill]），
  *   `OnFocus` 模式同时按非线性弹簧展开文字标签；
  * - 按下时提供微缩回弹触感，禁用时保持可聚焦但降低透明度且确认无效。
@@ -272,7 +272,7 @@ fun TvActionButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     tone: TvActionTone = TvActionTone.Neutral,
-    labelMode: TvLabelMode = TvLabelMode.OnFocus,
+    labelMode: TvLabelMode = if (icon == null) TvLabelMode.Always else TvLabelMode.Never,
     compact: Boolean = false,
     selected: Boolean = false,
     elevated: Boolean = false,
@@ -280,46 +280,7 @@ fun TvActionButton(
     contentDescription: String? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
-    TvActionButtonImpl(
-        icon = icon,
-        label = label,
-        onClick = onClick,
-        modifier = modifier,
-        enabled = enabled,
-        tone = tone,
-        labelMode = labelMode,
-        compact = compact,
-        selected = selected,
-        elevated = elevated,
-        shape = shape,
-        contentDescription = contentDescription,
-        contentAlignment = Alignment.Center,
-        labelStyle = TvType.label,
-        onLongClick = onLongClick,
-    )
-}
-
-@Composable
-private fun TvActionButtonImpl(
-    icon: ImageVector?,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier,
-    enabled: Boolean,
-    tone: TvActionTone,
-    labelMode: TvLabelMode,
-    compact: Boolean,
-    selected: Boolean,
-    elevated: Boolean,
-    shape: Shape,
-    contentDescription: String?,
-    contentAlignment: Alignment,
-    labelStyle: TextStyle,
-    onLongClick: (() -> Unit)?,
-) {
     val motionEnabled = LocalTvMotionEnabled.current
-    val density = LocalDensity.current
-    val textMeasurer = rememberTextMeasurer()
     var focused by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val touchPressed by interactionSource.collectIsPressedAsState()
@@ -359,48 +320,20 @@ private fun TvActionButtonImpl(
     )
 
     val contentAlpha = if (enabled) 1f else 0.45f
-    val labelExpanded = labelMode == TvLabelMode.Always || (labelMode == TvLabelMode.OnFocus && focused)
-    val measuredLabelWidth = remember(textMeasurer, label, labelStyle, density) {
-        val layout = textMeasurer.measure(
-            text = AnnotatedString(label),
-            style = labelStyle,
-            maxLines = 1,
-            softWrap = false,
-        )
-        with(density) { layout.size.width.toDp() }
-    }
-    val labelGap = if (icon == null) 0.dp else 8.dp
-    val rawLabelWidth by animateDpAsState(
-        targetValue = if (labelExpanded) measuredLabelWidth + labelGap else 0.dp,
-        animationSpec = when {
-            !motionEnabled -> tween(durationMillis = 0)
-            labelExpanded -> TvMotion.expand()
-            else -> TvMotion.collapse()
-        },
-        label = "tv-action-label-width",
-    )
-    val labelWidth = rawLabelWidth.coerceAtLeast(0.dp)
-    val labelAlpha by animateFloatAsState(
-        targetValue = if (labelExpanded) 1f else 0f,
-        animationSpec = when {
-            !motionEnabled -> tween(durationMillis = 0)
-            labelExpanded -> TvMotion.expand()
-            else -> TvMotion.collapse()
-        },
-        label = "tv-action-label-alpha",
-    )
+    val tint = contentColor.copy(alpha = contentColor.alpha * contentAlpha)
+    val iconOnly = icon != null && labelMode == TvLabelMode.Never
     // 仅显示图标时精确居中成为正圆；展开后提供更舒展的水平内边距。
     val horizontalPad = when {
         icon == null -> 16.dp
-        labelExpanded -> 14.dp
+        iconOnly -> 0.dp
+        labelMode == TvLabelMode.Always || focused -> 14.dp
         compact -> 7.dp
         else -> 11.dp
     }
 
     Box(
         modifier = modifier
-            .height(height)
-            .defaultMinSize(minWidth = height)
+            .then(if (iconOnly) Modifier.size(height) else Modifier.height(height).defaultMinSize(minWidth = height))
             .tvLuminousFocus(
                 shape = shape,
                 focused = focused,
@@ -428,7 +361,7 @@ private fun TvActionButtonImpl(
                 this.contentDescription = contentDescription ?: label
                 this.text = AnnotatedString(label)
             },
-        contentAlignment = contentAlignment,
+        contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = horizontalPad),
@@ -438,26 +371,48 @@ private fun TvActionButtonImpl(
                 Icon(
                     imageVector = it,
                     contentDescription = null,
-                    tint = contentColor.copy(alpha = contentColor.alpha * contentAlpha),
+                    tint = tint,
                     modifier = Modifier.size(TvSizes.icon),
                 )
             }
-            Text(
-                text = label,
-                modifier = Modifier
-                    .width(labelWidth)
-                    .then(if (icon == null) Modifier else Modifier.padding(start = 8.dp))
-                    .clipToBounds()
-                    .graphicsLayer { alpha = labelAlpha }
-                    .clearAndSetSemantics {},
-                color = contentColor.copy(alpha = contentColor.alpha * contentAlpha),
-                style = labelStyle,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-            )
+            if (!iconOnly) {
+                val labelModifier = if (icon != null && labelMode == TvLabelMode.OnFocus) {
+                    expandingLabel(label, focused)
+                } else Modifier
+                Text(
+                    text = label,
+                    modifier = labelModifier
+                        .then(if (icon == null) Modifier else Modifier.padding(start = TvSpacing.sm))
+                        .clearAndSetSemantics {},
+                    color = tint,
+                    style = TvType.label,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun expandingLabel(label: String, focused: Boolean): Modifier {
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val width = remember(measurer, label, density) {
+        val layout = measurer.measure(label, TvType.label, maxLines = 1, softWrap = false)
+        with(density) { layout.size.width.toDp() } + TvSpacing.sm
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = when {
+            !LocalTvMotionEnabled.current -> tween(durationMillis = 0)
+            focused -> TvMotion.expand()
+            else -> TvMotion.collapse()
+        },
+        label = "tv-action-label",
+    )
+    return Modifier.width(width * progress).clipToBounds().graphicsLayer { alpha = progress }
 }
 
 fun Modifier.tvTabClick(

@@ -130,7 +130,7 @@ private data class ReaderAction(
     val icon: ImageVector,
     val label: String,
     val selected: Boolean = false,
-    val showLabel: Boolean = false,
+    val labelMode: TvLabelMode = TvLabelMode.OnFocus,
     val click: () -> Unit,
 )
 
@@ -149,9 +149,9 @@ private fun ReaderToolbar(
     val pluginFocus = remember { FocusRequester() }
     val options = reader.options
     val actions = buildList {
-        add(ReaderAction(TvIcons.ArrowLeft, "返回", click = onBack))
+        add(ReaderAction(TvIcons.ArrowLeft, "返回", labelMode = TvLabelMode.Never, click = onBack))
         val label = if (options.mode == ReadingMode.Auto) "自动 / ${reader.mode.label}" else reader.mode.label
-        add(ReaderAction(TvIcons.FileText, label, showLabel = true) { open(ReaderDialog.Mode) })
+        add(ReaderAction(TvIcons.FileText, label, labelMode = TvLabelMode.Always) { open(ReaderDialog.Mode) })
         when (reader.mode) {
             ReadingMode.Novel -> {
                 add(ReaderAction(TvIcons.List, "目录") { open(ReaderDialog.Chapters) })
@@ -159,7 +159,7 @@ private fun ReaderToolbar(
             }
             ReadingMode.Code -> {
                 val language = reader.language.takeUnless { it == CodeLanguage.Auto }?.label ?: "选择语言"
-                add(ReaderAction(TvIcons.File, language, showLabel = true) { open(ReaderDialog.Language) })
+                add(ReaderAction(TvIcons.File, language, labelMode = TvLabelMode.Always) { open(ReaderDialog.Language) })
                 add(ReaderAction(TvIcons.WrapText, "自动换行", selected = options.wrapCode) {
                     controller.setOptions(options.copy(wrapCode = !options.wrapCode))
                 })
@@ -171,7 +171,7 @@ private fun ReaderToolbar(
         if (controller.supportsEncoding) {
             add(ReaderAction(TvIcons.Keyboard, "编码") { open(ReaderDialog.Encoding) })
         }
-        add(ReaderAction(TvIcons.Info, "信息") { open(ReaderDialog.Info) })
+        add(ReaderAction(TvIcons.Info, "信息", labelMode = TvLabelMode.Never) { open(ReaderDialog.Info) })
     }
     Row(
         Modifier.fillMaxWidth().height(TvSizes.toolbar),
@@ -190,7 +190,7 @@ private fun ReaderToolbar(
                 label = action.label,
                 onClick = action.click,
                 selected = action.selected,
-                labelMode = if (action.showLabel) TvLabelMode.Always else TvLabelMode.OnFocus,
+                labelMode = action.labelMode,
                 modifier = Modifier.focusRequester(buttons[index]).focusProperties {
                     up = FocusRequester.Cancel
                     down = if (canFocusBody) body else FocusRequester.Default

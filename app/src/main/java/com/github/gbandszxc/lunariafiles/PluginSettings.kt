@@ -86,7 +86,6 @@ internal fun ColumnScope.PluginSettingsContent(
                         left = menu
                         if (hasContentAction) down = first
                     },
-                labelMode = TvLabelMode.Always,
                 compact = true,
                 contentDescription = "返回插件列表",
             )

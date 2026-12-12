@@ -61,7 +61,6 @@ import com.github.gbandszxc.lunariafiles.data.persistence.LyricStyle
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
 import com.github.gbandszxc.lunariafiles.domain.currentCueIndex
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
-import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
@@ -107,7 +106,6 @@ internal fun AudioLyricsFullscreen(
         BoxWithConstraints(Modifier.weight(0.34f).fillMaxHeight().padding(vertical = TvSpacing.xxl)) {
             LaunchedEffect(Unit) { play.requestFocus() }
             val compact = maxHeight < 400.dp || maxWidth < 220.dp
-            val labels = if (maxWidth < 200.dp) TvLabelMode.Never else TvLabelMode.Always
             Column(
                 Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -124,14 +122,12 @@ internal fun AudioLyricsFullscreen(
                         icon = if (audio.playing) TvIcons.Pause else TvIcons.Play,
                         label = if (audio.playing) "暂停" else "播放",
                         onClick = actions.onTogglePlayPause,
-                        labelMode = labels,
                         modifier = Modifier.audioFocus(play, right = back, up = next),
                     )
                     TvActionButton(
                         icon = TvIcons.ArrowLeft,
                         label = "返回",
                         onClick = onBack,
-                        labelMode = labels,
                         modifier = Modifier.audioFocus(back, left = play, right = next, up = next),
                     )
                 }

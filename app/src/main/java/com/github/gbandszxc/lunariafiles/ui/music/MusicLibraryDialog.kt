@@ -365,6 +365,7 @@ private fun PlaylistContents(
                 )
                 TvActionButton(
                     TvIcons.Minus, "移除", { remove(track) }, contentDescription = "移除曲目 ${track.title}",
+                    labelMode = TvLabelMode.OnFocus,
                 )
             }
         }
