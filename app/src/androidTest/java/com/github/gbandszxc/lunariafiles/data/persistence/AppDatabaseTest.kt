@@ -140,6 +140,9 @@ class AppDatabaseTest {
         val id = library.createPlaylist("夜间", remote)
         assertTrue(library.add(id, local))
         assertTrue(library.toggleFavorite(remote))
+        val playlists = library.summaries.first()
+        assertEquals(listOf(1, 2), playlists.map { it.trackCount })
+        assertEquals(listOf(remote, local), playlists.map { it.cover })
         assertTrue(library.memberships(local.asFileItem()).first().none { it == AudioPlaylist.favorites.id })
         val queue = listOf(remote.asFileItem(), remote.copy(path = "Music/next.mp3", name = "next.mp3").asFileItem())
         val saved = AudioResume(remote, "queue-1", 1_250L, "Shuffle")
@@ -161,6 +164,7 @@ class AppDatabaseTest {
         assertTrue(database.audioLibraryDao().queue().isEmpty())
         assertEquals(listOf(local), library.playlist(id).first().map { it.track })
         assertTrue(library.playlist(AudioPlaylist.favorites.id).first().isEmpty())
+        assertNull(library.summaries.first().first().cover)
         library.deletePlaylist(id)
         assertTrue(library.memberships(local.asFileItem()).first().isEmpty())
     }

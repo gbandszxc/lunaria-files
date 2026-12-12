@@ -47,6 +47,7 @@ import androidx.compose.ui.zIndex
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import com.github.gbandszxc.lunariafiles.data.FileItem
+import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.UnsupportedPackageContents
 import com.github.gbandszxc.lunariafiles.data.cleanInterruptedPackageDownload
@@ -57,6 +58,7 @@ import com.github.gbandszxc.lunariafiles.domain.ImageModelKeyer
 import com.github.gbandszxc.lunariafiles.playback.MusicPlaybackService
 import com.github.gbandszxc.lunariafiles.playback.canTurnScreenOff
 import com.github.gbandszxc.lunariafiles.playback.screenOffPermissionIntent
+import com.github.gbandszxc.lunariafiles.playback.track
 import com.github.gbandszxc.lunariafiles.ui.browser.BrowserScreen
 import com.github.gbandszxc.lunariafiles.ui.browser.FileBusyDialog
 import com.github.gbandszxc.lunariafiles.ui.browser.FileCancelButton
@@ -73,6 +75,8 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
 import com.github.gbandszxc.lunariafiles.ui.components.rememberUpdateCheck
 import com.github.gbandszxc.lunariafiles.ui.main.MainDockLayout
+import com.github.gbandszxc.lunariafiles.ui.music.LibraryRequest
+import com.github.gbandszxc.lunariafiles.ui.music.MusicLibraryDialog
 import com.github.gbandszxc.lunariafiles.ui.preview.AudioPlayerActions
 import com.github.gbandszxc.lunariafiles.ui.preview.AudioPreview
 import com.github.gbandszxc.lunariafiles.ui.preview.ImageViewer
@@ -165,6 +169,7 @@ class MainActivity : ComponentActivity() {
                 val management = viewModel.fileManagement
                 val fileState by management.state.collectAsState()
                 var clipboardOpen by remember { mutableStateOf(false) }
+                var libraryRequest by remember { mutableStateOf<LibraryRequest?>(null) }
                 var createFolderTarget by remember { mutableStateOf<Screen.Browser?>(null) }
                 LaunchedEffect(state.screen, fileState.recycleSettings.enabled) {
                     if (state.screen == Screen.RecycleBin && !fileState.recycleSettings.enabled) viewModel.openLocal()
@@ -182,6 +187,10 @@ class MainActivity : ComponentActivity() {
                         onStopAndExit = music::stop,
                         onLocate = viewModel::locateMusic,
                         onToggleFavorite = music::toggleFavorite,
+                        onChoosePlaylist = {
+                            music.state.value.track()?.let { libraryRequest = LibraryRequest(it) }
+                        },
+                        onOpenLibrary = { libraryRequest = LibraryRequest() },
                         onRequestScreenOff = ::requestScreenOff,
                     )
                 }
@@ -224,6 +233,7 @@ class MainActivity : ComponentActivity() {
                                     onOpenSmb = viewModel::openSmb,
                                     onNetworkHub = viewModel::openNetworkHub,
                                     onConnections = { startActivity(Intent(this@MainActivity, ConnectionManagementActivity::class.java)) },
+                                    onMusic = { libraryRequest = LibraryRequest() },
                                     onHistory = { historyLauncher.launch(Intent(this@MainActivity, FileOpenHistoryActivity::class.java)) },
                                     onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) },
                                     browserViewMode = if (screen is Screen.Browser) state.browserViewMode else null,
@@ -328,6 +338,25 @@ class MainActivity : ComponentActivity() {
                                 playMode = state.videoPlayMode,
                                 onPlayModeChange = viewModel::setVideoPlayMode,
                                 onSavePosition = if (state.rememberVideoPosition) viewModel::saveVideoPosition else null,
+                            )
+                        }
+                        libraryRequest?.let { request ->
+                            MusicLibraryDialog(
+                                request = request,
+                                library = music.library,
+                                playback = music.state,
+                                hasDirectoryTracks = state.screen is Screen.Browser && state.browser.items.any { it.kind == FileKind.Audio },
+                                onDismiss = { libraryRequest = null },
+                                onResume = { viewModel.returnToMusic() },
+                                onToggle = music::toggle,
+                                onStop = music::stop,
+                                onDirectory = viewModel::playMusicDirectory,
+                                onPlay = viewModel::playMusicCollection,
+                                onHistory = {
+                                    historyLauncher.launch(Intent(this@MainActivity, FileOpenHistoryActivity::class.java)
+                                        .putExtra(FileOpenHistoryActivity.EXTRA_MUSIC, true))
+                                },
+                                onMessage = { hint.show(it) },
                             )
                         }
                         if (clipboardOpen) {

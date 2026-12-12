@@ -61,6 +61,12 @@ data class AudioPlaylist(
 )
 data class PlaylistTrack(val playlistId: Long, @Embedded val track: AudioTrack, val addedAtMillis: Long)
 
+data class PlaylistSummary(
+    @Embedded(prefix = "list_") val playlist: AudioPlaylist,
+    @Embedded val cover: AudioTrack?,
+    val trackCount: Int,
+)
+
 @Entity(tableName = "audio_history", primaryKeys = ["sourceKey", "path"], indices = [Index("playedAtMillis")])
 data class AudioHistoryEntry(@Embedded val track: AudioTrack, val playedAtMillis: Long)
 
@@ -90,8 +96,16 @@ data class AudioQueueEntry(
 
 @Dao
 interface AudioLibraryDao {
-    @Query("SELECT * FROM audio_playlists ORDER BY id")
-    fun playlists(): Flow<List<AudioPlaylist>>
+    @Query(
+        """SELECT p.id AS list_id, p.name AS list_name, t.sourceKey, t.sourceTitle, t.path, t.name,
+            t.size, t.modifiedAtMillis, t.title, t.artist, t.album,
+            (SELECT COUNT(*) FROM audio_playlist_tracks WHERE playlistId = p.id) AS trackCount
+        FROM audio_playlists p LEFT JOIN audio_playlist_tracks t ON t.rowid = (
+            SELECT rowid FROM audio_playlist_tracks WHERE playlistId = p.id
+            ORDER BY addedAtMillis DESC, rowid DESC LIMIT 1)
+        ORDER BY p.id""",
+    )
+    fun playlists(): Flow<List<PlaylistSummary>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addPlaylist(playlist: AudioPlaylist): Long
@@ -178,9 +192,9 @@ class AudioLibraryRepository internal constructor(private val database: AppDatab
     private val dao = database.audioLibraryDao()
     private val favorites = AudioPlaylist.favorites
 
-    val playlists = dao.playlists().map { rows ->
-        if (rows.any { it.id == favorites.id }) rows else listOf(favorites) + rows
-    }
+    val summaries = dao.playlists().map { rows ->
+        if (rows.any { it.playlist.id == favorites.id }) rows else listOf(PlaylistSummary(favorites, null, 0)) + rows
+    }.distinctUntilChanged()
 
     val lastTrack = dao.observeResume().map { it?.track }.distinctUntilChanged()
     fun playlist(id: Long) = dao.playlist(id)

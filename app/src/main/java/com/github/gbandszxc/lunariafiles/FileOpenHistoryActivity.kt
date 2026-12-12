@@ -117,6 +117,7 @@ class FileOpenHistoryActivity : ComponentActivity() {
                     CompositionLocalProvider(LocalAppShortcuts provides shortcuts) {
                         FileOpenHistoryScreen(
                             entries = records,
+                            initialAudio = intent.getBooleanExtra(EXTRA_MUSIC, false),
                             thumbnails = thumbnails,
                             onBack = ::finish,
                             onOpen = { finishWithSelection(HistoryAction.OpenFile, it) },
@@ -136,6 +137,7 @@ class FileOpenHistoryActivity : ComponentActivity() {
 
     internal companion object {
         const val EXTRA_ACTION = "history_action"
+        const val EXTRA_MUSIC = "history_music"
         const val EXTRA_SOURCE_KEY = "history_source_key"
         const val EXTRA_PATH = "history_path"
         const val EXTRA_NAME = "history_name"
@@ -175,8 +177,9 @@ internal fun FileOpenHistoryScreen(
     onOpen: (FileOpenHistoryEntry) -> Unit = {},
     onOpenDirectory: (FileOpenHistoryEntry) -> Unit = {},
     thumbnails: HistoryThumbnails? = null,
+    initialAudio: Boolean = false,
 ) {
-    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var category by rememberSaveable { mutableStateOf(FileKind.Audio.name.takeIf { initialAudio }) }
     var contextMenuEntry by remember { mutableStateOf<FileOpenHistoryEntry?>(null) }
     val filtered = remember(entries, category) {
         val records = entries.orEmpty().filter { category == null || it.entry.kind == category }.toMutableList()
