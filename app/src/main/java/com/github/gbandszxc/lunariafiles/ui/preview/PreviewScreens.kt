@@ -234,6 +234,7 @@ internal fun PreviewErrorPanel(
     modifier: Modifier = Modifier,
     onInfo: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    extraAction: (@Composable () -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -279,6 +280,7 @@ internal fun PreviewErrorPanel(
                         modifier = Modifier.focusRequester(infoFocus).focusProperties { left = retryFocus },
                     )
                 }
+                extraAction?.invoke()
             }
         }
     }

@@ -60,8 +60,9 @@ internal suspend fun readerContent(
                 }
             }
             if (end == upper && end < text.length && lastBreak != end) {
-                // 优先完整段落。单行超过分片上限时避免把非 BMP 字符一分为二。
-                if (lastBreak > start) end = lastBreak
+                // 优先完整段落。超长段前只有少量文字时继续测量，避免章名独占一页。
+                val keepParagraph = mode != ReadingMode.Novel || lastBreak - start >= MaxWindowChars / 2
+                if (lastBreak > start && keepParagraph) end = lastBreak
                 else if (text[end - 1].isHighSurrogate() && text[end].isLowSurrogate()) end--
             }
         }
@@ -99,25 +100,38 @@ internal fun pageRanges(
     height: Float,
     paragraphSpacing: Float,
     chapterStarts: Set<Int> = emptySet(),
+    continues: Boolean = false,
 ): List<ReaderPage> {
-    val pages = mutableListOf<ReaderPage>()
-    var first = 0
-    while (first < lines.size) {
-        var i = first
-        var extra = 0f
-        val offsets = mutableListOf<Float>()
-        while (i < lines.size) {
-            val row = lines[i]
-            // 翻页、查目录和恢复进度使用同一组页边界，跳章后上一章末段不会挤在标题上方。
-            if (i != first && row.start in chapterStarts) break
-            if (i != first && row.startsParagraph) extra += paragraphSpacing
-            val shift = extra - lines[first].top
-            if (i != first && row.bottom + shift > height) break
-            offsets += shift
-            i++
-        }
-        pages += ReaderPage(lines[first].start, lines.getOrNull(i)?.start ?: textLength, first until i, offsets)
-        first = i
+    if (lines.isEmpty()) return emptyList()
+    // 段距前缀和让任意页段都能按同一规则测高，页首永远没有额外段距。
+    val spaces = FloatArray(lines.size)
+    for (index in 1 until lines.size) {
+        spaces[index] = spaces[index - 1] + if (lines[index].startsParagraph) paragraphSpacing else 0f
     }
-    return pages
+    fun shift(first: Int, row: Int) = spaces[row] - spaces[first] - lines[first].top
+    fun extent(first: Int, last: Int) = lines[last].bottom + shift(first, last)
+
+    val starts = mutableListOf(0)
+    for (row in 1 until lines.size) {
+        if (lines[row].start in chapterStarts || extent(starts.last(), row) > height) starts += row
+    }
+    // 4096 字或 160 行的测量边界不应留下只有一两行的残页。只均衡还在延续的这一章，
+    // 从后往前借行，不增加页数、不越过章首，也不改变真实章末、插图和书末的留白。
+    if (continues && starts.size > 1) {
+        val chapter = starts.indexOfLast { lines[it].start in chapterStarts }.coerceAtLeast(0)
+        var last = lines.lastIndex
+        for (page in starts.lastIndex downTo chapter + 1) {
+            val average = extent(starts[chapter], last) / (page - chapter + 1)
+            val limit = minOf(height, average)
+            while (starts[page] > starts[page - 1] + 1 && extent(starts[page] - 1, last) <= limit) {
+                starts[page]--
+            }
+            last = starts[page] - 1
+        }
+    }
+    return starts.mapIndexed { index, first ->
+        val end = starts.getOrNull(index + 1) ?: lines.size
+        val rows = first until end
+        ReaderPage(lines[first].start, lines.getOrNull(end)?.start ?: textLength, rows, rows.map { shift(first, it) })
+    }
 }

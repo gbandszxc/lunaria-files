@@ -184,6 +184,7 @@ internal class EpubDocument private constructor(
             next = spine.getOrNull(index + 1),
             markup = markup,
             anchors = body.anchors,
+            headingOffsets = body.chapters.mapTo(mutableSetOf()) { it.location.offset },
             images = body.images,
             position = index.toDouble() / spine.size,
             extent = 1.0 / spine.size,

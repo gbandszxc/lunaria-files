@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.lunariafiles.data.CodeLanguage
+import com.github.gbandszxc.lunariafiles.data.NovelPaper
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
 import com.github.gbandszxc.lunariafiles.data.ReadingOptions
 import com.github.gbandszxc.lunariafiles.data.TextEncoding
@@ -41,6 +44,8 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenu
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
+import com.github.gbandszxc.lunariafiles.ui.components.TvSegmentedOption
+import com.github.gbandszxc.lunariafiles.ui.components.TvSegmentedPill
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
@@ -51,7 +56,13 @@ import com.github.gbandszxc.lunariafiles.viewmodel.ReaderState
 internal enum class ReaderDialog { Mode, Encoding, Language, Chapters, Typography, Info }
 
 @Composable
-internal fun ReaderDialogs(dialog: ReaderDialog, state: ReaderState, controller: ReaderController, dismiss: () -> Unit) {
+internal fun ReaderDialogs(
+    dialog: ReaderDialog,
+    state: ReaderState,
+    controller: ReaderController,
+    onRead: () -> Unit,
+    dismiss: () -> Unit,
+) {
     val settings = state.options
     val info = state.info
     when (dialog) {
@@ -63,6 +74,7 @@ internal fun ReaderDialogs(dialog: ReaderDialog, state: ReaderState, controller:
             dismiss = dismiss,
         ) {
             controller.setOptions(settings.copy(mode = ReadingMode.entries[it]))
+            onRead()
         }
         ReaderDialog.Encoding -> OptionsDialog(
             title = "字符编码",
@@ -80,6 +92,7 @@ internal fun ReaderDialogs(dialog: ReaderDialog, state: ReaderState, controller:
             dismiss = dismiss,
         ) {
             controller.setOptions(settings.copy(encoding = TextEncoding.entries[it]))
+            onRead()
         }
         ReaderDialog.Language -> OptionsDialog(
             title = "代码语言",
@@ -89,9 +102,10 @@ internal fun ReaderDialogs(dialog: ReaderDialog, state: ReaderState, controller:
             dismiss = dismiss,
         ) {
             controller.setOptions(settings.copy(language = CodeLanguage.entries[it]))
+            onRead()
         }
-        ReaderDialog.Chapters -> ChapterMenu(state, controller, dismiss)
-        ReaderDialog.Typography -> TypographyDialog(settings, controller::setOptions, dismiss)
+        ReaderDialog.Chapters -> ChapterMenu(state, controller, onRead, dismiss)
+        ReaderDialog.Typography -> TypographyDialog(settings, controller::setOptions, onRead, dismiss)
         ReaderDialog.Info -> {
             val item = controller.media.item
             val details = buildList {
@@ -152,7 +166,7 @@ private fun OptionsDialog(
                         trailing = if (index == 0) detected else null,
                         modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) focused = index },
                         focusRequester = if (index == selected) current else null,
-                        onClick = { choose(index); dismiss() },
+                        onClick = { choose(index) },
                     )
                     if (index == selected && !requested) LaunchedEffect(Unit) {
                         requested = current.requestFocus()
@@ -167,7 +181,7 @@ private fun OptionsDialog(
 }
 
 @Composable
-private fun ChapterMenu(state: ReaderState, controller: ReaderController, dismiss: () -> Unit) {
+private fun ChapterMenu(state: ReaderState, controller: ReaderController, onRead: () -> Unit, dismiss: () -> Unit) {
     val chapters = state.catalog.chapters
     val active = state.currentChapter
     val initial = remember { active.coerceAtLeast(0) }
@@ -200,7 +214,7 @@ private fun ChapterMenu(state: ReaderState, controller: ReaderController, dismis
                     style = TvType.meta, color = TvColors.TextSecondary,
                 )
             }
-            TvMenuItem(TvIcons.ArrowLeft, "返回正文", onClick = dismiss, focusRequester = current)
+            TvMenuItem(TvIcons.ArrowLeft, "返回正文", onClick = onRead, focusRequester = current)
             LaunchedEffect(Unit) { current.requestFocus() }
         } else {
             LazyColumn(
@@ -217,7 +231,7 @@ private fun ChapterMenu(state: ReaderState, controller: ReaderController, dismis
                         labelOverflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth().padding(start = (chapter.depth * 12).dp),
                         focusRequester = if (index == initial) current else null,
-                        onClick = { controller.jump(chapter); dismiss() },
+                        onClick = { controller.jump(chapter); onRead() },
                     )
                     if (index == initial && !requested) LaunchedEffect(Unit) {
                         requested = current.requestFocus()
@@ -229,16 +243,30 @@ private fun ChapterMenu(state: ReaderState, controller: ReaderController, dismis
 }
 
 @Composable
-private fun TypographyDialog(settings: ReadingOptions, change: (ReadingOptions) -> Unit, dismiss: () -> Unit) {
+private fun TypographyDialog(
+    settings: ReadingOptions,
+    change: (ReadingOptions) -> Unit,
+    onRead: () -> Unit,
+    dismiss: () -> Unit,
+) {
     val first = remember { FocusRequester() }
     TvDialog(
         visible = true, title = "小说排版", width = 410.dp, onDismissRequest = dismiss,
         content = {
             LaunchedEffect(Unit) { first.requestFocus() }
-            Stepper("字号", settings.novelFontSp, "", 15..39, 1, first) { change(settings.copy(novelFontSp = it)) }
-            Stepper("行距", settings.lineHeightPercent, "%", 120..220, 5) { change(settings.copy(lineHeightPercent = it)) }
-            Stepper("段距", settings.paragraphGapDp, " dp", 0..24, 2) { change(settings.copy(paragraphGapDp = it)) }
-            Stepper("阅读宽度", settings.widthPercent, "%", 50..100, 5) { change(settings.copy(widthPercent = it)) }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Stepper("字号", settings.novelFontSp, "", 12..39, 1, first) { change(settings.copy(novelFontSp = it)) }
+                Stepper("行距", settings.lineHeightPercent, "%", 120..220, 5) { change(settings.copy(lineHeightPercent = it)) }
+                Stepper("段距", settings.paragraphGapDp, " dp", 0..24, 2) { change(settings.copy(paragraphGapDp = it)) }
+                Stepper("阅读宽度", settings.widthPercent, "%", 50..100, 5) { change(settings.copy(widthPercent = it)) }
+                Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("纸色", style = TvType.body, color = TvColors.TextPrimary, modifier = Modifier.weight(1f))
+                    TvSegmentedPill(options = NovelPaper.entries.map { paper ->
+                        TvSegmentedOption(paper.label, null, settings.novelPaper == paper,
+                            onClick = { change(settings.copy(novelPaper = paper)) })
+                    })
+                }
+            }
         },
         actions = {
             TvActionButton(TvIcons.RotateCcw, "恢复默认", {
@@ -246,9 +274,10 @@ private fun TypographyDialog(settings: ReadingOptions, change: (ReadingOptions) 
                 change(settings.copy(
                     novelFontSp = defaults.novelFontSp, lineHeightPercent = defaults.lineHeightPercent,
                     paragraphGapDp = defaults.paragraphGapDp, widthPercent = defaults.widthPercent,
+                    novelPaper = defaults.novelPaper, novelDoublePage = defaults.novelDoublePage,
                 ))
             }, compact = true, labelMode = TvLabelMode.Always)
-            TvActionButton(TvIcons.Check, "完成", dismiss, compact = true, labelMode = TvLabelMode.Always)
+            TvActionButton(TvIcons.Check, "完成", onRead, compact = true, labelMode = TvLabelMode.Always)
         },
     )
 }

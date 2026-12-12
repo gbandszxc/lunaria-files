@@ -18,7 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -49,6 +49,7 @@ import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -229,16 +230,19 @@ class ShortcutSettingsTest {
             screen = "text"
         }
         composeRule.waitUntil(5000) {
-            composeRule.onAllNodesWithText("1 / ", substring = true).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("reader-body").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("1 / ", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("reader-body").assertIsFocused()
+        composeRule.onNodeWithTag("reader-controls").assertDoesNotExist()
+        assertEquals(0, reader.state.value.location.offset)
 
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithText("2 / ", substring = true).assertIsDisplayed()
+        val secondPage = reader.state.value.location
+        assertTrue(secondPage.offset > 0)
 
         pressKey(KeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.onNodeWithText("1 / ", substring = true).assertIsDisplayed()
+        assertEquals(0, reader.state.value.location.offset)
 
         composeRule.runOnUiThread {
             bindings = ShortcutBindings(mapOf(ShortcutAction.TextPageDown to KeyEvent.KEYCODE_N))
@@ -246,10 +250,11 @@ class ShortcutSettingsTest {
         composeRule.waitForIdle()
 
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithText("1 / ", substring = true).assertIsDisplayed()
+        assertEquals(0, reader.state.value.location.offset)
 
         pressKey(KeyEvent.KEYCODE_N)
-        composeRule.onNodeWithText("2 / ", substring = true).assertIsDisplayed()
+        assertEquals(secondPage, reader.state.value.location)
+        composeRule.onNodeWithTag("reader-controls").assertDoesNotExist()
     }
 
     private fun pressKey(keyCode: Int) {

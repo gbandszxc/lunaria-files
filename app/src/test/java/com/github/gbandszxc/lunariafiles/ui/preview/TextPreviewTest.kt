@@ -38,6 +38,25 @@ class TextPreviewTest {
     }
 
     @Test
+    fun artificialBoundariesBalanceOnlyTheContinuingChapterWithoutLosingOrClippingRows() {
+        val lines = List(44) { row ->
+            VisualLine(row * 2, row * 20f, (row + 1) * 20f, row + 1L, startsParagraph = true)
+        }
+        // 第一章仅三行，第二章还有后续分片。每页最多 20 行，直接按高度切会只剩一行。
+        val chapters = setOf(0, 6)
+        val natural = pageRanges(lines, 88, 480f, 4f, chapters)
+        assertEquals(listOf(3, 20, 20, 1), natural.map { it.rows.count() })
+        val balanced = pageRanges(lines, 88, 480f, 4f, chapters, continues = true)
+        assertEquals(listOf(3, 14, 14, 13), balanced.map { it.rows.count() })
+        assertEquals(natural.first(), balanced.first())
+        assertEquals(lines.indices.toList(), balanced.flatMap { it.rows })
+        for (page in balanced) {
+            assertEquals(0f, lines[page.rows.first].top + page.offsets.first())
+            assertTrue(lines[page.rows.last].bottom + page.offsets.last() <= 480f)
+        }
+    }
+
+    @Test
     fun paginationFollowsMeasuredHeightAcrossWrapsAndNeverLosesTextWhenSpacingChanges() {
         val original = "春天的山路，一直延伸到海边。\n\n站台\n"
         val starts = listOf(0, 4, 9, 15, 16)

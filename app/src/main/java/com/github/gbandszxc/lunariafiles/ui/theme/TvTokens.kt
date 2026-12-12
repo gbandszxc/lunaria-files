@@ -27,6 +27,11 @@ object TvColors {
     val SurfaceRaised = Color(0xFF2B2540)
     val SurfaceSunken = Color(0xFF0F0C1A)
 
+    val PaperGreen = Color(0xFFD8E2C8)
+    val PaperCream = Color(0xFFF2EBD9)
+    val InkGreen = Color(0xFF273121)
+    val InkBrown = Color(0xFF393125)
+
     val GlassPill = Color(0x661B172C)
     val GlassPanel = Color(0x8C171326)
     val GlassStrong = Color(0xCC151224)

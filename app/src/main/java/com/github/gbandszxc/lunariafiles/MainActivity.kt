@@ -202,7 +202,8 @@ class MainActivity : ComponentActivity() {
                         onRequestScreenOff = ::requestScreenOff,
                     )
                 }
-                val immersivePreviewVisible = state.screen is Screen.ImageViewer || state.screen is Screen.VideoPreview
+                val immersivePreviewVisible = state.screen is Screen.ImageViewer || state.screen is Screen.VideoPreview ||
+                    state.screen is Screen.TextPreview
                 LaunchedEffect(state.screen) { lastBackPressedAt = 0L }
                 LaunchedEffect(immersivePreviewVisible) {
                     WindowCompat.setDecorFitsSystemWindows(window, !immersivePreviewVisible)

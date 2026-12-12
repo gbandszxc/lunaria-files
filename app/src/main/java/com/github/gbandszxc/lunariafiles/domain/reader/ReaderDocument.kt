@@ -37,6 +37,8 @@ internal data class ReaderSection(
     val syntax: SyntaxState = SyntaxState(),
     val markup: String? = null,
     val anchors: Map<String, Int> = emptyMap(),
+    // EPUB 目录可能使用缩写或别名，排版以 XHTML 中实际标题的位置为准。
+    val headingOffsets: Set<Int> = emptySet(),
     val images: Map<Int, String> = emptyMap(),
     val position: Double = 0.0,
     val extent: Double = 1.0,

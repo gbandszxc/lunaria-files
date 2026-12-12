@@ -76,6 +76,8 @@ class ReaderController internal constructor(
     private val target = MutableStateFlow(Target(ReadingLocation()))
     private val io = Mutex()
     private var active: ReaderDocument? = null
+    // 只保留相邻的一节。右页预览与真实跳转共用解析结果，不把预读当成用户翻页。
+    private var neighbor: ReaderSection? = null
     internal val supportsEncoding: Boolean
         get() = view.value.info?.canChangeEncoding ?: when (media.item.bookFormat) {
             BookFormat.Html, BookFormat.FictionBook, null -> true
@@ -110,7 +112,12 @@ class ReaderController internal constructor(
                             view.update { it.copy(loading = true, error = null) }
                             val section = try {
                                 withContext(Dispatchers.IO) {
-                                    io.withLock { document.section(request.location.resource) }
+                                    io.withLock {
+                                        val resource = request.location.resource
+                                        val loaded = neighbor?.takeIf { it.resource == resource } ?: document.section(resource)
+                                        neighbor = view.value.section?.takeUnless { it.resource == loaded.resource }
+                                        loaded
+                                    }
                                 }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -148,6 +155,7 @@ class ReaderController internal constructor(
                         io.withLock {
                             optionalResource { active?.close() }
                             active = null
+                            neighbor = null
                         }
                     }
                 }
@@ -193,8 +201,16 @@ class ReaderController internal constructor(
 
     internal fun jump(chapter: Chapter) = goTo(chapter.location, chapter.anchor)
 
-    internal fun changeSection(resource: String, end: Boolean = false) =
-        goTo(ReadingLocation(resource, if (end) Int.MAX_VALUE else 0))
+    internal fun turnTo(location: ReadingLocation) = goTo(location)
+
+    /** 预读失败时仍可阅读当前页。用户实际翻到该节时沿用正式读取的重试和错误处理。 */
+    internal suspend fun peek(resource: String): ReaderSection? = withContext(Dispatchers.IO) {
+        io.withLock {
+            neighbor?.takeIf { it.resource == resource } ?: optionalResource {
+                active?.section(resource)?.also { neighbor = it }
+            }
+        }
+    }
 
     private fun goTo(location: ReadingLocation, anchor: String? = null) {
         val current = view.value

@@ -217,7 +217,8 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 ### 文档阅读
 
 - `TextDocument` 在 `RandomAccessReader` 上按 64 KiB 分段，短读时继续补足。按 BOM、UTF-16 字节分布、严格 UTF-8 和 GB18030 判断编码，允许预览并手动覆盖。解码器把未完成的字符和跨块 CRLF 留给下一次读取。首屏就绪后才在后台生成卷章与稀疏行索引，最多保留最近三个解码块，离开预览即取消。自动小说模式要求编号递进与有效正文间隔，索引过程保留用户当前展示方式。
-- `ReaderPagination` 把正文切成有界测量片段，保留源行号、跨片段词法状态和原始字符位置。`ReaderPageCanvas` 使用 Compose 的测量行首、行高与段距确定页界，裁切对应的同一份布局。重排后以资源标识和块内字符位置重新定位。超长代码行保留原文和行号，仅降级高亮。
+- `ReaderPagination` 把正文切成有界测量片段，保留源行号、跨片段词法状态和原始字符位置。`ReaderMeasurer` 按实际行高、段距与章首分页，最多缓存三个测量片段。小说在非章末的分片边界均衡末段行数。`ReaderPageCanvas` 复用同一份测量结果绘制，缩进和标题样式不改原文偏移。超长代码行保留原文和行号，仅降级高亮。
+- `TextPreview` 三种模式共用全屏正文与覆盖式工具栏。`ReaderPager` 仅在小说横屏可用宽度足够时组合相邻两页，以左页的资源和字符偏移记录进度。跨章时通过 `ReaderController.peek` 在现有会话的互斥锁下预读一节，右页展示不移动阅读位置。上翻依次寻找前两页的实际起点，排版改变时按原文位置重排。章节与分片一起切换，工具栏焦点独立于文档位置。
 - `BookArchive` 根据 ZIP 尾记录定位中央目录，EPUB 读取 OPF、spine 和 EPUB 3 导航或 EPUB 2 NCX，缺目录按阅读顺序生成。封面请求可跳过章节和目录，插图按页读取。ZIP 路径、数量、解压大小和 CRC 均需验证，目录最多 30,000 项、8 MiB，单章 4 MiB、图片 12 MiB。固定版式、加密正文以及 ZIP64 给出明确提示。
 - `MarkupDocument` 用 jsoup 在内存解析 FB2 和 HTML / XHTML。解析器忽略脚本和外部资源，拒绝自定义实体。`PalmBook` 读取无加密 Palm 记录并处理未压缩和 PalmDOC 正文，KF8 通过 FDST、SKEL 与 FRAG 重组 XHTML。FB2 上限为 12 MiB，HTML 和解压后 Kindle 正文各为 6 MiB。jsoup 的 MIT 许可证随包保留在 `META-INF/jsoup/LICENSE`。
 - 电子书的纯文本模式读取已提取正文，代码模式展示当前资源的标记源码。浏览页调用 `PreviewMetadataRepository` 获取书名、作者和章节数，`ThumbnailRepository` 将书籍封面与历史页共享。常规文本不会触发封面探测。

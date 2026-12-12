@@ -258,6 +258,10 @@ object TvIcons {
         )
     }
 
+    val ArrowLeftRight: ImageVector by lazy {
+        tvIcon("TvIcon.ArrowLeftRight", stroke("M3 12h18M8 7l-5 5 5 5M16 7l5 5-5 5"))
+    }
+
     val ArrowUpDown: ImageVector by lazy {
         tvIcon(
             "TvIcon.ArrowUpDown",
