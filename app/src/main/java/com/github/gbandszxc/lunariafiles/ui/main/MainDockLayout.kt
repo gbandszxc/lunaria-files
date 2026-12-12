@@ -28,6 +28,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +41,8 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -57,9 +63,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -678,8 +685,18 @@ private fun TopSearchField(
 ) {
     var focused by remember { mutableStateOf(false) }
     val motionEnabled = LocalTvMotionEnabled.current
-    var queryValue by remember { mutableStateOf(TextFieldValue(query)) }
-    LaunchedEffect(query) { if (query != queryValue.text) queryValue = TextFieldValue(query) }
+    val queryValue = rememberTextFieldState(query)
+    val keyboard = LocalSoftwareKeyboardController.current
+    val latestQuery by rememberUpdatedState(query)
+    val updateQuery by rememberUpdatedState(onQueryChange)
+    LaunchedEffect(query) {
+        if (query != queryValue.text.toString()) queryValue.setTextAndPlaceCursorAtEnd(query)
+    }
+    LaunchedEffect(queryValue) {
+        snapshotFlow { queryValue.text.toString() }.collect { text ->
+            if (text != latestQuery) updateQuery(text)
+        }
+    }
     val expanded = focused || query.isNotEmpty()
     val width by animateDpAsState(
         targetValue = if (expanded) SearchExpandedWidth else TvSizes.action,
@@ -692,8 +709,7 @@ private fun TopSearchField(
     )
 
     BackHandler(enabled = query.isNotEmpty()) {
-        queryValue = TextFieldValue("")
-        onQueryChange("")
+        queryValue.setTextAndPlaceCursorAtEnd("")
         navigation.path.requestFocus()
     }
 
@@ -719,15 +735,19 @@ private fun TopSearchField(
             )
             .clip(TvPillShape)
             .pointerInput(navigation) {
-                detectTapGestures { navigation.search.requestFocus() }
+                detectTapGestures {
+                    navigation.search.requestFocus()
+                    keyboard?.show()
+                }
             }
             .padding(horizontal = TvSpacing.sm),
     ) {
         BasicTextField(
-            value = queryValue,
-            onValueChange = {
-                queryValue = it
-                onQueryChange(it.text)
+            state = queryValue,
+            keyboardOptions = KeyboardOptions(showKeyboardOnFocus = false, imeAction = ImeAction.Search),
+            onKeyboardAction = {
+                keyboard?.hide()
+                navigation.contentOrPathTarget.requestFocus()
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -746,6 +766,10 @@ private fun TopSearchField(
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                            keyboard?.show()
+                            true
+                        }
                         Key.DirectionLeft ->
                             if (queryValue.selection.min <= 0) {
                                 navigation.sort.requestFocus()
@@ -769,10 +793,10 @@ private fun TopSearchField(
                     }
                 }
                 .semantics { contentDescription = "搜索当前目录" },
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = TvType.label.copy(color = TvColors.TextPrimary),
             cursorBrush = SolidColor(TvColors.Accent),
-            decorationBox = { innerTextField ->
+            decorator = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (query.isBlank() && expanded) {
                         Text(

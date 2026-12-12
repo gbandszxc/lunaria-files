@@ -235,6 +235,8 @@ class MainDockLayoutTest {
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("连接管理").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("音乐").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("历史").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("设置").assertIsFocused()
@@ -370,6 +372,7 @@ class MainDockLayoutTest {
                         onOpenSmb = {},
                         onNetworkHub = {},
                         onConnections = {},
+                        onMusic = {},
                         onHistory = {},
                         onSettings = {},
                         browserViewMode = null,
