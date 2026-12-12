@@ -17,15 +17,22 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.persistence.AppDatabase
+import com.github.gbandszxc.lunariafiles.data.persistence.AudioHistoryEntry
+import com.github.gbandszxc.lunariafiles.data.persistence.AudioLibraryRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.AudioTrack
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryEntry
 import com.github.gbandszxc.lunariafiles.data.persistence.HistoryRecord
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -55,6 +62,48 @@ class FileOpenHistoryScreenTest {
         kind = FileKind.Image.name,
         openedAtMillis = 1_000L,
     )
+
+    @Test
+    fun musicHistoryPaginatesIndependentlyAndPlaysTheFocusedFileNotItsDisplayTitle() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val library = AudioLibraryRepository(db)
+            runBlocking {
+                db.withTransaction {
+                    for (n in 1..51) {
+                        val song = AudioTrack("local", "本机", "Music/$n.mp3", "$n.mp3", 8, 9, "曲目 $n", "A", "B")
+                        db.audioLibraryDao().record(AudioHistoryEntry(song, n.toLong()))
+                    }
+                }
+            }
+            var opened: FileOpenHistoryEntry? = null
+            var show by mutableStateOf(true)
+            composeRule.setContent {
+                TvTheme {
+                    if (show) FileOpenHistoryScreen(
+                        entries = emptyList(),
+                        onBack = {},
+                        music = library,
+                        initialAudio = true,
+                        onPlayMusic = { item, _ -> opened = item },
+                    )
+                }
+            }
+            composeRule.waitUntil(5_000) { composeRule.onAllNodes(hasText("1 / 2")).fetchSemanticsNodes().isNotEmpty() }
+            composeRule.onNode(hasText("曲目 51") and hasClickAction()).assertIsFocused()
+            pressKey(KeyEvent.KEYCODE_PAGE_DOWN)
+            composeRule.onNode(hasText("曲目 1") and hasClickAction()).assertIsFocused()
+            pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            composeRule.runOnIdle {
+                assertEquals("Music/1.mp3", opened?.path)
+                show = false
+            }
+            composeRule.waitForIdle()
+        } finally {
+            db.close()
+        }
+    }
 
     @Test
     fun confirmOpensDirectlyAndMenuOrLongPressOpensContextActionsDialog() {

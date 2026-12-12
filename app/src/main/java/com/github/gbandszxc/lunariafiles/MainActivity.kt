@@ -134,7 +134,11 @@ class MainActivity : ComponentActivity() {
         if (result.resultCode != RESULT_OK) return@registerForActivityResult
         val selection = FileOpenHistoryActivity.parseResult(result.data) ?: return@registerForActivityResult
         when (selection.action) {
-                HistoryAction.OpenFile -> viewModel.openHistoryItem(selection.sourceKey, selection.path, selection.name, selection.asText)
+            HistoryAction.OpenFile -> if (selection.musicQuery != null) {
+                viewModel.playMusicHistory(selection.sourceKey, selection.path, selection.musicQuery)
+            } else {
+                viewModel.openHistoryItem(selection.sourceKey, selection.path, selection.name, selection.asText)
+            }
             HistoryAction.OpenDirectory -> viewModel.openHistoryDirectory(selection.sourceKey, selection.path)
         }
     }

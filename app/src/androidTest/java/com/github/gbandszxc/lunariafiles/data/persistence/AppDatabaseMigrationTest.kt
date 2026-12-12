@@ -46,7 +46,7 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun upgradingV9AddsAnEmptyLibraryWithoutReplacingHistoryOrDisplayPreferences() = runBlocking {
+    fun upgradingV9RetainsAudioHistoryWithoutInventingResumeOrReplacingDisplayPreferences() = runBlocking {
         helper.createDatabase(databaseName, 9).use { old ->
             old.execSQL("INSERT INTO app_preferences (`key`, value) VALUES ('font_scale', '1.1')")
             old.execSQL(
@@ -59,6 +59,7 @@ class AppDatabaseMigrationTest {
         try {
             assertEquals("1.1", db.appPreferenceDao().observeValue("font_scale").first())
             assertEquals("Music/track.mp3", db.fileOpenHistoryDao().observeAll().first().single().entry.path)
+            assertEquals("Music/track.mp3", AudioLibraryRepository(db).history("TRACK").first().single().track.path)
             assertTrue(AudioLibraryRepository(db).restore() == null)
         } finally {
             db.close()

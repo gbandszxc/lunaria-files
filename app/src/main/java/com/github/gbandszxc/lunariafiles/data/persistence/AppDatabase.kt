@@ -143,13 +143,24 @@ interface BrowserNavigationDao {
         AutoMigration(from = 6, to = 7, spec = AppDatabase.RemoveDanmakuSessions::class),
         AutoMigration(from = 7, to = 8),
         AutoMigration(from = 8, to = 9, spec = AppDatabase.MergeHistory::class),
-        AutoMigration(from = 9, to = 10),
+        AutoMigration(from = 9, to = 10, spec = AppDatabase.ImportAudioHistory::class),
     ],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     @DeleteTable(tableName = "danmaku_sessions")
     class RemoveDanmakuSessions : AutoMigrationSpec
+
+    class ImportAudioHistory : AutoMigrationSpec {
+        override fun onPostMigrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """INSERT OR IGNORE INTO audio_history
+                    (sourceKey, sourceTitle, path, name, size, modifiedAtMillis, title, artist, album, playedAtMillis)
+                    SELECT sourceKey, sourceTitle, path, name, size, modifiedAtMillis, name, '', '', openedAtMillis
+                    FROM file_open_history WHERE kind = 'Audio' ORDER BY id""",
+            )
+        }
+    }
 
     class MergeHistory : AutoMigrationSpec {
         override fun onPostMigrate(db: SupportSQLiteDatabase) {

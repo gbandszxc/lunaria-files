@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** 浏览、历史和歌单共用同一个选曲入口。文件源的连接信息不参与持久化队列。 */
@@ -87,6 +88,13 @@ internal class MusicCoordinator(
     suspend fun playCollection(selected: AudioTrack, tracks: List<AudioTrack>) = request { music ->
         val queue = tracks.filter { it.sourceKey == selected.sourceKey }.map { it.asFileItem() }
         openStored(music, selected, queue, null)
+    }
+
+    suspend fun playHistory(sourceKey: String, path: String, query: String) = request { music ->
+        // Intent 只传查询和所选路径，避免将整个历史队列放入 Binder 事务。
+        val tracks = library.history(query).first().map { it.track }.filter { it.sourceKey == sourceKey }
+        val selected = tracks.firstOrNull { it.path == path } ?: return@request hint("音乐历史已变更")
+        openStored(music, selected, tracks.map { it.asFileItem() }, null)
     }
 
     suspend fun reopen(allowRestore: Boolean) = request { music ->

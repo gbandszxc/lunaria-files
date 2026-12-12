@@ -1024,6 +1024,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         navigationJob = viewModelScope.launch { music.playCollection(track, tracks) }
     }
 
+    internal fun playMusicHistory(sourceKey: String, path: String, query: String) {
+        navigationJob?.cancel()
+        navigationJob = viewModelScope.launch { music.playHistory(sourceKey, path, query) }
+    }
+
     internal fun returnToMusic(allowRestore: Boolean = true) {
         if (_state.value.screen is Screen.AudioPreview) return
         // 冷启动时先让导航找到原目录，即便收到过期的通知也不能中断首页加载。

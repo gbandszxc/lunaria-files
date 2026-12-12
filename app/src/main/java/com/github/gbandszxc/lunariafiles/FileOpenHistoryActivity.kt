@@ -32,6 +32,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -44,9 +45,17 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.data.persistence.AudioHistoryEntry
+import com.github.gbandszxc.lunariafiles.data.persistence.AudioLibraryRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.AudioTrack
 import com.github.gbandszxc.lunariafiles.domain.FileTypeDetector
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryEntry
@@ -58,6 +67,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutSettingsReposi
 import com.github.gbandszxc.lunariafiles.domain.HistoryThumbnails
 import com.github.gbandszxc.lunariafiles.domain.asFileItem
 import com.github.gbandszxc.lunariafiles.ui.browser.FileActionsDialog
+import com.github.gbandszxc.lunariafiles.ui.browser.FileInputDialog
 import com.github.gbandszxc.lunariafiles.ui.browser.FileMenuAction
 import com.github.gbandszxc.lunariafiles.ui.browser.FocusPosterTile
 import com.github.gbandszxc.lunariafiles.ui.browser.MediaThumb
@@ -94,12 +104,14 @@ internal data class HistorySelection(
     val path: String,
     val name: String,
     val asText: Boolean = false,
+    val musicQuery: String? = null,
 )
 
 class FileOpenHistoryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val history = FileOpenHistoryRepository(applicationContext)
+        val music = AudioLibraryRepository(applicationContext)
         val display = DisplaySettingsRepository(applicationContext)
         val shortcutRepository = ShortcutSettingsRepository(applicationContext)
         val thumbnails = HistoryThumbnails(applicationContext)
@@ -120,6 +132,8 @@ class FileOpenHistoryActivity : ComponentActivity() {
                         FileOpenHistoryScreen(
                             entries = records,
                             initialAudio = intent.getBooleanExtra(EXTRA_MUSIC, false),
+                            music = music,
+                            onPlayMusic = { entry, query -> finishWithSelection(HistoryAction.OpenFile, entry, query) },
                             thumbnails = thumbnails,
                             onBack = ::finish,
                             onOpen = { finishWithSelection(HistoryAction.OpenFile, it) },
@@ -131,9 +145,9 @@ class FileOpenHistoryActivity : ComponentActivity() {
         }
     }
 
-    private fun finishWithSelection(action: HistoryAction, entry: FileOpenHistoryEntry) {
+    private fun finishWithSelection(action: HistoryAction, entry: FileOpenHistoryEntry, musicQuery: String? = null) {
         if (isFinishing) return
-        setResult(RESULT_OK, resultIntent(action, entry))
+        setResult(RESULT_OK, resultIntent(action, entry).putExtra(EXTRA_MUSIC_QUERY, musicQuery))
         finish()
     }
 
@@ -144,6 +158,7 @@ class FileOpenHistoryActivity : ComponentActivity() {
         const val EXTRA_PATH = "history_path"
         const val EXTRA_NAME = "history_name"
         private const val EXTRA_AS_TEXT = "history_as_text"
+        private const val EXTRA_MUSIC_QUERY = "history_music_query"
 
         fun resultIntent(action: HistoryAction, entry: FileOpenHistoryEntry): Intent = Intent().apply {
             putExtra(EXTRA_ACTION, action.name)
@@ -160,12 +175,86 @@ class FileOpenHistoryActivity : ComponentActivity() {
             val sourceKey = data.getStringExtra(EXTRA_SOURCE_KEY)?.takeIf(String::isNotBlank) ?: return null
             val path = data.getStringExtra(EXTRA_PATH)?.takeIf(String::isNotBlank) ?: return null
             val name = data.getStringExtra(EXTRA_NAME)?.takeIf(String::isNotBlank) ?: path.substringAfterLast('/')
-            return HistorySelection(action, sourceKey, path, name, data.getBooleanExtra(EXTRA_AS_TEXT, false))
+            return HistorySelection(
+                action, sourceKey, path, name, data.getBooleanExtra(EXTRA_AS_TEXT, false),
+                data.getStringExtra(EXTRA_MUSIC_QUERY),
+            )
         }
     }
 }
 
 private const val HistoryColumns = 4
+private const val MusicHistoryPageSize = 50
+
+private fun AudioHistoryEntry.asRecord(index: Int) = HistoryRecord(
+    FileOpenHistoryEntry(
+        id = -(index + 1L),
+        sourceKey = track.sourceKey, sourceTitle = track.sourceTitle,
+        path = track.path, name = track.name, kind = FileKind.Audio.name,
+        openedAtMillis = playedAtMillis, size = track.size, modifiedAtMillis = track.modifiedAtMillis,
+    ),
+)
+
+@Composable
+private fun MusicHistoryTools(
+    query: String,
+    count: Int,
+    page: Int,
+    pages: Int,
+    searchFocus: FocusRequester,
+    categoryFocus: FocusRequester,
+    contentFocus: FocusRequester,
+    onSearch: (String) -> Unit,
+    onPage: (Int) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    val controls = Modifier.focusProperties {
+        up = categoryFocus
+        down = contentFocus
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = TvSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+    ) {
+        TvActionButton(
+            TvIcons.Search, "搜索音乐", { editing = true },
+            modifier = controls.focusRequester(searchFocus),
+            labelMode = TvLabelMode.Always, compact = true,
+        )
+        if (query.isNotEmpty()) {
+            TvActionButton(TvIcons.X, "清除搜索", { onSearch("") }, modifier = controls, compact = true)
+        }
+        Text(
+            if (query.isEmpty()) "最近播放 · $count 首" else "「$query」 · $count 首",
+            modifier = Modifier.weight(1f), color = TvColors.TextSecondary, style = TvType.meta,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (pages > 1) {
+            TvActionButton(
+                TvIcons.ChevronLeft, "上一页", { onPage(page - 1) },
+                modifier = controls, enabled = page > 0, compact = true, labelMode = TvLabelMode.Never,
+            )
+            Text("${page + 1} / $pages", color = TvColors.TextPrimary, style = TvType.label)
+            TvActionButton(
+                TvIcons.ChevronRight, "下一页", { onPage(page + 1) },
+                modifier = controls, enabled = page + 1 < pages, compact = true, labelMode = TvLabelMode.Never,
+            )
+        }
+    }
+    if (editing) {
+        FileInputDialog(
+            "搜索音乐", "搜索内容", "搜索", initial = query, icon = TvIcons.Search,
+            placeholder = "文件名、曲名、歌手或专辑", focusInput = true,
+            onDismiss = { editing = false }, valid = { it.length <= 256 },
+            onSubmit = {
+                editing = false
+                onSearch(it.trim())
+            },
+        )
+    }
+}
+
 private val historyFilters = listOf(
     null to "全部",
     FileKind.Video to "视频",
@@ -182,10 +271,27 @@ internal fun FileOpenHistoryScreen(
     onOpenDirectory: (FileOpenHistoryEntry) -> Unit = {},
     thumbnails: HistoryThumbnails? = null,
     initialAudio: Boolean = false,
+    music: AudioLibraryRepository? = null,
+    onPlayMusic: (FileOpenHistoryEntry, String) -> Unit = { entry, _ -> onOpen(entry) },
 ) {
     var category by rememberSaveable { mutableStateOf(FileKind.Audio.name.takeIf { initialAudio }) }
     var contextMenuEntry by remember { mutableStateOf<FileOpenHistoryEntry?>(null) }
-    val filtered = remember(entries, category) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var requestedPage by rememberSaveable { mutableStateOf(0) }
+    val musicActive = category == FileKind.Audio.name && music != null
+    val audioEntries = if (musicActive) key(query) {
+        remember(music, query) { music.history(query) }.collectAsState(initial = null).value
+    } else null
+    val count = audioEntries?.size ?: 0
+    val pages = ((count + MusicHistoryPageSize - 1) / MusicHistoryPageSize).coerceAtLeast(1)
+    val page = requestedPage.coerceIn(0, pages - 1)
+    val loading = if (musicActive) audioEntries == null else entries == null
+    val filtered = remember(entries, category, audioEntries, page) {
+        if (musicActive) {
+            val first = page * MusicHistoryPageSize
+            return@remember audioEntries.orEmpty().drop(first).take(MusicHistoryPageSize)
+                .mapIndexed { index, row -> row.asRecord(first + index) }
+        }
         val records = entries.orEmpty().filter { category == null || it.entry.kind == category }.toMutableList()
         // 仅将最近一部可续播视频置顶，其他文件保持打开顺序。
         val resumeIndex = records.indexOfFirst { it.positionMs != null }
@@ -193,10 +299,11 @@ internal fun FileOpenHistoryScreen(
         records
     }
     val categoryFocus = remember { FocusRequester() }
+    val searchFocus = remember { FocusRequester() }
     val firstCard = remember { FocusRequester() }
     val shortcuts = LocalAppShortcuts.current
-    val gridState = remember(category) { LazyGridState() }
-    var focusedId by remember(category) { mutableStateOf<Long?>(null) }
+    val gridState = remember(category, page, query) { LazyGridState() }
+    var focusedId by remember(category, page, query) { mutableStateOf<Long?>(null) }
     var focusFirst by remember { mutableStateOf(true) }
     val current = filtered.firstOrNull { it.entry.id == focusedId } ?: filtered.firstOrNull()
 
@@ -206,13 +313,35 @@ internal fun FileOpenHistoryScreen(
         else -> FocusRequester.Default
     }
 
-    LaunchedEffect(entries == null, filtered.isEmpty()) {
-        if (entries != null && filtered.isEmpty()) categoryFocus.requestFocus()
+    fun open(entry: FileOpenHistoryEntry) {
+        if (musicActive) onPlayMusic(entry, query) else onOpen(entry)
+    }
+
+    fun showPage(index: Int) {
+        if (index in 0 until pages && index != page) {
+            focusFirst = true
+            requestedPage = index
+        }
+    }
+
+    LaunchedEffect(loading, filtered.isEmpty(), musicActive) {
+        if (!loading && filtered.isEmpty()) {
+            if (musicActive) searchFocus.requestFocus() else categoryFocus.requestFocus()
+        }
     }
 
     Column(
         Modifier
             .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (!musicActive || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.PageUp -> showPage(page - 1)
+                    Key.PageDown -> showPage(page + 1)
+                    else -> return@onPreviewKeyEvent false
+                }
+                true
+            }
             .onShortcutKey(shortcuts.keyCode(ShortcutAction.BrowserMenu)) { categoryFocus.requestFocus() }
             .tvBackdrop()
             .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.xl),
@@ -228,7 +357,7 @@ internal fun FileOpenHistoryScreen(
                 modifier = Modifier.focusProperties {
                     left = FocusRequester.Cancel
                     up = FocusRequester.Cancel
-                    down = contentFocus()
+                    down = if (musicActive) searchFocus else contentFocus()
                 },
             )
             Text("打开历史", color = TvColors.TextPrimary, style = TvType.pageTitle)
@@ -242,19 +371,33 @@ internal fun FileOpenHistoryScreen(
                     modifier = Modifier.focusProperties {
                         up = FocusRequester.Cancel
                         if (index == historyFilters.lastIndex) right = FocusRequester.Cancel
-                        down = contentFocus()
+                        down = if (musicActive) searchFocus else contentFocus()
                     }.then(if (selected) Modifier.focusRequester(categoryFocus) else Modifier),
                     labelMode = TvLabelMode.Always,
                     selected = selected,
                 )
             }
         }
+        if (musicActive) {
+            MusicHistoryTools(
+                query, count, page, pages, searchFocus, categoryFocus, contentFocus(),
+                onSearch = { text ->
+                    if (text != query) {
+                        focusFirst = true
+                        requestedPage = 0
+                        query = text
+                    }
+                },
+                onPage = ::showPage,
+            )
+        }
         if (current == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     when {
-                        entries == null -> "正在读取历史…"
-                        entries.isEmpty() -> "暂无打开历史"
+                        loading -> "正在读取历史…"
+                        musicActive -> if (query.isBlank()) "暂无音乐历史" else "没有匹配的音乐"
+                        entries.isNullOrEmpty() -> "暂无打开历史"
                         else -> "此类别暂无打开历史"
                     },
                     color = TvColors.TextSecondary,
@@ -276,13 +419,14 @@ internal fun FileOpenHistoryScreen(
                     itemsIndexed(filtered, key = { _, record -> record.entry.id }) { index, record ->
                         HistoryCard(
                             record = record,
+                            track = audioEntries?.getOrNull(page * MusicHistoryPageSize + index)?.track,
                             thumbnails = thumbnails,
                             modifier = Modifier
                                 .heightIn(min = rowHeight.coerceAtLeast(0.dp))
                                 .wrapContentHeight()
                                 .then(if (index == 0) Modifier.focusRequester(firstCard) else Modifier)
                                 .focusProperties {
-                                    if (index < HistoryColumns) up = categoryFocus
+                                    if (index < HistoryColumns) up = if (musicActive) searchFocus else categoryFocus
                                     if (index / HistoryColumns == filtered.lastIndex / HistoryColumns) down = FocusRequester.Cancel
                                     if (index % HistoryColumns == 0) left = FocusRequester.Cancel
                                     if (index % HistoryColumns == HistoryColumns - 1 || index == filtered.lastIndex) {
@@ -294,7 +438,7 @@ internal fun FileOpenHistoryScreen(
                                 focusedId = record.entry.id
                                 focusFirst = false
                             },
-                            onOpen = { onOpen(record.entry) },
+                            onOpen = { open(record.entry) },
                             onMenu = { contextMenuEntry = record.entry },
                         )
                     }
@@ -310,7 +454,7 @@ internal fun FileOpenHistoryScreen(
             title = entry.name,
             options = listOf(
                 FileMenuAction("跳转到所在目录", TvIcons.Folder) { onOpenDirectory(entry) },
-                FileMenuAction("打开", entryIcon) { onOpen(entry) },
+                FileMenuAction("打开", entryIcon) { open(entry) },
             ),
             description = entry.directoryLabel(),
             icon = entryIcon,
@@ -360,6 +504,7 @@ private fun historyKindIcon(kind: String): ImageVector = when (kind) {
 @Composable
 private fun HistoryCard(
     record: HistoryRecord,
+    track: AudioTrack?,
     thumbnails: HistoryThumbnails?,
     modifier: Modifier,
     initiallyFocused: Boolean,
@@ -372,8 +517,9 @@ private fun HistoryCard(
     val thumbnail by produceState<File?>(null, thumbnails, item) {
         value = thumbnails?.load(item)
     }
-    val subtitle = remember(record) {
-        record.positionMs?.let { "继续观看 · ${formatVideoTime(it)}" }
+    val subtitle = remember(record, track) {
+        track?.let { listOf(it.artist, it.album).filter(String::isNotBlank).joinToString(" · ").takeIf(String::isNotBlank) }
+            ?: record.positionMs?.let { "继续观看 · ${formatVideoTime(it)}" }
             ?: "${entry.sourceTitle} · ${historyTime(entry.openedAtMillis)}"
     }
     FocusPosterTile(
@@ -423,7 +569,7 @@ private fun HistoryCard(
         },
         textContent = { focused ->
             Text(
-                text = entry.name,
+                text = track?.title?.takeIf(String::isNotBlank) ?: entry.name,
                 modifier = Modifier.fillMaxWidth()
                     .then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier),
                 color = TvColors.TextPrimary,
