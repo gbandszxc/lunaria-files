@@ -28,6 +28,7 @@ class TextDetectionTest {
         val book = "第一〇章 春风\r\n${body}第１１章 雨夜\r\n$body"
         fun mode(sample: String, name: String = "file.txt") = detectMode(name, detectLanguage(name, sample), sample)
         assertEquals(ReadingMode.Novel, mode(book))
+        assertEquals(ReadingMode.Novel, mode("第一章归来\n正文一\n第二章故乡\n正文二\n第三章庭院\n正文三\n"))
         assertEquals(ReadingMode.Novel, mode("Chapter IV\n${body}CHAPTER V: The First Storm\n"))
         assertEquals(ReadingMode.Plain, mode(book, "status.log"))
         assertEquals(ReadingMode.Plain, mode("目录\n第一章\n第二章\n第三章\n"))
