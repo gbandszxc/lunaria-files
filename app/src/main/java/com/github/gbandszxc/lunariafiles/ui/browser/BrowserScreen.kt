@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.domain.supportsThumbnail
+import com.github.gbandszxc.lunariafiles.domain.reader.canOpenAsText
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
@@ -496,6 +497,12 @@ internal fun BrowserScreen(
         val chosen = if (selection.isEmpty()) listOf(target) else selectableItems.filter { it.handle in selection }
         val options = buildList {
             add(FileMenuAction("文件信息", TvIcons.Info) { fileInfoItem = target })
+            if (selection.isEmpty() && rangeStart == null && target.canOpenAsText() &&
+                !target.isArchive() && !target.isAndroidPackage()
+            ) {
+                val label = if (target.name.endsWith(".svg", true)) "查看源码" else "以文本打开"
+                add(FileMenuAction(label, TvIcons.FileText) { onOpen(target.copy(kind = FileKind.Text)) })
+            }
             if (onInstallPackage != null && target.isAndroidPackage() &&
                 (selection.isEmpty() || selection.size == 1 && target.handle in selection) && rangeStart == null
             ) {
@@ -1839,7 +1846,7 @@ internal fun MediaThumb(
     onThumbnailHidden: (FileItem) -> Unit,
     focused: Boolean = false,
     compact: Boolean = false,
-    fitCover: Boolean = false,
+    fitCover: Boolean = item.kind == FileKind.Text,
 ) {
     DisposableEffect(item, thumbnail) {
         val requested = item.supportsThumbnail() && thumbnail == null

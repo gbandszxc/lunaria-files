@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.lunariafiles.data.FileKind
+import com.github.gbandszxc.lunariafiles.domain.FileTypeDetector
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryEntry
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
@@ -92,6 +93,7 @@ internal data class HistorySelection(
     val sourceKey: String,
     val path: String,
     val name: String,
+    val asText: Boolean = false,
 )
 
 class FileOpenHistoryActivity : ComponentActivity() {
@@ -141,12 +143,14 @@ class FileOpenHistoryActivity : ComponentActivity() {
         const val EXTRA_SOURCE_KEY = "history_source_key"
         const val EXTRA_PATH = "history_path"
         const val EXTRA_NAME = "history_name"
+        private const val EXTRA_AS_TEXT = "history_as_text"
 
         fun resultIntent(action: HistoryAction, entry: FileOpenHistoryEntry): Intent = Intent().apply {
             putExtra(EXTRA_ACTION, action.name)
             putExtra(EXTRA_SOURCE_KEY, entry.sourceKey)
             putExtra(EXTRA_PATH, entry.path)
             putExtra(EXTRA_NAME, entry.name)
+            putExtra(EXTRA_AS_TEXT, entry.kind == FileKind.Text.name && FileTypeDetector.detect(entry.name, false) != FileKind.Text)
         }
 
         fun parseResult(data: Intent?): HistorySelection? {
@@ -156,7 +160,7 @@ class FileOpenHistoryActivity : ComponentActivity() {
             val sourceKey = data.getStringExtra(EXTRA_SOURCE_KEY)?.takeIf(String::isNotBlank) ?: return null
             val path = data.getStringExtra(EXTRA_PATH)?.takeIf(String::isNotBlank) ?: return null
             val name = data.getStringExtra(EXTRA_NAME)?.takeIf(String::isNotBlank) ?: path.substringAfterLast('/')
-            return HistorySelection(action, sourceKey, path, name)
+            return HistorySelection(action, sourceKey, path, name, data.getBooleanExtra(EXTRA_AS_TEXT, false))
         }
     }
 }
@@ -401,7 +405,7 @@ private fun HistoryCard(
                     onThumbnailVisible = {},
                     onThumbnailHidden = {},
                     focused = focused,
-                    fitCover = item.kind == FileKind.Audio,
+                    fitCover = item.kind == FileKind.Audio || item.kind == FileKind.Text,
                 )
                 val duration = record.durationMs
                 if (record.positionMs != null && duration != null && duration > 0L) {

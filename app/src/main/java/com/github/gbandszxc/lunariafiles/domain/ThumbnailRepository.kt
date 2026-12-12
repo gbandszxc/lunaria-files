@@ -16,6 +16,9 @@ import com.github.gbandszxc.lunariafiles.data.RandomAccessReader
 import com.github.gbandszxc.lunariafiles.data.SmbFileSource
 import com.github.gbandszxc.lunariafiles.data.cacheKey
 import com.github.gbandszxc.lunariafiles.data.commitCacheFile
+import com.github.gbandszxc.lunariafiles.domain.reader.ReaderError
+import com.github.gbandszxc.lunariafiles.domain.reader.hasBookCover
+import com.github.gbandszxc.lunariafiles.domain.reader.readBookCover
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -112,7 +115,8 @@ class ThumbnailRepository internal constructor(
                 FileKind.Image -> thumbnailFileLocked(source, item, key)
                 FileKind.Audio -> audioCover(source, item, key)
                 FileKind.Video -> videoFrame(source, item, key)
-                FileKind.Directory, FileKind.Text, FileKind.Other -> null
+                FileKind.Text -> bookCover(source, item, key)
+                FileKind.Directory, FileKind.Other -> null
             }
         }
     }
@@ -250,6 +254,25 @@ class ThumbnailRepository internal constructor(
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private suspend fun bookCover(source: FileSource, item: FileItem, key: String): File? {
+        val target = diskCacheFile(FileKind.Text, key) ?: return null
+        if (target.isFile && target.length() > 0L) {
+            resolvedThumbnails[key] = target
+            return target
+        }
+        val picture = try {
+            readBookCover(StreamingMedia(source, item))
+        } catch (_: ReaderError) {
+            return null
+        }
+        if (picture == null) {
+            missingThumbnails[key] = true
+            return null
+        }
+        currentCoroutineContext().ensureActive()
+        return writeCover(target, picture)?.also { resolvedThumbnails[key] = it }
     }
 
     private suspend fun audioCover(source: FileSource, item: FileItem, key: String): File? {
@@ -560,9 +583,9 @@ class ThumbnailRepository internal constructor(
 
     private fun diskCacheFile(kind: FileKind, key: String): File? = when (kind) {
         FileKind.Image -> File(cacheDir, "image-thumbs/${hash(key)}.jpg")
-        FileKind.Audio -> File(cacheDir, "covers/${hash(key)}.jpg")
+        FileKind.Audio, FileKind.Text -> File(cacheDir, "covers/${hash(key)}.jpg")
         FileKind.Video -> File(cacheDir, "video-frames/${hash(key)}.jpg")
-        FileKind.Directory, FileKind.Text, FileKind.Other -> null
+        FileKind.Directory, FileKind.Other -> null
     }
 
     private fun invalidateIfCacheCleared() {
@@ -865,5 +888,6 @@ internal fun pickSiblingCoverName(names: List<String>): String? = siblingCoverCa
 
 internal fun FileItem.supportsThumbnail(): Boolean = when (kind) {
     FileKind.Image, FileKind.Audio, FileKind.Video -> true
+    FileKind.Text -> hasBookCover
     else -> false
 }

@@ -3,6 +3,7 @@ package com.github.gbandszxc.lunariafiles.domain
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.FileSource
+import com.github.gbandszxc.lunariafiles.domain.reader.readBookMetadata
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +20,8 @@ class PreviewMetadataRepository {
             FileKind.Image -> imageMetadata(source, item)
             FileKind.Audio -> audioMetadata(readPrefix(source, item, MEDIA_PROBE_BYTES), item.size, item.name)
             FileKind.Video -> videoMetadata(source, item)
-            FileKind.Directory, FileKind.Text, FileKind.Other -> PreviewMetadata()
+            FileKind.Text -> readBookMetadata(StreamingMedia(source, item))
+            FileKind.Directory, FileKind.Other -> PreviewMetadata()
         }
     }
 
