@@ -106,12 +106,16 @@ class EpubDocumentTest {
         val ordinary = source.media("notes.txt").item
         val cache = Files.createTempDirectory("book-covers").toFile()
         try {
-            val repository = ThumbnailRepository(cache, { _, _ -> error("unexpected EXIF") }) { bytes, file ->
-                assertContentEquals(cover, bytes)
-                file.parentFile?.mkdirs()
-                file.writeBytes(bytes)
-                file
-            }
+            val repository = ThumbnailRepository(
+                cacheDir = cache,
+                exifThumbnailer = { _, _ -> error("unexpected EXIF") },
+                coverWriter = { bytes, file ->
+                    assertContentEquals(cover, bytes)
+                    file.parentFile?.mkdirs()
+                    file.writeBytes(bytes)
+                    file
+                },
+            )
             assertNull(repository.thumbnailFile(source, ordinary))
             assertEquals(0L, source.read)
             val entries = PreviewMetadataRepository().read(source, book).entries.associate { it.label to it.value }
