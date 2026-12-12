@@ -42,6 +42,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.EOFException
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -466,7 +467,21 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
     internal suspend fun openImageStream(item: FileItem, startOffset: Long = 0L): InputStream {
         val size = item.size?.takeIf { it >= 0L }
         require(startOffset >= 0L && (size == null || startOffset <= size))
-        return openStream(item.handle.path, size, size, startOffset)
+        return try {
+            openStream(item.handle.path, size, size, startOffset)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: IllegalStateException) {
+            // withSession 在重连后包装 SMB 状态。区分文件访问失败和后续的图片解码错误。
+            val status = (error.cause as? SMBApiException)?.status
+            val failure = when (status) {
+                NtStatus.STATUS_NO_SUCH_FILE, NtStatus.STATUS_OBJECT_NAME_NOT_FOUND,
+                NtStatus.STATUS_OBJECT_PATH_NOT_FOUND -> FileNotFoundException("文件不存在或已移动")
+                NtStatus.STATUS_ACCESS_DENIED, NtStatus.STATUS_LOGON_FAILURE -> SecurityException("无权读取网络文件")
+                else -> IOException("网络文件打开失败")
+            }
+            throw failure.initCause(error)
+        }
     }
 
     private suspend fun openStream(path: String, sizeHint: Long?, length: Long?, startOffset: Long = 0L): InputStream {

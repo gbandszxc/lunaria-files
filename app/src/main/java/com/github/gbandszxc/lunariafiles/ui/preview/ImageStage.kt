@@ -45,6 +45,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
 import com.github.gbandszxc.lunariafiles.viewmodel.MainViewModel
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -63,6 +64,8 @@ internal class ImageStageState {
         failures[index] = when {
             cause is ImageFormatException -> cause.message ?: "无法解码此图片"
             cause is OutOfMemoryError -> "图片过大，内存不足"
+            cause is FileNotFoundException -> "图片不存在或已移动"
+            cause is SecurityException -> "没有权限读取这张图片"
             cause is IOException && item.handle.sourceKind == SourceKind.Smb -> "网络图片读取失败"
             else -> "$format 图片损坏或设备不支持"
         }
