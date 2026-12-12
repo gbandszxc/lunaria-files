@@ -162,6 +162,17 @@ internal class EpubDocument private constructor(
     }
 
     override suspend fun section(resource: String): ReaderSection {
+        val section = sectionForPagination(resource)
+        val chapters = catalog.value.chapters.map { chapter ->
+            if (chapter.location.resource != section.resource) return@map chapter
+            val offset = section.anchors[chapter.anchor] ?: 0
+            chapter.copy(title = section.fallbackTitle ?: chapter.title, location = ReadingLocation(section.resource, offset))
+        }
+        catalog.value = ReaderCatalog(chapters)
+        return section
+    }
+
+    override suspend fun sectionForPagination(resource: String): ReaderSection {
         val index = spine.indexOf(resource).coerceAtLeast(0)
         val path = spine[index]
         val markup = decodeMarkup(archive.read(path, MaxChapterBytes)).text
@@ -169,14 +180,6 @@ internal class EpubDocument private constructor(
         val body = extractBody(source.body(), path) { href ->
             bookPath(path, href)?.takeIf { it in images && it in archive }
         }
-        val fallback = body.chapters.firstOrNull()?.title ?: source.title().takeIf { it.isNotBlank() }
-        val chapters = catalog.value.chapters.map { chapter ->
-            if (chapter.location.resource != path) return@map chapter
-            val offset = body.anchors[chapter.anchor] ?: 0
-            val title = if (navigation.isEmpty() && fallback != null) fallback else chapter.title
-            chapter.copy(title = title, location = ReadingLocation(path, offset))
-        }
-        catalog.value = ReaderCatalog(chapters)
         return ReaderSection(
             resource = path,
             text = body.text,
@@ -185,6 +188,9 @@ internal class EpubDocument private constructor(
             markup = markup,
             anchors = body.anchors,
             headingOffsets = body.chapters.mapTo(mutableSetOf()) { it.location.offset },
+            fallbackTitle = if (navigation.isEmpty()) {
+                body.chapters.firstOrNull()?.title ?: source.title().takeIf { it.isNotBlank() }
+            } else null,
             images = body.images,
             position = index.toDouble() / spine.size,
             extent = 1.0 / spine.size,

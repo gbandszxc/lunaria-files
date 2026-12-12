@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,6 +70,7 @@ internal fun ReaderControls(
     reader: ReaderState,
     controller: ReaderController,
     spread: ReaderSpread,
+    novelProgress: String?,
     focus: ReaderFocus,
     busy: Boolean,
     panning: Boolean,
@@ -116,8 +117,12 @@ internal fun ReaderControls(
                     modifier = Modifier.pageButton(focus, focus.previous, right = focus.next),
                 )
                 Text(
-                    spread.counter(reader.mode),
-                    modifier = Modifier.testTag("reader-progress").width(if (reader.mode == ReadingMode.Code) 148.dp else 84.dp),
+                    novelProgress ?: spread.counter(reader.mode),
+                    modifier = Modifier.testTag("reader-progress").widthIn(min = when (reader.mode) {
+                        ReadingMode.Novel -> 176.dp
+                        ReadingMode.Code -> 148.dp
+                        else -> 84.dp
+                    }),
                     textAlign = TextAlign.Center, color = TvColors.TextPrimary, style = TvType.meta, maxLines = 1,
                 )
                 TvActionButton(
@@ -162,9 +167,7 @@ private fun ReaderSpread.counter(mode: ReadingMode): String {
             if (frame.line == end) "第 $end 行" else "${frame.line} – $end 行"
         }
         section.next == null && section.previous == null && first.content.windows.size == 1 -> {
-            val start = frame.pageIndex + 1
-            val range = second?.let { "$start–${it.frame.pageIndex + 1}" } ?: start.toString()
-            "$range / ${frame.pages.size}"
+            "${frame.pageIndex + 1} / ${frame.pages.size}"
         }
         section.extent == 0.0 -> "第 ${frame.line} 行"
         next == null -> "100%"

@@ -143,6 +143,7 @@ internal class ReaderMeasurer(
     private val spacing = if (novel) with(density) { options.paragraphGapDp.dp.toPx() } else 0f
     private val ruleGap = with(density) { (options.novelFontSp * 0.55f).sp.toPx() }
     private val titles = chapters.groupBy { it.location.resource }
+    private val headingsByResource = mutableMapOf<String, Map<Int, String>>()
     private val cache = LinkedHashMap<Pair<String, Int>, PageLayout>(4, 0.75f, true)
     private val style = when {
         code -> TvType.body.copy(color = TvColors.TextPrimary, fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr)
@@ -178,8 +179,11 @@ internal class ReaderMeasurer(
         val bodyWidth = (width - gutter).coerceAtLeast(1)
         val lines = mutableListOf<VisualLine>()
         val rows = mutableListOf<MeasuredRow>()
-        val headings = titles[section.resource].orEmpty().associate { chapter ->
-            (section.anchors[chapter.anchor] ?: chapter.location.offset) to chapter.title
+        // 单文件长篇可能有数千个章首，整书分页时同一资源只解析一次锚点。
+        val headings = headingsByResource.getOrPut(section.resource) {
+            titles[section.resource].orEmpty().associate { chapter ->
+                (section.anchors[chapter.anchor] ?: chapter.location.offset) to (section.fallbackTitle ?: chapter.title)
+            }
         }
         var number = window.firstLine
 

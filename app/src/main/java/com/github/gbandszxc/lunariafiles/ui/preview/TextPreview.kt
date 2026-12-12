@@ -145,6 +145,9 @@ private fun ReaderViewport(
         val measurer = rememberReaderMeasurer(reader, area.width, area.height)
         val pager = remember(measurer, controller) { ReaderPager(measurer, controller) }
         val spread = rememberSpread(pager, reader, content, area.doublePage)
+        val novelProgress = if (reader.mode == ReadingMode.Novel) {
+            rememberNovelProgress(controller, reader, area, spread)
+        } else null
         val frame = spread.first.frame
         val scope = rememberCoroutineScope()
         var findingPrevious by remember { mutableStateOf(false) }
@@ -242,7 +245,7 @@ private fun ReaderViewport(
                 if (controls && !dialogOpen) focus.last.requestFocus()
             }
             ReaderControls(
-                name, reader, controller, spread, focus, busy, panning,
+                name, reader, controller, spread, novelProgress, focus, busy, panning,
                 onPan = { togglePan() },
                 onPrevious = { previous() }, onNext = { next() }, open = open, onBack = onBack,
             )

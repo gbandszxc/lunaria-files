@@ -39,6 +39,7 @@ internal data class ReaderSection(
     val anchors: Map<String, Int> = emptyMap(),
     // EPUB 目录可能使用缩写或别名，排版以 XHTML 中实际标题的位置为准。
     val headingOffsets: Set<Int> = emptySet(),
+    val fallbackTitle: String? = null,
     val images: Map<Int, String> = emptyMap(),
     val position: Double = 0.0,
     val extent: Double = 1.0,
@@ -59,6 +60,8 @@ internal interface ReaderDocument : AutoCloseable {
     val catalog: StateFlow<ReaderCatalog>
 
     suspend fun section(resource: String): ReaderSection
+    /** 后台分页只读取正文，不逐节发布目录变化。 */
+    suspend fun sectionForPagination(resource: String): ReaderSection = section(resource)
     suspend fun index() = Unit
     suspend fun image(resource: String): ByteArray? = null
     override fun close() = Unit

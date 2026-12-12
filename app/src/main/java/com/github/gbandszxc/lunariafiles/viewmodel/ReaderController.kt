@@ -212,6 +212,18 @@ class ReaderController internal constructor(
         }
     }
 
+    /** 每次只在读一节时占用文件，后台排版不挤掉翻页预读，也不写入阅读位置。 */
+    internal suspend fun sectionForPagination(resource: String): ReaderSection? = withContext(Dispatchers.IO) {
+        io.withLock {
+            val current = view.value.section
+            when {
+                current != null && (current.resource == resource || resource.isEmpty() && current.previous == null) -> current
+                neighbor?.resource == resource -> neighbor
+                else -> active?.sectionForPagination(resource)
+            }
+        }
+    }
+
     private fun goTo(location: ReadingLocation, anchor: String? = null) {
         val current = view.value
         if (current.section?.resource == location.resource && !current.loading) {

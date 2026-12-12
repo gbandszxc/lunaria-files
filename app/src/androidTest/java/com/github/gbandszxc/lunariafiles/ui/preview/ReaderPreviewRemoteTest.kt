@@ -2,6 +2,7 @@ package com.github.gbandszxc.lunariafiles.ui.preview
 
 import android.view.KeyEvent
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -57,6 +58,7 @@ class ReaderPreviewRemoteTest {
         assertEquals(left.width, right.width, 1f)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.onNodeWithContentDescription("目录").assertIsFocused()
+        expectProgress("4/5  80%")
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         compose.onNodeWithContentDescription("下一页").assertIsFocused()
         val progress = bounds("reader-progress")
@@ -71,6 +73,7 @@ class ReaderPreviewRemoteTest {
             compose.onAllNodesWithText("正文 2", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("上一页").assertIsFocused()
+        expectProgress("2/5  40%")
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         compose.waitUntil(5_000) {
@@ -81,10 +84,56 @@ class ReaderPreviewRemoteTest {
         expectSpread(3, 4)
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         expectSpread(5, null)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        expectProgress("5/5  100%")
+        press(KeyEvent.KEYCODE_BACK)
         press(KeyEvent.KEYCODE_DPAD_LEFT)
         expectSpread(3, 4)
         press(KeyEvent.KEYCODE_DPAD_LEFT)
         expectSpread(1, 2)
+    }
+
+    @Test
+    fun novelCountsUnequalChaptersAndRepaginatesBeforeTheSameAnchor() {
+        val controller = open(".epub") { writeBook(it, "<p>海边的灯亮了。</p>".repeat(180)) }
+        compose.waitUntil(5_000) { controller.state.value.section != null }
+        compose.runOnIdle {
+            controller.setOptions(controller.state.value.options.copy(novelDoublePage = false))
+            controller.jump(controller.state.value.catalog.chapters[2])
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("正文 3", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        // 第三章起至书末恰好三页。不论首章排成多少页，当前位置后都应只剩两页。
+        fun checkPages(previousTotal: Int): Int {
+            var total = 0
+            var label = ""
+            compose.waitUntil(10_000) {
+                label = compose.onNodeWithTag("reader-progress").fetchSemanticsNode()
+                    .config[SemanticsProperties.Text].single().text
+                total = label.substringAfter('/').substringBefore(' ').toIntOrNull() ?: 0
+                total > previousTotal
+            }
+            val percent = (total - 2) * 100.0 / total
+            assertEquals("${total - 2}/$total", label.substringBefore(' '))
+            assertEquals(percent, label.substringAfterLast(' ').removeSuffix("%").toDouble(), 0.0051)
+            assertEquals("3.xhtml", controller.state.value.location.resource)
+            return total
+        }
+        val initial = checkPages(5)
+        compose.runOnIdle {
+            controller.setOptions(controller.state.value.options.copy(paragraphGapDp = 24))
+        }
+        val spaced = checkPages(initial)
+        compose.runOnIdle {
+            controller.setOptions(controller.state.value.options.copy(novelFontSp = 26))
+        }
+        checkPages(spaced)
+    }
+
+    private fun expectProgress(label: String) = compose.waitUntil(5_000) {
+        compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
     }
 
     @Test
@@ -148,7 +197,7 @@ class ReaderPreviewRemoteTest {
         return controller
     }
 
-    private fun writeBook(file: File) = ZipOutputStream(file.outputStream()).use { zip ->
+    private fun writeBook(file: File, extraFirstChapter: String = "") = ZipOutputStream(file.outputStream()).use { zip ->
         fun entry(path: String, text: String) {
             zip.putNextEntry(ZipEntry(path))
             zip.write(text.toByteArray())
@@ -160,7 +209,8 @@ class ReaderPreviewRemoteTest {
         val order = chapters.joinToString("") { """<itemref idref="c$it"/>""" }
         entry("book.opf", """<package><metadata><title>远航</title></metadata><manifest>$items</manifest><spine>$order</spine></package>""")
         for (index in chapters) {
-            entry("$index.xhtml", """<html><body><h1>第 $index 章</h1><p>正文 $index</p></body></html>""")
+            val extra = if (index == 1) extraFirstChapter else ""
+            entry("$index.xhtml", """<html><body><h1>第 $index 章</h1><p>正文 $index</p>$extra</body></html>""")
         }
     }
 }
