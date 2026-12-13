@@ -35,6 +35,7 @@ Application
     ├── DisplaySettingsRepository
     ├── PlaybackSettingsRepository
     ├── TextSettingsRepository
+    ├── ImageSettingsRepository
     ├── ShortcutSettingsRepository
     ├── FileOpenHistoryRepository
     └── CacheRepository
@@ -52,7 +53,7 @@ Application
 | 表 | 用途 |
 | --- | --- |
 | `smb_connections` | SMB 连接配置 |
-| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级、记忆播放位置开关、截图字幕、格式与保存位置、`text_reading_*` 前缀全局文本阅读设置、`shortcut:` 前缀自定义快捷键等） |
+| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级、记忆播放位置开关、截图字幕、格式与保存位置、`text_reading_*` 前缀全局文本阅读设置、`image_preload_count` 图片预加载张数、`shortcut:` 前缀自定义快捷键等） |
 | `browser_locations` | 每个本机 / SMB 来源的最近目录与访问时间 |
 | `browser_focus_anchors` | 每级目录最后进入的子目录，用于恢复 D-pad 焦点 |
 | `image_reading_options` | 以来源与父目录为主键，保存图片单双页、阅读方向、首图独立选项和手动配对起始文件路径 |
@@ -85,6 +86,7 @@ Application
 - 视频连播方式由 `PlaybackSettingsRepository` 写入全局偏好 `playback_video_play_mode`，复用 `AppPreferenceEntity` 和 `AppPreferenceDao`，无需迁移。`AppPreferencesSnapshotRepository` 持续向 `MainViewModel` 提供当前模式，缺失或未知值按「不连播」处理。视频结束时先按记忆开关清理进度，列表连播按选集顺序打开下一项，末项停止，单视频循环用当前播放器从头重播。音频模式独立。
 - 截图设置复用 `AppPreferenceEntity` 和 `PlaybackSettingsRepository`，默认合成可见外挂字幕，以质量 90 输出 JPG 到下载目录下的 Lunaria Files，也可选择无损 PNG。自选目录按来源标识与相对路径保存，复用 SMB 连接凭据。是否合成可见弹幕由 `PluginRepository` 管理，默认关闭。
 - 自定义快捷键由 `ShortcutSettingsRepository` 管理，直接复用 `AppPreferenceEntity` / `AppPreferenceDao`（`shortcut:<storageId>` 键名，十进制 `KeyEvent.KEYCODE_*` 或 `"none"` 表示未绑定，缺省即采用默认按键），无需升级 Room 数据库版本。按键写入、清零、同作用域冲突互换/覆盖与前缀批量重置均在 `database.withTransaction` 内原子提交；`AppPreferencesSnapshotRepository` 在启动快照 `StartupPreferencesSnapshot` 中聚合快捷键映射，并经由 `LocalAppShortcuts` 注入浏览与媒体预览页面即时生效。
+- 图片浏览预加载配置由 `ImageSettingsRepository` 管理，直接复用 `AppPreferenceEntity` / `AppPreferenceDao`（`image_preload_count` 键名，范围 `0..20`，默认 `6`，`0` 表示关闭），无需升级 Room 数据库版本。设置变更同步汇聚到 `AppPreferencesSnapshotRepository` 的 `StartupPreferencesSnapshot`，并经由 `MainViewModel` 实时透传给 `ImageViewer`。
 - 后续新增持久化需求必须先在此目录扩展 Entity、DAO、Repository、测试和本节文档；不得新增 DataStore、SharedPreferences、临时配置文件或绕过 Repository 的直接 SQLite 调用。
 - `smb_connections.password` 保存版本化的 AES-256-GCM 密文信封；密钥由 Android Keystore 按设备生成，随机 IV 与认证标签随密文存储，连接 ID 作为 AAD。
 - `smb_connections.share` 允许为空字符串，表示连接未绑定共享目录：浏览来源根目录时改为枚举服务器暴露的磁盘共享，目标共享由路径首段推导，无需额外持久化状态。
@@ -189,11 +191,11 @@ SMB 连接信息由 `SmbConnectionRepository` 保存到统一 Room 数据库。�
 
 ### 图片加载
 
-普通单页保持浏览顺序。漫画模式在名称排序下用 `ComicNameOrder` 按数字段自然排序，保留升降序，时间和大小排序保持不变。`ImageSpreads` 只确认用户实际看到的组合。首次从中间进入按最近的配对分界推算单双页，最多探测指定页和相邻两页。横图、方图、未知尺寸、独立封面和手动起始页切断前一组。已确认组合在本次会话内复用，预热结果不移动当前页。切换阅读方向只改变屏幕位置、手势和默认翻页键。
+普通单页保持浏览顺序。漫画模式在名称排序下用 `ComicNameOrder` 按数字段自然排序，保留升降序，时间和大小排序保持不变。`ImageSpreads` 只确认用户实际看到的组合。首次从中间进入按最近的配对分界推算单双页，最多探测指定页和相邻两页。横图、方图、未知尺寸、独立封面和手动起始页切断前一组。已确认组合在本次会话内复用，预热结果不移动当前页。切换阅读方向只改变屏幕位置、手势和默认翻页键。`ImageSpreads` 同时提供纯同步无 IO 的 `peekIfReady` 与不锁定已确认集合的 `predictForward` / `predictBackward`，使已预热的组合在切页首帧直接按双页布局渲染而不触发单双页跳变。
 
-`ImageHeaders` 以文件版本键共享最多 512 项方向校正后的尺寸，使用 64 KiB 前缀，必要时扩到 256 KiB。`ImageStage` 按可见区域共同分配采样像素预算，低内存电视串行处理原图。首次打开和普通翻页直接请求原图。SMB 翻页间隔不足 180 ms 时先显示已有缩略图，连续 65 ms 没有后续翻页再取原图。配对尺寸探测超过 180 ms 时先展示选中的单页。胶卷、文件信息、插件、打开历史及回到目录的焦点都以实际选中的单张图片为准，同屏伙伴独立解码且不写历史，相邻组仅预热缩略图及必要的尺寸。
+`ImageHeaders` 以文件版本键共享最多 512 项方向校正后的尺寸，使用 64 KiB 前缀，必要时扩到 256 KiB。`ImageStage` 按可见区域共同分配采样像素预算，低内存电视串行处理原图。首次打开和普通翻页直接请求原图。SMB 翻页间隔不足 180 ms 时先检查会话缓存，已命中页直接渲染，未命中页先显示已有缩略图，连续 65 ms 没有后续翻页再取原图。配对尺寸探测超过 180 ms 时先展示选中的单页。胶卷、文件信息、插件、打开历史及回到目录的焦点都以实际选中的单张图片为准，同屏伙伴独立解码且不写历史，相邻组优先预热缩略图与尺寸并在当前页加载完成后进入原图预加载。
 
-自定义 Coil3 Fetcher `FileSourceImageFetcher` 直接通过 `FileSource.openStream()` 为图片提供 `ImageSource`；Coil 磁盘缓存已禁用，SMB 原图不会写入 App cache。全屏查看器的原图请求同时禁用 Coil 内存缓存和硬件位图，切图后只保留当前画面，避免低内存电视连续浏览时累积大尺寸图形缓冲。
+自定义 Coil3 Fetcher `FileSourceImageFetcher` 直接通过 `FileSource.openStream()` 为图片提供 `ImageSource`；Coil 磁盘缓存已禁用，SMB 原图不会写入 App cache。全屏查看器的原图请求继续禁用 Coil 全局内存缓存与硬件位图，改由 `ImagePreloader` / `ImagePreloadCache` 在图片浏览会话内独立缓存当前页及前后相邻原图（默认 6 张，可在「设置 → 图片设置」调整 `0–20`），按翻页方向（主方向约 2/3、反方向约 1/3，边界余量自动溢出）与双页组合优先级交错解码。前台未命中时立即抢占取消无关后台任务，翻到进行中的后台任务时直接复用其请求不重复解码，切页保留仍在新窗口内的缓存和进行中任务。缓存非可见部分受设备内存自适应字节上限控制并响应 `ComponentCallbacks2.onTrimMemory` / `onLowMemory` 与 `OutOfMemoryError` 自动清理降级；非共享动图在离屏时从缓存移除，离开图片浏览界面立即关闭会话并清空全部预加载缓存与任务。
 
 普通图片直接读流，缩略图沿用内嵌 EXIF 优先策略并校正旋转与镜像。GIF 与 Android 9 起的动态 WebP 交给 Coil 动图扩展。APNG 和旧版动态 WebP 由 APNG4Android 处理。先从文件头读取动画画布尺寸，按堆上限估计帧缓冲预算。画布超过预算（最高 800 万像素）或文件超出动画输入上限（最高 16 MiB）时，直接从流中采样静帧。静态 SVG 先限制文档结构，禁止脚本、外链和 DTD，再由 Coil SVG 渲染。
 
