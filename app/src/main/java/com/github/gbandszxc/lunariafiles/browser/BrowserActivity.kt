@@ -25,12 +25,19 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -64,6 +71,8 @@ import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.WebBrowserRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.WebSitePreferenceEntity
+import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
+import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
@@ -71,8 +80,16 @@ import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvModalBlurController
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvDisplayScale
+import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvMotion
+import com.github.gbandszxc.lunariafiles.ui.theme.TvPillShape
+import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
+import com.github.gbandszxc.lunariafiles.ui.theme.TvType
+import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -125,30 +142,110 @@ class BrowserActivity : ComponentActivity() {
     private val hintMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     private val sniffedVideoCountsFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
 
+    @Volatile
     private var latestShortcuts: ShortcutBindings = ShortcutBindings.Default
+    @Volatile
     private var latestPluginOptions: BrowserPluginOptions = BrowserPluginOptions()
+    @Volatile
     private var latestSitePrefsByHost: Map<String, WebSitePreferenceEntity> = emptyMap()
+    @Volatile
+    private var latestEffectiveNavMode: BrowserNavMode = BrowserNavMode.MagneticCursor
+    @Volatile
+    private var adBlockEngine: AdBlockEngine? = null
+
+    private val tabUrlsById = ConcurrentHashMap<String, String>()
+    private val tabAdBlockById = ConcurrentHashMap<String, Boolean>()
+    private val cursorController = OpticalCursorController()
+    private lateinit var browserKeyRouter: BrowserKeyRouter
 
     private var controlsVisible by mutableStateOf(false)
     private var toolsDialogOpen by mutableStateOf(false)
+    private var bookmarksDialogOpen by mutableStateOf(false)
+    private var historyDialogOpen by mutableStateOf(false)
+    private var siteSettingsDialogOpen by mutableStateOf(false)
+    private var linkContextTarget by mutableStateOf<WebInteractiveTarget?>(null)
+    private var blockedPopupNotice by mutableStateOf<BlockedPopupNotice?>(null)
 
     private val extensionHooks: BrowserExtensionHooks = object : BrowserExtensionHooks {
         override val sniffedVideoCounts: StateFlow<Map<String, Int>> = sniffedVideoCountsFlow.asStateFlow()
+
+        override fun shouldInterceptRequest(
+            tabId: String,
+            webView: WebView,
+            request: WebResourceRequest,
+        ): WebResourceResponse? {
+            val engine = adBlockEngine ?: AdBlockEngine.load(applicationContext).also { adBlockEngine = it }
+            val requestUrl = request.url?.toString().orEmpty()
+            val pageUrl = tabUrlsById[tabId]
+            val adBlockEnabled = tabAdBlockById[tabId] ?: latestPluginOptions.adBlockEnabled
+            return if (engine.shouldBlockRequest(requestUrl, pageUrl, adBlockEnabled)) {
+                engine.emptyBlockedResponse()
+            } else {
+                null
+            }
+        }
+
+        override fun onCreateWindow(tabId: String, targetUrl: String?, isUserGesture: Boolean): Boolean {
+            val engine = adBlockEngine ?: AdBlockEngine.load(applicationContext).also { adBlockEngine = it }
+            val tab = if (::tabManager.isInitialized) {
+                tabManager.tabs.value.firstOrNull { it.id == tabId }
+            } else {
+                null
+            }
+            val host = tab?.url?.let(::extractHost).orEmpty()
+            val adBlockEnabled = tab?.adBlockOverride
+                ?: latestSitePrefsByHost[host]?.adBlockEnabled
+                ?: latestPluginOptions.adBlockEnabled
+            val decision = engine.evaluateWindowOpen(
+                targetUrl = targetUrl,
+                isUserGesture = isUserGesture,
+                adBlockEnabled = adBlockEnabled,
+            )
+            if (decision == PopupDecision.BlockWithNotice) {
+                val cleanTarget = targetUrl?.trim().orEmpty()
+                when {
+                    cleanTarget.isNotEmpty() && engine.isDangerousExternalScheme(cleanTarget) -> {
+                        hintMessages.tryEmit("已拦截外部应用跳转请求")
+                    }
+                    cleanTarget.isNotEmpty() -> {
+                        blockedPopupNotice = BlockedPopupNotice(cleanTarget)
+                        hintMessages.tryEmit("已拦截弹窗，按菜单键可放行")
+                    }
+                    else -> {
+                        hintMessages.tryEmit("已拦截自动弹窗")
+                    }
+                }
+                return false
+            }
+            return true
+        }
+
+        override fun onDispatchWebViewKeyEvent(event: AndroidKeyEvent): Boolean =
+            ::browserKeyRouter.isInitialized && browserKeyRouter.handleKeyEvent(
+                event = event,
+                webView = tabManager.activeWebView,
+                navMode = latestEffectiveNavMode,
+                shortcuts = latestShortcuts,
+                isStageActive = true,
+            )
 
         override fun onOpenCompanion(tab: BrowserTabState) {
             hintMessages.tryEmit("手机扫码协作将在后续阶段接入")
         }
 
         override fun onOpenBookmarksManager() {
-            hintMessages.tryEmit("书签管理将在后续阶段接入")
+            toolsDialogOpen = false
+            bookmarksDialogOpen = true
         }
 
         override fun onOpenHistoryManager() {
-            hintMessages.tryEmit("浏览历史管理将在后续阶段接入")
+            toolsDialogOpen = false
+            historyDialogOpen = true
         }
 
         override fun onOpenSiteSettings(tab: BrowserTabState) {
-            hintMessages.tryEmit("站点设置将在后续阶段接入")
+            toolsDialogOpen = false
+            siteSettingsDialogOpen = true
         }
 
         override fun onOpenDownloadsManager() {
@@ -172,6 +269,20 @@ class BrowserActivity : ComponentActivity() {
         ) {
             hintMessages.tryEmit("下载服务将在后续阶段接入")
         }
+
+        @Composable
+        override fun WebLayerOverlay(
+            activeTab: BrowserTabState,
+            effectiveNavMode: BrowserNavMode,
+            controlsVisible: Boolean,
+        ) {
+            OpticalCursorOverlay(
+                controller = cursorController,
+                navMode = effectiveNavMode,
+                webViewProvider = { tabManager.activeWebView },
+                visible = !controlsVisible && !hasOpenModalDialog(),
+            )
+        }
     }
 
     private lateinit var tabManager: BrowserTabManager
@@ -189,6 +300,45 @@ class BrowserActivity : ComponentActivity() {
         configureTaskDescription()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            adBlockEngine = AdBlockEngine.load(applicationContext)
+        }
+
+        browserKeyRouter = BrowserKeyRouter(
+            cursorController = cursorController,
+            onOpenControls = {
+                if (::tabManager.isInitialized) {
+                    tabManager.updateActiveTabThumbnail()
+                }
+                controlsVisible = true
+            },
+            onLongPressTarget = { target ->
+                val active = tabManager.currentActiveTab()
+                val resolvedTarget = target ?: if (!active.isHome && active.url.isNotBlank()) {
+                    WebInteractiveTarget(
+                        leftPx = 0f,
+                        topPx = 0f,
+                        rightPx = 0f,
+                        bottomPx = 0f,
+                        centerX = 0f,
+                        centerY = 0f,
+                        label = active.title.ifBlank { "当前页面" },
+                        href = null,
+                        isEditable = false,
+                        tagName = "PAGE",
+                    )
+                } else {
+                    null
+                }
+                if (resolvedTarget != null) {
+                    cursorController.clearHeldDirections()
+                    linkContextTarget = resolvedTarget
+                }
+            },
+            onNavigateBack = { tabManager.goBack() },
+            onNavigateForward = { tabManager.goForward() },
+        )
 
         tabManager = BrowserTabManager(
             context = this,
@@ -213,7 +363,15 @@ class BrowserActivity : ComponentActivity() {
                 override fun onCreateWindow(tabId: String, targetUrl: String?, isUserGesture: Boolean): Boolean =
                     extensionHooks.onCreateWindow(tabId, targetUrl, isUserGesture)
 
+                override fun onPageStarted(tabId: String, url: String) {
+                    if (url.isNotBlank()) tabUrlsById[tabId] = url
+                    if (::tabManager.isInitialized && tabManager.activeTabId.value == tabId) {
+                        cursorController.clearTarget()
+                    }
+                }
+
                 override fun onPageFinished(tabId: String, url: String, title: String?) {
+                    if (url.isNotBlank()) tabUrlsById[tabId] = url
                     val tab = tabManager.tabs.value.firstOrNull { it.id == tabId }
                     if (tab != null && !tab.isLocalHtml) {
                         lifecycleScope.launch { browserRepo.recordHistory(url, title.orEmpty()) }
@@ -287,6 +445,24 @@ class BrowserActivity : ComponentActivity() {
                         val customFullscreenView by tabManager.customFullscreenView.collectAsState()
                         val sniffedCounts by extensionHooks.sniffedVideoCounts.collectAsState()
 
+                        LaunchedEffect(tabs, pluginOptions, sitePrefsByHost) {
+                            val activeIds = tabs.mapTo(HashSet()) { it.id }
+                            tabUrlsById.keys.retainAll(activeIds)
+                            tabAdBlockById.keys.retainAll(activeIds)
+                            tabs.forEach { tab ->
+                                if (tab.isHome || tab.url.isBlank()) {
+                                    tabUrlsById.remove(tab.id)
+                                } else {
+                                    tabUrlsById[tab.id] = tab.url
+                                }
+                                val tabHost = extractHost(tab.url)
+                                val tabAdBlock = tab.adBlockOverride
+                                    ?: sitePrefsByHost[tabHost]?.adBlockEnabled
+                                    ?: pluginOptions.adBlockEnabled
+                                tabAdBlockById[tab.id] = tabAdBlock
+                            }
+                        }
+
                         val activeTab = remember(tabs, activeTabId) {
                             tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
                         }
@@ -296,6 +472,19 @@ class BrowserActivity : ComponentActivity() {
                         val effectiveNavMode = activeTab.navModeOverride
                             ?: activeSitePref?.navMode?.let(BrowserNavMode::fromStorage)
                             ?: pluginOptions.defaultNavMode
+                        LaunchedEffect(effectiveNavMode) {
+                            latestEffectiveNavMode = effectiveNavMode
+                        }
+                        LaunchedEffect(activeTabId, activeTab.url) {
+                            cursorController.clearTarget()
+                            blockedPopupNotice = null
+                        }
+                        LaunchedEffect(blockedPopupNotice, controlsVisible) {
+                            if (blockedPopupNotice != null && !controlsVisible) {
+                                delay(8_000L)
+                                blockedPopupNotice = null
+                            }
+                        }
                         val effectiveUserAgent = activeTab.userAgentOverride
                             ?: activeSitePref?.userAgent?.let(BrowserUserAgent::fromStorage)
                             ?: pluginOptions.defaultUserAgent
@@ -322,6 +511,10 @@ class BrowserActivity : ComponentActivity() {
 
                         BackHandler {
                             when {
+                                linkContextTarget != null -> linkContextTarget = null
+                                siteSettingsDialogOpen -> siteSettingsDialogOpen = false
+                                historyDialogOpen -> historyDialogOpen = false
+                                bookmarksDialogOpen -> bookmarksDialogOpen = false
                                 toolsDialogOpen -> toolsDialogOpen = false
                                 tabManager.exitCustomFullscreen() -> Unit
                                 controlsVisible -> controlsVisible = false
@@ -330,8 +523,9 @@ class BrowserActivity : ComponentActivity() {
                             }
                         }
 
+                        val hasModalDialog = hasOpenModalDialog()
                         val blockWebViewFocus =
-                            controlsVisible || toolsDialogOpen || isVideoFullscreen || activeTab.isHome
+                            controlsVisible || hasModalDialog || isVideoFullscreen || activeTab.isHome
 
                         Box(
                             modifier = Modifier
@@ -340,7 +534,7 @@ class BrowserActivity : ComponentActivity() {
                                 .onKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyUp &&
                                         !event.nativeKeyEvent.isCanceled &&
-                                        !toolsDialogOpen &&
+                                        !hasModalDialog &&
                                         !isVideoFullscreen &&
                                         isMenuToggleKey(event.nativeKeyEvent.keyCode)
                                     ) {
@@ -526,6 +720,153 @@ class BrowserActivity : ComponentActivity() {
                                 onOpenLocalHtmlAsText = { openLocalHtmlAsText(activeTab) },
                             )
 
+                            val currentBlockedNotice = blockedPopupNotice
+                            if (currentBlockedNotice != null && !isVideoFullscreen && !hasModalDialog) {
+                                BlockedPopupBanner(
+                                    notice = currentBlockedNotice,
+                                    actionsInteractive = controlsVisible,
+                                    onAllowOpen = {
+                                        val popupUrl = currentBlockedNotice.url
+                                        blockedPopupNotice = null
+                                        tabManager.openUrl(popupUrl, newTab = true)
+                                        controlsVisible = false
+                                    },
+                                    onDismiss = { blockedPopupNotice = null },
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = if (controlsVisible) 92.dp else 18.dp)
+                                        .zIndex(14f),
+                                )
+                            }
+
+                            BrowserBookmarksDialog(
+                                visible = bookmarksDialogOpen,
+                                bookmarks = bookmarks,
+                                currentUrl = if (activeTab.isHome || activeTab.isLocalHtml) "" else activeTab.url,
+                                currentTitle = if (activeTab.isHome || activeTab.isLocalHtml) "" else activeTab.title,
+                                onDismissRequest = { bookmarksDialogOpen = false },
+                                onOpenUrl = { url ->
+                                    bookmarksDialogOpen = false
+                                    controlsVisible = false
+                                    tabManager.openUrl(url, newTab = false)
+                                },
+                                onAddBookmark = { url, title ->
+                                    scope.launch {
+                                        val added = browserRepo.toggleBookmark(url, title)
+                                        hint.show(if (added) "已添加到书签" else "已移除书签")
+                                    }
+                                },
+                                onEditBookmarkTitle = { url, title ->
+                                    scope.launch {
+                                        browserRepo.saveBookmark(url, title)
+                                        hint.show("已更新书签标题")
+                                    }
+                                },
+                                onRemoveBookmark = { url ->
+                                    scope.launch {
+                                        browserRepo.removeBookmark(url)
+                                        hint.show("已删除书签")
+                                    }
+                                },
+                            )
+
+                            BrowserHistoryDialog(
+                                visible = historyDialogOpen,
+                                history = history,
+                                onDismissRequest = { historyDialogOpen = false },
+                                onOpenUrl = { url ->
+                                    historyDialogOpen = false
+                                    controlsVisible = false
+                                    tabManager.openUrl(url, newTab = false)
+                                },
+                                onDeleteHistory = { url ->
+                                    scope.launch {
+                                        browserRepo.deleteHistory(url)
+                                        hint.show("已删除该访问记录")
+                                    }
+                                },
+                                onClearHistory = {
+                                    scope.launch {
+                                        browserRepo.clearHistory()
+                                        hint.show("已清空浏览历史")
+                                    }
+                                },
+                            )
+
+                            BrowserSiteSettingsDialog(
+                                visible = siteSettingsDialogOpen,
+                                host = if (activeTab.isHome || activeTab.isLocalHtml) "" else activeHost,
+                                sitePreference = activeSitePref,
+                                defaultOptions = pluginOptions,
+                                onDismissRequest = { siteSettingsDialogOpen = false },
+                                onSavePreference = { preference ->
+                                    scope.launch {
+                                        browserRepo.saveSitePreference(preference)
+                                        if (!activeTab.isHome && activeHost == preference.host) {
+                                            tabManager.updateTabOverrides(
+                                                tabId = activeTab.id,
+                                                navModeOverride = null,
+                                                userAgentOverride = null,
+                                                zoomPercentOverride = null,
+                                                adBlockOverride = null,
+                                                reloadIfUserAgentChanged = true,
+                                            )
+                                        }
+                                        siteSettingsDialogOpen = false
+                                        hint.show("已保存 ${preference.host} 站点设置")
+                                    }
+                                },
+                                onClearPreference = { host ->
+                                    scope.launch {
+                                        browserRepo.clearSitePreference(host)
+                                        if (!activeTab.isHome && activeHost == host) {
+                                            tabManager.updateTabOverrides(
+                                                tabId = activeTab.id,
+                                                navModeOverride = null,
+                                                userAgentOverride = null,
+                                                zoomPercentOverride = null,
+                                                adBlockOverride = null,
+                                                reloadIfUserAgentChanged = true,
+                                            )
+                                        }
+                                        siteSettingsDialogOpen = false
+                                        hint.show("已恢复站点默认设置")
+                                    }
+                                },
+                            )
+
+                            LinkContextMenuDialog(
+                                target = linkContextTarget,
+                                onDismissRequest = { linkContextTarget = null },
+                                onOpenInCurrentTab = { url ->
+                                    tabManager.openUrl(url, newTab = false)
+                                    controlsVisible = false
+                                },
+                                onOpenInNewTab = { url ->
+                                    tabManager.openUrl(url, newTab = true)
+                                    controlsVisible = false
+                                },
+                                onAddBookmark = { url, title ->
+                                    scope.launch {
+                                        val added = browserRepo.toggleBookmark(url, title)
+                                        hint.show(if (added) "已添加到书签" else "已取消书签")
+                                    }
+                                },
+                                onDownloadLink = { url ->
+                                    extensionHooks.onDownloadStart(
+                                        url = url,
+                                        userAgent = tabManager.activeWebView?.settings?.userAgentString.orEmpty(),
+                                        contentDisposition = "",
+                                        mimetype = "",
+                                        contentLength = -1L,
+                                    )
+                                },
+                                onOpenInPhone = { extensionHooks.onOpenCompanion(activeTab) },
+                                fallbackPageUrl = if (activeTab.isHome || activeTab.isLocalHtml) "" else activeTab.url,
+                                fallbackPageTitle = if (activeTab.isHome) "" else activeTab.title,
+                                onCopied = { hint.show("已复制链接地址") },
+                            )
+
                             TvHintHost(
                                 state = hint,
                                 modifier = Modifier
@@ -553,6 +894,7 @@ class BrowserActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        if (::browserKeyRouter.isInitialized) browserKeyRouter.reset()
         if (::tabManager.isInitialized) tabManager.onActivityPause()
         super.onPause()
     }
@@ -569,26 +911,39 @@ class BrowserActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
-        if (::tabManager.isInitialized &&
-            !controlsVisible &&
-            !toolsDialogOpen &&
-            tabManager.customFullscreenView.value == null &&
-            !tabManager.currentActiveTab().isHome
-        ) {
-            if (isMenuToggleKey(event.keyCode)) {
-                if (event.action == AndroidKeyEvent.ACTION_DOWN) return true
-                if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
-                    tabManager.updateActiveTabThumbnail()
-                    controlsVisible = true
+        if (::tabManager.isInitialized && ::browserKeyRouter.isInitialized) {
+            val isWebStageActive =
+                !controlsVisible &&
+                    !hasOpenModalDialog() &&
+                    tabManager.customFullscreenView.value == null &&
+                    !tabManager.currentActiveTab().isHome
+
+            if (isWebStageActive) {
+                if (isMenuToggleKey(event.keyCode)) {
+                    browserKeyRouter.reset()
+                    if (event.action == AndroidKeyEvent.ACTION_DOWN) return true
+                    if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
+                        tabManager.updateActiveTabThumbnail()
+                        controlsVisible = true
+                        return true
+                    }
+                }
+                if (extensionHooks.onDispatchWebViewKeyEvent(event)) {
                     return true
                 }
-            }
-            if (extensionHooks.onDispatchWebViewKeyEvent(event)) {
-                return true
+            } else {
+                browserKeyRouter.reset()
             }
         }
         return super.dispatchKeyEvent(event)
     }
+
+    private fun hasOpenModalDialog(): Boolean =
+        toolsDialogOpen ||
+            bookmarksDialogOpen ||
+            historyDialogOpen ||
+            siteSettingsDialogOpen ||
+            linkContextTarget != null
 
     private fun handleBrowserIntent(intent: Intent?, isNewIntent: Boolean) {
         if (intent == null) return
@@ -796,4 +1151,58 @@ private fun CustomFullscreenVideoOverlay(
         },
         modifier = modifier,
     )
+}
+
+@Composable
+private fun BlockedPopupBanner(
+    notice: BlockedPopupNotice,
+    actionsInteractive: Boolean,
+    onAllowOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val host = remember(notice.url) { extractDomainHost(notice.url).ifBlank { notice.url } }
+    Row(
+        modifier = modifier
+            .widthIn(max = 680.dp)
+            .tvLiquidGlass(TvPillShape, tint = TvColors.GlassOverlay, elevationShadow = true)
+            .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+    ) {
+        Icon(
+            imageVector = TvIcons.Shield,
+            contentDescription = null,
+            tint = TvColors.Accent,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = if (actionsInteractive) {
+                "已拦截弹窗：$host"
+            } else {
+                "已拦截弹窗：$host · 按菜单键可放行"
+            },
+            color = TvColors.TextPrimary,
+            style = TvType.label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (actionsInteractive) {
+            TvActionButton(
+                icon = null,
+                label = "仍要打开",
+                onClick = onAllowOpen,
+                tone = TvActionTone.Primary,
+                compact = true,
+            )
+            TvActionButton(
+                icon = null,
+                label = "忽略",
+                onClick = onDismiss,
+                tone = TvActionTone.Neutral,
+                compact = true,
+            )
+        }
+    }
 }
