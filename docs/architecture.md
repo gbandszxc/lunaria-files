@@ -18,27 +18,20 @@
 
 ## 架构总览
 
-Lunaria Files 使用 Jetpack Compose 构建界面，并按职责拆分为四个 Activity。文件浏览和媒体预览状态由 `MainViewModel` 集中管理，连接与设置页面直接依赖各自的 Repository：
+Lunaria Files 使用 Jetpack Compose 构建界面，按职责拆分为主进程各页面与独立 `:browser` 浏览进程。文件浏览和媒体预览状态由 `MainViewModel` 集中管理，浏览器核心舞台运行于 `:browser`（`BrowserActivity`），并通过 `LocalHtmlProxyServer`、显式 Intent 与 `BrowserDownloadService` / `WebVideoPlayerActivity` / `WebReaderActivity` 安全衔接主进程能力：
 
 ```text
-Application
-├── MainActivity
-│   └── MainViewModel
-│       ├── LocalFileSource / SmbFileSource
-│       ├── ThumbnailRepository / PreviewMetadataRepository
-│       └── Room Repository
-├── FileOpenHistoryActivity
-│   └── FileOpenHistoryRepository
-├── ConnectionManagementActivity
-│   └── SmbConnectionRepository
-└── SettingsActivity
-    ├── DisplaySettingsRepository
-    ├── PlaybackSettingsRepository
-    ├── TextSettingsRepository
-    ├── ImageSettingsRepository
-    ├── ShortcutSettingsRepository
-    ├── FileOpenHistoryRepository
-    └── CacheRepository
+Application (LunariaApplication：:browser 独立 WebView 数据目录后缀 "browser")
+├── 主进程
+│   ├── MainActivity -> MainViewModel (LocalFileSource / SmbFileSource / Thumbnails / Room)
+│   ├── FileOpenHistoryActivity -> FileOpenHistoryRepository
+│   ├── ConnectionManagementActivity -> SmbConnectionRepository (Keystore AES-GCM)
+│   ├── SettingsActivity -> Display / Playback / Text / Image / Shortcut / Plugin / Cache Repositories
+│   ├── WebVideoPlayerActivity -> Media3 ExoPlayer 原生硬解接管网页视频流
+│   ├── WebReaderActivity -> ReaderController + TextPreview 双页小说模式净化阅读
+│   └── BrowserDownloadService -> LocalFileSource / SmbFileSource 下载与广播同步
+└── :browser 独立渲染进程
+    └── BrowserActivity -> BrowserTabManager / OpticalCursorController / AdBlockEngine / LanCompanionServer / WebVideoSniffer / WebReadabilityExtractor
 ```
 
 - **data 层**：文件源抽象、数据模型、本地/SMB 访问实现。
@@ -64,8 +57,9 @@ Application
 | `audio_queue` / `audio_resume` | 单一来源的有序播放队列与当前曲目快照，包含播放进度、模式及文件版本 |
 | `document_reading` | 单文件阅读位置、手动展示模式、编码与代码语言。以来源和路径为主键，按大小与修改时间校验版本 |
 | `recycled_files` | 本机回收站的文件标识、原路径、目录标记和删除时间 |
-| `plugins` / `plugin_options` | 插件安装、启停与独立的键值设置。版本 4 → 5 自动建表，首次打开时内置动画弹幕默认停用。移除会在同一事务中级联清除设置，重新添加从默认值开始。 |
+| `plugins` / `plugin_options` | 插件安装、启停与独立的键值设置。版本 4 → 5 自动建表，首次打开时内置动画弹幕与内置网页浏览器（`builtin.browser`）均默认停用。移除会在同一事务中级联清除设置，重新添加从默认值开始。 |
 | `danmaku_github_sessions` | 动画弹幕使用的 GitHub 数字用户 ID、登录名、首次签发的到期时间和经 Android Keystore 加密的 Lunaria 会话令牌。移除插件会级联清除会话。 |
+| `web_bookmarks` / `web_history` / `web_site_preferences` | 网页浏览器的书签（URL 主键与排序字段）、最多保留 500 条的网络浏览历史（记录访问时间与累计次数，自动剔除空白主页与 `127.0.0.1`/`localhost` 本地 HTML 代理地址），以及按域名（`host`）保存的独立导航模式、UA、页面缩放与广告拦截覆写设置。 |
 
 
 - 版本 2 自动迁移至版本 3，新增打开历史表。进入图片、音频、视频预览或成功读取文本时记录一次，预览内切换文件同样记录。设置可清空全部历史，不影响文件或独立保存的续播位置。
@@ -77,8 +71,9 @@ Application
 - 首次进入目录使用单页、左起、首图独立。`ImageReadingRepository` 串行处理同一会话里的快速切换与重新打开。删除 SMB 连接的事务同步删除该来源的目录偏好，延迟保存任务在写入前重新校验来源。
 - 版本 10 自动迁移至版本 11。通过 `DocumentReadingEntity`、`DocumentReadingDao` 与 `ReadingRepository` 按文件保存小说的单双页与纸色，旧记录默认为双页、豆绿。旧版打开文件便写入整套排版值，迁移只更新完全匹配旧默认的记录，保留自定义排版、编码、展示方式与阅读位置。
 - 版本 11 自动迁移至版本 12（`MoveReadingPreferencesToGlobal`），将小说字号/间距/宽度/纸色/双页、代码自动换行和纯文本行号从单文件表 `document_reading` 迁出，`document_reading` 仅保留单文件阅读位置与手动模式/编码/语言。全局文本显示设置改由 `TextSettingsRepository` 复用 `AppPreferenceEntity` 和 `AppPreferenceDao` 按前缀 `text_reading_novel_`、`text_reading_code_`、`text_reading_plain_` 保存（小说默认 `20sp`，代码与纯文本默认独立可调 `17sp`），支持单模式或全部事务重置，并通过 `ReaderController` 在「设置 → 文本设置」与阅读页右上角各模式设置弹窗间实时同步。
+- 版本 12 自动迁移至版本 13，新增 `web_bookmarks`、`web_history` 与 `web_site_preferences` 三张浏览器持久化表，并在 `AppDatabaseProvider` 启用 `enableMultiInstanceInvalidation()` 以支持主进程与 `:browser` 进程间的 Room 响应式失效同步；`WebBrowserRepository` 同时管理 `builtin.browser` 的显式入口开关（`show_top_bar_entry`、`show_launcher_icon`）、默认交互/UA/缩放/搜索引擎/广告拦截/视频嗅探偏好与 `download_directory`（本机或已保存 SMB 目录）。删除 SMB 连接的同一数据库事务同步检查并清理 `builtin.browser` 指向该连接的 `download_directory`；`:browser` 进程严格禁止访问 `SmbConnectionRepository` 与 Android Keystore，仅主进程可读取 SMB 凭据。
 - 由 `ReadingRepository` 保存文本块或电子书资源标识及块内字符位置，换字号和切模式后重新排版。文件版本改变时从头读取并恢复自动识别。文本块标识还包含恢复该块所需的字节范围、行号与词法状态，重新打开长篇先读取命中块。目录索引与页面内容可随时重建，不写入业务表。
-- 删除 SMB 连接时，连接、最近目录、焦点锚点、打开历史、视频播放位置、音频歌单中的关联曲目、音频历史和队列快照、图片目录偏好、文档阅读记录、指向该连接的截图保存位置在同一 SQLite 事务中删除。写回文档进度会在同一事务内核对来源，避免已退出的阅读任务恢复已删除连接的状态。
+- 删除 SMB 连接时，连接、最近目录、焦点锚点、打开历史、视频播放位置、音频歌单中的关联曲目、音频历史和队列快照、图片目录偏好、文档阅读记录、指向该连接的截图保存位置及网页浏览器下载目录在同一 SQLite 事务中删除或清理。写回文档进度会在同一事务内核对来源，避免已退出的阅读任务恢复已删除连接的状态。
 - 首次切换到 SQLite 不迁移旧 DataStore；旧文件保留但不再读取，新数据库使用默认设置和空连接列表。
 - 视频解码模式由 `PlaybackSettingsRepository` 读写。缺失或未知值与 `smart` 默认采用智能硬解+，已有 `hardware` 和 `software` 偏好保持不变。启动快照与设置共用解析逻辑，复用 `AppPreferenceEntity` 与 `AppPreferenceDao`，无需迁移。
 - 记忆播放位置开关同样由 `PlaybackSettingsRepository` 管理，默认开启。关闭期间从头播放并停止保存进度，重新开启可继续使用关闭之前的记忆位置。
@@ -113,6 +108,16 @@ Application
 下载中途退出应用留下的临时文件，会在下次写入弹幕缓存时回收。手动清理会立即移除缓存。正在下载的剧集仍可完成本次播放，结果不会重新写回已清空的缓存。
 
 内置预设采用云视听小电视 1.9.0 设置页的本地回退值，不透明度 100%、显示区域 25%、字号倍率 1、速度基准 7。官方 TV 端支持远程覆盖这些值。本应用在 1080p 将普通文字映射到约 44 px，按画面高度缩放，默认 7 秒横跨一屏。[哔哩哔哩官方 TV 客户端](https://app.bilibili.com/)
+
+### 内置网页浏览器（:browser）
+
+内置网页浏览器插件（`builtin.browser`）默认停用，启用后主页顶栏「浏览器」入口与 TV 桌面 `.LunariaBrowserLauncher` `<activity-alias>` 仍保持默认关闭，仅在浏览或阅读 `.html / .htm / .xhtml` 文件时按需触发，亦可在插件设置内手动开启独立入口。
+
+- **多进程沙盒与硬件加速**：`LunariaApplication` 为 `:browser` 进程调用 `WebView.setDataDirectorySuffix("browser")` 隔离 Chromium 存储目录与崩溃面；主进程严禁初始化 WebView。`BrowserTabManager` 根据设备 `memoryClass` 维持 1~2 个活跃硬件加速 WebView（`LAYER_TYPE_HARDWARE`）的 LRU 池，休眠标签自动保存缩略图与滚动/后退状态 Bundle 并销毁释放内存。
+- **本地/NAS HTML 代理沙盒**：主进程按需启动 `LocalHtmlProxyServer`（绑定 `127.0.0.1` 随机端口与 128-bit 会话令牌，严格校验规范路径防止目录穿越），将单页 HTML 及其同目录/子目录下的相对 CSS、JS、图片与媒体资源以只读 HTTP 回环流暴露给 `:browser` 进程，避免暴露 `SmbFileSource` 与 Keystore 凭据。
+- **WebView 内核诊断与升级**：`WebViewManager` 检查当前系统 WebView 实现包名、Chromium 主版本、设备 ABI、签名 SHA-256 摘要与 `AndroidX WebKit` 特性支持；支持从本机、SMB 共享或手机扫码上传 `.apk / .apks / .apkm / .xapk` 校验 ABI 与签名后调用 `PackageInstaller` 安装或跳转系统切换页，支持跨进程清理缓存与站点数据（保留书签/历史/站点偏好）。
+- **大屏交互、拦截与扫码协作**：`OpticalCursorController` + `BrowserKeyRouter` 实现零重组 60fps 光学磁吸光标、焦点跳跃与滚屏阅读三态；`AdBlockEngine` 基于 DNS 标签后缀查表静默丢弃常见广告请求并守卫非用户手势弹窗及 `intent://` 等外部协议。`LanCompanionServer` 以纯 JVM `ServerSocket` 提供零外网 HTTP + RFC 6455 WebSocket 协作服务与单文件移动端页（支持推送网址、直输文本、60fps 无线触控板、遥控按键与上传安装包）。
+- **跨进程原生能力接管**：`WebVideoSniffer` 与 DOM 探针捕获 HLS/DASH/MP4 视频流后交由主进程 `WebVideoPlayerActivity`（Media3 硬件解码）接管；`WebReadabilityExtractor` 使用 `jsoup` 提取正文并写入 `cacheDir/web-reader` 临时纯文本移交主进程 `WebReaderActivity`（复用双页小说排版与字体设置且不污染历史记录）；下载请求经 `BrowserDownloadConfirmDialog` 后交由主进程 `BrowserDownloadService` 写入本机或 SMB 目录，并在 `MainActivity` 一键定位或安装。
 
 内置视频插件在 `PluginDescriptor.openVideo` 注册工厂。播放器为每个已启用插件和当前文件创建一个 `VideoPluginSession`，从会话取得工具栏按钮、播放叠层和操作弹窗。切换文件或停用插件时释放对应会话。内置插件也可以通过 `settingsContent` 提供设置项，共用插件 Repository 持久化。
 
@@ -377,6 +382,7 @@ app/src/main/java/com/github/gbandszxc/lunariafiles/
 - 视频：本地/SMB 流式播放、自动匹配同名字幕、手动选择 ASS/SSA/SRT、内封 ASS/SSA 特效、倍速、进度控制与六种画面模式；缩略图通过范围读取取帧。
 - 文本按范围读取并自动选择纯文本、小说或代码，可手动切换、调整排版并恢复阅读进度。
 - 音频可在浏览、看图和阅读时继续播放，支持系统控制、队列恢复、歌单、独立历史、全屏封面、全屏歌词与睡眠定时。
+- 内置网页浏览器（`:browser` 独立进程）：支持本地/SMB HTML 真实渲染、WebView 内核诊断与升级、光学磁吸光标与三态遥控导航、广告与恶意弹窗拦截、书签/历史/分站点设置、纯局域网扫码协作与传包、视频流原生硬解接管、网页正文双栏净化阅读以及本机/NAS 下载定位闭环。
 
 ## 路线图
 

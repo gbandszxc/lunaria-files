@@ -1171,8 +1171,12 @@ private val thirdPartyCredits = listOf(
         "https://lucide.dev/license",
     ),
     ThirdPartyCredit(
-        "AndroidX", "Android Jetpack · Compose、Room、Media3 与 ExifInterface · Apache 2.0",
+        "AndroidX", "Android Jetpack · Compose、Room、Media3、WebKit 与 ExifInterface · Apache 2.0",
         "https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt",
+    ),
+    ThirdPartyCredit(
+        "ZXing", "Sean Owen 与贡献者 · 局域网协同二维码编码 · Apache 2.0",
+        "https://github.com/zxing/zxing/blob/master/LICENSE",
     ),
     ThirdPartyCredit(
         "Media3 FFmpeg 音频扩展", "Jellyfin、AndroidX 与 FFmpeg 贡献者 · 音频软解 · GPL 3.0",
