@@ -135,6 +135,39 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun upgradingV12CreatesWebBrowserTablesAndPreservesExistingData() = runBlocking {
+        helper.createDatabase(databaseName, 12).use { old ->
+            old.execSQL("INSERT INTO app_preferences (`key`, value) VALUES ('font_scale', '1.1')")
+            old.execSQL("INSERT INTO plugins (id, name, installed, enabled) VALUES ('builtin.danmaku', '动画弹幕', 1, 1)")
+            old.execSQL("INSERT INTO plugin_options (pluginId, `key`, value) VALUES ('builtin.danmaku', 'opacity', '80')")
+        }
+        helper.runMigrationsAndValidate(databaseName, 13, true).use { v13 ->
+            val tables = mutableSetOf<String>()
+            v13.query("SELECT name FROM sqlite_master WHERE type = 'table'").use { cursor ->
+                while (cursor.moveToNext()) tables += cursor.getString(0)
+            }
+            assertTrue("web_bookmarks" in tables)
+            assertTrue("web_history" in tables)
+            assertTrue("web_site_preferences" in tables)
+        }
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
+        try {
+            assertEquals("1.1", db.appPreferenceDao().observeValue("font_scale").first())
+            val plugins = PluginRepository(db)
+            assertEquals("80", plugins.options(PluginRepository.DANMAKU_ID).first()["opacity"])
+            assertFalse(plugins.observeEnabled(PluginRepository.BROWSER_ID).first())
+
+            val browserRepo = WebBrowserRepository(db)
+            assertTrue(browserRepo.toggleBookmark("https://example.com/", "示例"))
+            assertEquals(1, browserRepo.bookmarks.first().size)
+            browserRepo.recordHistory("https://example.com/", "示例", 1_000L)
+            assertEquals(1, browserRepo.history.first().single().visitCount)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun upgradingV9RetainsAudioHistoryWithoutInventingResumeOrReplacingDisplayPreferences() = runBlocking {
         helper.createDatabase(databaseName, 9).use { old ->
             old.execSQL("INSERT INTO app_preferences (`key`, value) VALUES ('font_scale', '1.1')")
@@ -164,7 +197,7 @@ class AppDatabaseMigrationTest {
         val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
         try {
             assertEquals("1.15", db.appPreferenceDao().observeValue("font_scale").first())
-            assertEquals(listOf(PluginRepository.builtin), PluginRepository(db).installed.first())
+            assertEquals(listOf(PluginRepository.builtin, PluginRepository.builtinBrowser), PluginRepository(db).installed.first())
         } finally { db.close() }
     }
 
@@ -191,7 +224,9 @@ class AppDatabaseMigrationTest {
         val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
         try {
             val plugins = PluginRepository(db)
-            assertTrue(plugins.installed.first().single().enabled)
+            val entries = plugins.installed.first()
+            assertTrue(entries.first { it.id == PluginRepository.DANMAKU_ID }.enabled)
+            assertFalse(entries.first { it.id == PluginRepository.BROWSER_ID }.enabled)
             assertEquals("70", plugins.options(PluginRepository.DANMAKU_ID).first()["opacity"])
             assertEquals(null, GitHubSessionRepository(db).access())
             val smb = SmbConnectionRepository(db, cipher).all.first().single()

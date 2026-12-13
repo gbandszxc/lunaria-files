@@ -48,6 +48,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import com.github.gbandszxc.lunariafiles.browser.BrowserActivity
+import com.github.gbandszxc.lunariafiles.browser.BrowserContracts
+import com.github.gbandszxc.lunariafiles.browser.LocalHtmlProxyServer
+import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.SourceKind
@@ -57,6 +61,7 @@ import com.github.gbandszxc.lunariafiles.data.isValidDirectoryName
 import com.github.gbandszxc.lunariafiles.data.persistence.canManageLocalFiles
 import com.github.gbandszxc.lunariafiles.domain.FileSourceImageFetcher
 import com.github.gbandszxc.lunariafiles.domain.ImageModelKeyer
+import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.playback.MusicPlaybackService
 import com.github.gbandszxc.lunariafiles.playback.canTurnScreenOff
 import com.github.gbandszxc.lunariafiles.playback.screenOffPermissionIntent
@@ -100,6 +105,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private data class PackageDownload(val name: String, val percent: Int? = null, val cancelling: Boolean = false)
@@ -224,6 +230,11 @@ class MainActivity : ComponentActivity() {
                     rememberUpdateCheck(hint, checkOnLaunch = savedInstanceState == null)
                     LaunchedEffect(Unit) { uiMessages.collect { hint.show(it) } }
                     LaunchedEffect(Unit) { viewModel.uiMessages.collect { hint.show(it) } }
+                    LaunchedEffect(Unit) {
+                        viewModel.htmlBrowserRequests.collect { media ->
+                            openMediaInWebBrowser(media)
+                        }
+                    }
                     Box(Modifier.fillMaxSize()) {
                         when (val screen = state.screen) {
                             is Screen.Browser, Screen.Network, Screen.RecycleBin -> {
@@ -259,6 +270,8 @@ class MainActivity : ComponentActivity() {
                                     clipboardCount = fileState.clipboard.size,
                                     onClipboard = { clipboardOpen = true },
                                     onCreateFolder = createFolderAction,
+                                    onOpenWebBrowser = { launchWebBrowserHome() }
+                                        .takeIf { state.browserPluginEnabled && state.browserTopBarEntryEnabled },
                                 ) { focusNavigation ->
                                     if (screen is Screen.Browser) {
                                         // 目录/来源切换时重建浏览器面板：列表滚动状态以锚点初始值重建，
@@ -292,6 +305,9 @@ class MainActivity : ComponentActivity() {
                                                 onInstallPackage = ::requestPackageInstall,
                                                 onCreateFolder = createFolderAction,
                                                 forceFocusContent = state.focusBrowserContent,
+                                                browserPluginEnabled = state.browserPluginEnabled,
+                                                onOpenAsWebPage = viewModel::openHtmlInBrowser,
+                                                onOpenAsText = viewModel::openHtmlAsText,
                                             )
                                         }
                                     } else if (screen == Screen.RecycleBin) {
@@ -323,7 +339,14 @@ class MainActivity : ComponentActivity() {
                                 onThumbnailHidden = viewModel::releaseThumbnail,
                                 onBack = viewModel::goBack,
                             )
-                            is Screen.TextPreview -> TextPreview(screen.name, state.preview, viewModel::goBack)
+                            is Screen.TextPreview -> TextPreview(
+                                name = screen.name,
+                                state = state.preview,
+                                onBack = viewModel::goBack,
+                                onOpenWebPage = if (state.browserPluginEnabled) {
+                                    { media -> lifecycleScope.launch { openMediaInWebBrowser(media) } }
+                                } else null,
+                            )
                             is Screen.AudioPreview -> MusicPage(screen, state, audioActions, hint)
                             is Screen.VideoPreview -> VideoPreview(
                                 name = screen.name,
@@ -442,7 +465,7 @@ class MainActivity : ComponentActivity() {
         }
         if (savedInstanceState == null) {
             requestMissingMediaPermissions()
-            handleMusicIntent(intent)
+            handleIncomingIntent(intent)
         }
     }
 
@@ -464,11 +487,85 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleMusicIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleMusicIntent(intent: Intent) {
-        if (intent.action == MusicPlaybackService.SHOW_PLAYER) viewModel.returnToMusic(allowRestore = false)
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            MusicPlaybackService.SHOW_PLAYER -> viewModel.returnToMusic(allowRestore = false)
+            BrowserContracts.ACTION_OPEN_HTML_AS_TEXT -> {
+                val sourceKey = intent.getStringExtra(BrowserContracts.EXTRA_SOURCE_KEY).orEmpty()
+                val filePath = intent.getStringExtra(BrowserContracts.EXTRA_FILE_PATH).orEmpty()
+                val fileName = intent.getStringExtra(BrowserContracts.EXTRA_FILE_NAME)
+                    ?: filePath.substringAfterLast('/')
+                if (sourceKey.isNotBlank() && filePath.isNotBlank()) {
+                    viewModel.openHistoryItem(sourceKey, filePath, fileName, asText = true)
+                }
+            }
+            BrowserContracts.ACTION_OPEN_DOWNLOADED_FILE -> {
+                val sourceKey = intent.getStringExtra(BrowserContracts.EXTRA_SOURCE_KEY).orEmpty()
+                val filePath = intent.getStringExtra(BrowserContracts.EXTRA_FILE_PATH).orEmpty()
+                if (sourceKey.isNotBlank() && filePath.isNotBlank()) {
+                    viewModel.openHistoryDirectory(sourceKey, filePath)
+                }
+            }
+            BrowserContracts.ACTION_INSTALL_PACKAGE_FILE -> {
+                val sourceKey = intent.getStringExtra(BrowserContracts.EXTRA_SOURCE_KEY).orEmpty()
+                val filePath = intent.getStringExtra(BrowserContracts.EXTRA_FILE_PATH).orEmpty()
+                val fileName = intent.getStringExtra(BrowserContracts.EXTRA_FILE_NAME)
+                    ?: filePath.substringAfterLast('/')
+                if (sourceKey.isNotBlank() && filePath.isNotBlank()) {
+                    lifecycleScope.launch {
+                        if (!viewModel.awaitSourceReady(sourceKey)) {
+                            uiMessages.tryEmit("文件源不存在或尚未就绪")
+                            return@launch
+                        }
+                        val kind = if (sourceKey == "local") SourceKind.Local else SourceKind.Smb
+                        requestPackageInstall(
+                            FileItem(
+                                name = fileName,
+                                handle = FileHandle(sourceKey, kind, filePath),
+                                kind = FileKind.Other,
+                                size = null,
+                                modifiedAtMillis = null,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun launchWebBrowserHome() {
+        startActivity(
+            Intent(this, BrowserActivity::class.java).apply {
+                action = BrowserContracts.ACTION_OPEN_BROWSER
+            },
+        )
+    }
+
+    private suspend fun openMediaInWebBrowser(media: StreamingMedia) {
+        try {
+            val session = withContext(Dispatchers.IO) {
+                LocalHtmlProxyServer.registerSession(media.source, media.item.handle.path)
+            }
+            startActivity(
+                Intent(this, BrowserActivity::class.java).apply {
+                    action = BrowserContracts.ACTION_OPEN_HTML_SESSION
+                    putExtra(BrowserContracts.EXTRA_URL, session.entryUrl)
+                    putExtra(BrowserContracts.EXTRA_TITLE, media.item.name)
+                    putExtra(BrowserContracts.EXTRA_SOURCE_KEY, media.item.handle.sourceKey)
+                    putExtra(BrowserContracts.EXTRA_FILE_PATH, media.item.handle.path)
+                    putExtra(BrowserContracts.EXTRA_FILE_NAME, media.item.name)
+                },
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            uiMessages.tryEmit("无法在浏览器中打开此网页文件")
+        }
     }
 
     private fun requestScreenOff() {

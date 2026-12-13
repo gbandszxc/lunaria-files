@@ -237,9 +237,13 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     val media3Version = "1.9.3"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-effect:$media3Version")
+    implementation("androidx.webkit:webkit:1.13.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     implementation("dev.jdtech.mpv:libmpv:1.1.0")
     libmpvAar("dev.jdtech.mpv:libmpv:1.1.0@aar")

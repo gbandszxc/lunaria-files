@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteException
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.gbandszxc.lunariafiles.browser.isHtmlDocument
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.domain.supportsThumbnail
 import com.github.gbandszxc.lunariafiles.data.FileKind
@@ -23,7 +24,9 @@ import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.ReadingRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.TextSettingsRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.WebBrowserRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
+import com.github.gbandszxc.lunariafiles.plugins.browser.BrowserLauncherAlias
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingRepository
@@ -64,6 +67,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -161,6 +165,8 @@ data class MainUiState(
     val shortcuts: ShortcutBindings = ShortcutBindings.Default,
     val browserEntryNonce: Int = 0,
     val focusBrowserContent: Boolean = false,
+    val browserPluginEnabled: Boolean = false,
+    val browserTopBarEntryEnabled: Boolean = false,
 )
 
 internal fun filterAndSortBrowserItems(
@@ -377,6 +383,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val textSettings = TextSettingsRepository(app)
     private val videoPositions = VideoPlaybackPositionRepository(app)
     private val imageReading = ImageReadingRepository(app)
+    private val webBrowserRepo = WebBrowserRepository(app)
     private val videoPositionMutex = Mutex()
     private val videoPositionCache = ConcurrentHashMap<String, CachedVideoPosition>()
     private val thumbnails = ThumbnailRepository(app)
@@ -407,6 +414,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 一次性 UI 提示（由 Activity 的 TvHintHost 展示），不承担业务状态。 */
     private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
+    private val _htmlBrowserRequests = MutableSharedFlow<StreamingMedia>(extraBufferCapacity = 4)
+    internal val htmlBrowserRequests: SharedFlow<StreamingMedia> = _htmlBrowserRequests.asSharedFlow()
     internal val fileManagement: FileManagement = FileManagement(
         scope = viewModelScope,
         app = app,
@@ -476,6 +485,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         imagePreloadCount = settings.imagePreloadCount,
                         shortcuts = settings.shortcuts,
                     )
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(webBrowserRepo.pluginEnabled, webBrowserRepo.options) { enabled, options ->
+                enabled to options
+            }.collectLatest { (enabled, options) ->
+                _state.update {
+                    it.copy(
+                        browserPluginEnabled = enabled,
+                        browserTopBarEntryEnabled = options.showTopBarEntry,
+                    )
+                }
+                val desiredAlias = enabled && options.showLauncherIcon
+                withContext(Dispatchers.IO) {
+                    if (BrowserLauncherAlias.isEnabled(app) != desiredAlias) {
+                        BrowserLauncherAlias.sync(app, enabled, options.showLauncherIcon)
+                    }
                 }
             }
         }
@@ -764,7 +791,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val siblingPreviewItems = previewItems(directoryItems, _state.value.browserSort, resolved)
             when (resolved.kind) {
                 FileKind.Image -> prepareImage(resolved, siblingPreviewItems)
-                FileKind.Text -> prepareText(resolved)
+                FileKind.Text -> if (!asText && resolved.isHtmlDocument() && _state.value.browserPluginEnabled) {
+                    recordFileOpen(resolved, source.title)
+                    _htmlBrowserRequests.tryEmit(StreamingMedia(source, resolved))
+                } else {
+                    prepareText(resolved)
+                }
                 FileKind.Audio -> Unit // 音频在上方保留了原浏览上下文。
                 FileKind.Video -> prepareVideo(resolved, siblingPreviewItems)
                 FileKind.Directory, FileKind.Other -> _uiMessages.tryEmit("暂不支持打开此文件类型")
@@ -906,7 +938,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 openBrowser(item.handle.sourceKey, item.handle.path)
             }
             FileKind.Image -> prepareImage(item, previewItems(_state.value.browser.items, _state.value.browserSort, item))
-            FileKind.Text -> prepareText(item)
+            FileKind.Text -> if (item.isHtmlDocument() && _state.value.browserPluginEnabled) {
+                openHtmlInBrowser(item)
+            } else {
+                prepareText(item)
+            }
             FileKind.Audio -> navigationJob = viewModelScope.launch {
                 music.open(item, _state.value.browser.items, item.handle.path)
             }
@@ -951,6 +987,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         return true
     }
+
+    fun openHtmlInBrowser(item: FileItem) {
+        navigationJob?.cancel()
+        val source = sources[item.handle.sourceKey] ?: return showError("文件源不存在")
+        viewModelScope.launch {
+            navigation.recordFocusAnchor(
+                sourceKey = item.handle.sourceKey,
+                parentPath = item.handle.path.substringBeforeLast('/', ""),
+                childPath = item.handle.path,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        }
+        recordFileOpen(item, source.title)
+        _htmlBrowserRequests.tryEmit(StreamingMedia(source, item))
+    }
+
+    fun openHtmlAsText(item: FileItem) {
+        navigationJob?.cancel()
+        viewModelScope.launch {
+            navigation.recordFocusAnchor(
+                sourceKey = item.handle.sourceKey,
+                parentPath = item.handle.path.substringBeforeLast('/', ""),
+                childPath = item.handle.path,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        }
+        prepareText(item.copy(kind = FileKind.Text))
+    }
+
+    internal suspend fun awaitSourceReady(sourceKey: String): Boolean =
+        awaitSource(sourceKey) != null
 
     fun releaseThumbnail(item: FileItem) {
         thumbnailRequests.release(thumbKey(item))

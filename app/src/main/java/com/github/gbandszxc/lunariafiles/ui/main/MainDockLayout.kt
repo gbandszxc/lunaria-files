@@ -2,7 +2,7 @@ package com.github.gbandszxc.lunariafiles.ui.main
 
 import com.github.gbandszxc.lunariafiles.plugins.PluginActions
 import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
-import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
+import com.github.gbandszxc.lunariafiles.plugins.externalEnabledPlugins
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -118,6 +118,7 @@ internal class MainFocusNavigation {
     val connections = FocusRequester()
     val music = FocusRequester()
     val history = FocusRequester()
+    val browser = FocusRequester()
     val settings = FocusRequester()
     val back = FocusRequester()
     val path = FocusRequester()
@@ -223,6 +224,7 @@ internal fun MainDockLayout(
     clipboardCount: Int = 0,
     onClipboard: (() -> Unit)? = null,
     onCreateFolder: (() -> Unit)? = null,
+    onOpenWebBrowser: (() -> Unit)? = null,
     currentPath: String = "",
     content: @Composable (MainFocusNavigation) -> Unit,
 ) {
@@ -269,6 +271,7 @@ internal fun MainDockLayout(
             onRecycle = onRecycle,
             clipboardCount = clipboardCount,
             onClipboard = onClipboard,
+            onOpenWebBrowser = onOpenWebBrowser,
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // 目录切换会重建浏览器，用独立的焦点节点接住路径栏或内容区焦点。
@@ -349,6 +352,16 @@ internal fun MainDockLayout(
                     onHistory()
                 },
             )
+            if (onOpenWebBrowser != null) {
+                TvMenuItem(
+                    icon = TvIcons.Globe,
+                    label = "网页浏览器",
+                    onClick = {
+                        showQuickActions = false
+                        onOpenWebBrowser()
+                    },
+                )
+            }
             TvMenuItem(
                 icon = TvIcons.Settings,
                 label = "设置",
@@ -384,9 +397,10 @@ private fun TopNavigationIsland(
     onRecycle: (() -> Unit)?,
     clipboardCount: Int,
     onClipboard: (() -> Unit)?,
+    onOpenWebBrowser: (() -> Unit)?,
 ) {
     val browserMode = !showNetworkHub && browserViewMode != null
-    val plugins = enabledPlugins(PluginSurface.Home)
+    val plugins = externalEnabledPlugins(PluginSurface.Home)
     val pluginFocus = remember { FocusRequester() }
     val downToPathOrContent = when {
         browserMode -> navigation.path
@@ -583,10 +597,27 @@ private fun TopNavigationIsland(
                     up = FocusRequester.Cancel
                     down = downToPathOrContent
                     left = navigation.music
-                    right = navigation.settings
+                    right = if (onOpenWebBrowser != null) navigation.browser else navigation.settings
                 }
                 .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.history) },
         )
+        if (onOpenWebBrowser != null) {
+            TvActionButton(
+                icon = TvIcons.Globe,
+                label = "浏览器",
+                labelMode = TvLabelMode.OnFocus,
+                onClick = onOpenWebBrowser,
+                modifier = Modifier
+                    .focusRequester(navigation.browser)
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        down = downToPathOrContent
+                        left = navigation.history
+                        right = navigation.settings
+                    }
+                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.browser) },
+            )
+        }
         TvActionButton(
             icon = TvIcons.Settings,
             label = "设置",
@@ -596,7 +627,7 @@ private fun TopNavigationIsland(
                 .focusProperties {
                     up = FocusRequester.Cancel
                     down = downToPathOrContent
-                    left = navigation.history
+                    left = if (onOpenWebBrowser != null) navigation.browser else navigation.history
                     right = if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus
                 }
                 .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.settings) },

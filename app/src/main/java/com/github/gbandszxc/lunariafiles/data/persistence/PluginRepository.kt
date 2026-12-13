@@ -55,6 +55,12 @@ interface PluginDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun set(option: PluginOption)
+
+    @Query("DELETE FROM plugin_options WHERE pluginId = :pluginId AND key = :key")
+    suspend fun deleteOption(pluginId: String, key: String)
+
+    @Query("DELETE FROM plugin_options WHERE pluginId = :pluginId AND key = :key AND instr(value, :prefix) = 1")
+    suspend fun deleteOptionWithPrefix(pluginId: String, key: String, prefix: String)
 }
 
 class PluginRepository internal constructor(private val db: AppDatabase) {
@@ -62,8 +68,13 @@ class PluginRepository internal constructor(private val db: AppDatabase) {
     private val dao = db.pluginDao()
 
     val installed = dao.observeAll().map { rows ->
-        val entries = if (rows.any { it.id == DANMAKU_ID }) rows else rows + builtin
-        entries.filter { it.installed }
+        val existingIds = rows.mapTo(HashSet(rows.size)) { it.id }
+        val missingBuiltins = builtins.filter { it.id !in existingIds }
+        (rows + missingBuiltins).filter { it.installed }
+    }
+
+    fun observeEnabled(id: String): Flow<Boolean> = installed.map { entries ->
+        entries.any { it.id == id && it.enabled }
     }
 
     fun options(id: String) = dao.options(id).map { rows -> rows.associate { it.key to it.value } }
@@ -74,23 +85,32 @@ class PluginRepository internal constructor(private val db: AppDatabase) {
     }
 
     suspend fun enable(id: String, enabled: Boolean) = db.withTransaction {
-        if (id == DANMAKU_ID) dao.add(builtin)
+        builtinFor(id)?.let { dao.add(it) }
         dao.enable(id, enabled)
     }
 
     suspend fun remove(id: String) = db.withTransaction {
         dao.remove(id)
         // 记录用户移除了预装插件，重启后仍可从目录重新添加。
-        if (id == DANMAKU_ID) dao.add(builtin.copy(installed = false))
+        builtinFor(id)?.let { dao.add(it.copy(installed = false)) }
     }
 
     suspend fun setOption(id: String, key: String, value: String) = db.withTransaction {
-        if (id == DANMAKU_ID) dao.add(builtin)
+        builtinFor(id)?.let { dao.add(it) }
         if (dao.installed(id)) dao.set(PluginOption(id, key, value))
     }
 
+    suspend fun clearOption(id: String, key: String) = db.withTransaction {
+        dao.deleteOption(id, key)
+    }
+
+    private fun builtinFor(id: String): PluginEntry? = builtins.firstOrNull { it.id == id }
+
     companion object {
         const val DANMAKU_ID = "builtin.danmaku"
+        const val BROWSER_ID = "builtin.browser"
         val builtin = PluginEntry(DANMAKU_ID, "动画弹幕")
+        val builtinBrowser = PluginEntry(BROWSER_ID, "网页浏览器")
+        val builtins = listOf(builtin, builtinBrowser)
     }
 }

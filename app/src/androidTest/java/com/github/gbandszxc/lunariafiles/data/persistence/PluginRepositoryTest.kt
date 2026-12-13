@@ -13,17 +13,29 @@ class PluginRepositoryTest {
         try {
             val repo = PluginRepository(db)
             val id = PluginRepository.DANMAKU_ID
-            assertFalse(repo.installed.first().single().enabled)
+            val initial = repo.installed.first()
+            assertEquals(listOf(PluginRepository.builtin, PluginRepository.builtinBrowser), initial)
+            assertTrue(initial.none { it.enabled })
+
             repo.enable(id, true)
             repo.setOption(id, "speed", "150")
+            repo.enable(PluginRepository.BROWSER_ID, true)
+            repo.setOption(PluginRepository.BROWSER_ID, "nav_mode", "focus")
             repo.add("ext", "扩展")
             repo.enable("ext", true)
             repo.setOption("ext", "enabledEffect", "yes")
             repo.remove(id)
+
             val reopened = PluginRepository(db)
             reopened.enable(id, true)
             reopened.setOption(id, "speed", "200")
-            assertEquals(listOf("ext"), reopened.installed.first().map { it.id })
+            assertEquals(
+                listOf("ext", PluginRepository.BROWSER_ID),
+                reopened.installed.first().map { it.id },
+            )
+            assertTrue(reopened.installed.first().first { it.id == PluginRepository.BROWSER_ID }.enabled)
+            assertEquals("focus", reopened.options(PluginRepository.BROWSER_ID).first()["nav_mode"])
+
             reopened.add(id, "动画弹幕")
             assertFalse(reopened.installed.first().single { it.id == id }.enabled)
             assertTrue(reopened.options(id).first().isEmpty())

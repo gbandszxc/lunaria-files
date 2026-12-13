@@ -104,6 +104,7 @@ internal fun ScreenshotDirectoryDialog(
     hasLocalAccess: Boolean? = null,
     listDirectories: (suspend (ScreenshotDirectory, SmbConnectionInfo?) -> List<FileItem>)? = null,
     createDirectory: (suspend (ScreenshotDirectory, SmbConnectionInfo?, String) -> String)? = null,
+    title: String = "选择截图保存位置",
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -410,7 +411,7 @@ internal fun ScreenshotDirectoryDialog(
 
     TvDialog(
         visible = true,
-        title = "选择截图保存位置",
+        title = title,
         icon = TvIcons.Folder,
         width = 660.dp,
         onDismissRequest = {

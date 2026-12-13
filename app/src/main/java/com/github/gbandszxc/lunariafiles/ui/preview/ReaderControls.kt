@@ -25,11 +25,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.github.gbandszxc.lunariafiles.browser.isHtmlDocument
 import com.github.gbandszxc.lunariafiles.data.CodeLanguage
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
+import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.plugins.PluginActions
 import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
-import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
+import com.github.gbandszxc.lunariafiles.plugins.externalEnabledPlugins
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
@@ -54,6 +56,7 @@ internal class ReaderFocus(mode: ReadingMode) {
     val lineNumbers = FocusRequester()
     val settings = FocusRequester()
     val encoding = FocusRequester()
+    val webRender = FocusRequester()
     val info = FocusRequester()
     val plugins = FocusRequester()
     val previous = FocusRequester()
@@ -88,6 +91,7 @@ internal fun ReaderControls(
     onNext: () -> Unit,
     open: (ReaderDialog) -> Unit,
     onBack: () -> Unit,
+    onOpenWebPage: ((StreamingMedia) -> Unit)? = null,
 ) {
     val hasPrevious = spread.previous != null
     val hasNext = spread.next != null
@@ -96,7 +100,7 @@ internal fun ReaderControls(
     val status = reader.status(canPan, panning)
     Column(Modifier.fillMaxSize().testTag("reader-controls")) {
         Box(Modifier.fillMaxWidth().padding(horizontal = TvSpacing.xl, vertical = TvSpacing.md)) {
-            ReaderToolbar(name, reader, controller, focus, down, canPan, panning, onPan, open, onBack)
+            ReaderToolbar(name, reader, controller, focus, down, canPan, panning, onPan, open, onBack, onOpenWebPage)
         }
         Spacer(Modifier.weight(1f))
         Row(
@@ -205,8 +209,9 @@ private fun ReaderToolbar(
     onPan: () -> Unit,
     open: (ReaderDialog) -> Unit,
     onBack: () -> Unit,
+    onOpenWebPage: ((StreamingMedia) -> Unit)? = null,
 ) {
-    val plugins = enabledPlugins(PluginSurface.Text)
+    val plugins = externalEnabledPlugins(PluginSurface.Text)
     val options = reader.options
     val settings = reader.settings
     val actions = buildList {
@@ -276,6 +281,9 @@ private fun ReaderToolbar(
             }
         }
         if (controller.supportsEncoding) add(ReaderAction(focus.encoding, TvIcons.Keyboard, "编码") { open(ReaderDialog.Encoding) })
+        if (onOpenWebPage != null && controller.media.item.isHtmlDocument()) {
+            add(ReaderAction(focus.webRender, TvIcons.Globe, "网页渲染") { onOpenWebPage(controller.media) })
+        }
     }
     fun item(target: FocusRequester, left: FocusRequester, right: FocusRequester) =
         Modifier.focusRequester(target).focusProperties {

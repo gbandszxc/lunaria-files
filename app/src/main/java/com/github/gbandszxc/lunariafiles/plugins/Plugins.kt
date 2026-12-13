@@ -25,6 +25,7 @@ import androidx.media3.common.Player
 import com.github.gbandszxc.lunariafiles.data.persistence.PluginRepository
 import com.github.gbandszxc.lunariafiles.plugins.danmaku.DanmakuSession
 import com.github.gbandszxc.lunariafiles.plugins.danmaku.DanmakuSettings
+import com.github.gbandszxc.lunariafiles.plugins.browser.BrowserPluginSettingsScreen
 import com.github.gbandszxc.lunariafiles.ui.components.*
 import com.github.gbandszxc.lunariafiles.ui.preview.VideoScreenshotToastState
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
@@ -51,6 +52,7 @@ internal data class PluginDescriptor(
     val surfaces: Set<PluginSurface>,
     val hasSettings: Boolean,
     val readsFile: Boolean = false,
+    val builtin: Boolean = false,
     val openVideo: ((StreamingMedia) -> VideoPluginSession)? = null,
     val settingsContent: (@Composable (
         values: Map<String, String>,
@@ -63,14 +65,22 @@ internal data class PluginDescriptor(
 private const val ACTION = "com.github.gbandszxc.lunariafiles.PLUGIN_V1"
 internal val danmakuPlugin = PluginDescriptor(
     PluginRepository.DANMAKU_ID, PluginRepository.builtin.name, setOf(PluginSurface.Video), true,
+    builtin = true,
     openVideo = ::DanmakuSession,
     settingsContent = { values, modifier, general, save -> DanmakuSettings(values, modifier, general, save) },
 )
+internal val browserPlugin = PluginDescriptor(
+    PluginRepository.BROWSER_ID, PluginRepository.builtinBrowser.name, setOf(PluginSurface.Home, PluginSurface.Text), true,
+    builtin = true,
+    settingsContent = { values, modifier, general, save -> BrowserPluginSettingsScreen(values, modifier, general, save) },
+)
+private val builtinPlugins = listOf(danmakuPlugin, browserPlugin)
+private val builtinPluginIds = builtinPlugins.mapTo(HashSet()) { it.id }
 
 @Suppress("DEPRECATION")
 internal fun discoverPlugins(context: Context): List<PluginDescriptor> {
     val pm = context.packageManager
-    return listOf(danmakuPlugin) + pm.queryIntentActivities(Intent(ACTION), PackageManager.GET_META_DATA)
+    return builtinPlugins + pm.queryIntentActivities(Intent(ACTION), PackageManager.GET_META_DATA)
         .mapNotNull { result ->
             val info = result.activityInfo
             if (!info.exported || info.packageName == context.packageName) return@mapNotNull null
@@ -94,7 +104,7 @@ internal fun rememberPluginCatalog(): List<PluginDescriptor> {
         generation++
         onPauseOrDispose { }
     }
-    val available by produceState(listOf(danmakuPlugin), context, generation) {
+    val available by produceState(builtinPlugins, context, generation) {
         value = withContext(Dispatchers.IO) { discoverPlugins(context) }
     }
     return available
@@ -113,8 +123,8 @@ internal fun enabledPlugins(surface: PluginSurface): List<PluginDescriptor> {
         installed.asSequence().filter { it.enabled }.map { it.id }.toSet()
     }
     if (enabledIds.isEmpty()) return emptyList()
-    val available = if (enabledIds.size == 1 && danmakuPlugin.id in enabledIds) {
-        listOf(danmakuPlugin)
+    val available = if (enabledIds.all { it in builtinPluginIds }) {
+        builtinPlugins
     } else {
         rememberPluginCatalog()
     }
@@ -122,6 +132,10 @@ internal fun enabledPlugins(surface: PluginSurface): List<PluginDescriptor> {
         available.filter { plugin -> surface in plugin.surfaces && plugin.id in enabledIds }
     }
 }
+
+@Composable
+internal fun externalEnabledPlugins(surface: PluginSurface): List<PluginDescriptor> =
+    enabledPlugins(surface).filterNot { it.builtin }
 
 internal fun launchPlugin(
     context: Context, plugin: PluginDescriptor, surface: String, name: String, path: String,
@@ -146,7 +160,8 @@ internal fun PluginActions(
     plugins: List<PluginDescriptor>, surface: PluginSurface,
     name: String = "", path: String = "", modifier: Modifier = Modifier, media: StreamingMedia? = null,
 ) {
-    if (plugins.isEmpty()) return
+    val external = plugins.filterNot { it.builtin }
+    if (external.isEmpty()) return
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val grant = remember { mutableStateOf<Uri?>(null) }
@@ -166,7 +181,7 @@ internal fun PluginActions(
     fun close() { open = false; failed = false }
     TvDialog(true, ::close, "扩展", icon = TvIcons.Grid, content = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            plugins.forEachIndexed { index, plugin ->
+            external.forEachIndexed { index, plugin ->
                 TvMenuItem(icon = TvIcons.Link, label = plugin.name, modifier = Modifier.fillMaxWidth(),
                     focusRequester = first.takeIf { index == 0 }, onClick = {
                         release()

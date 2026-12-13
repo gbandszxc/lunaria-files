@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
+import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvChip
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
@@ -82,7 +83,12 @@ private fun rememberReaderFrame(controller: ReaderController): ReaderFrame {
 }
 
 @Composable
-fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
+fun TextPreview(
+    name: String,
+    state: PreviewState,
+    onBack: () -> Unit,
+    onOpenWebPage: ((StreamingMedia) -> Unit)? = null,
+) {
     val controller = state.reader ?: return
     key(controller) {
         val frame = rememberReaderFrame(controller)
@@ -115,6 +121,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
                 else -> ReaderViewport(
                     name, reader, controller, frame.content, controls, dialog != null,
                     showControls = { controls = it }, open = { dialog = it }, onBack = onBack,
+                    onOpenWebPage = onOpenWebPage,
                 )
             }
         }
@@ -135,6 +142,7 @@ private fun ReaderViewport(
     showControls: (Boolean) -> Unit,
     open: (ReaderDialog) -> Unit,
     onBack: () -> Unit,
+    onOpenWebPage: ((StreamingMedia) -> Unit)? = null,
 ) {
     val shortcuts = LocalAppShortcuts.current
     val density = LocalDensity.current
@@ -248,6 +256,7 @@ private fun ReaderViewport(
                 name, reader, controller, spread, novelProgress, focus, busy, panning,
                 onPan = { togglePan() },
                 onPrevious = { previous() }, onNext = { next() }, open = open, onBack = onBack,
+                onOpenWebPage = onOpenWebPage,
             )
         }
     }

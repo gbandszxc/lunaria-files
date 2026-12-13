@@ -136,8 +136,11 @@ interface BrowserNavigationDao {
         AudioPlaylist::class, PlaylistTrack::class, AudioHistoryEntry::class, AudioResume::class, AudioQueueEntry::class,
         ImageReadingEntity::class,
         DocumentReadingEntity::class,
+        WebBookmarkEntity::class,
+        WebHistoryEntity::class,
+        WebSitePreferenceEntity::class,
     ],
-    version = 12,
+    version = 13,
     autoMigrations = [
         AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
@@ -147,6 +150,7 @@ interface BrowserNavigationDao {
         AutoMigration(from = 9, to = 10, spec = AppDatabase.ImportAudioHistory::class),
         AutoMigration(from = 10, to = 11, spec = AppDatabase.UpdateNovelDefaults::class),
         AutoMigration(from = 11, to = 12, spec = AppDatabase.MoveReadingPreferencesToGlobal::class),
+        AutoMigration(from = 12, to = 13),
     ],
     exportSchema = true,
 )
@@ -207,6 +211,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun audioLibraryDao(): AudioLibraryDao
     abstract fun imageReadingDao(): ImageReadingDao
     abstract fun documentReadingDao(): DocumentReadingDao
+    abstract fun webBrowserDao(): WebBrowserDao
 }
 
 object AppDatabaseProvider {
@@ -216,6 +221,7 @@ object AppDatabaseProvider {
         instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "lunaria_files.db")
             .addMigrations(MIGRATION_1_2)
             .addCallback(SmbCredentialMigrationCleanup)
+            .enableMultiInstanceInvalidation()
             .build()
             .also { instance = it }
     }
@@ -256,6 +262,11 @@ class SmbConnectionRepository internal constructor(
             database.imageReadingDao().deleteForSource("smb:$id")
             database.documentReadingDao().deleteForSource("smb:$id")
             database.appPreferenceDao().delete(PlaybackSettingsRepository.SCREENSHOT_DIRECTORY_KEY, "smb:$id/")
+            database.pluginDao().deleteOptionWithPrefix(
+                PluginRepository.BROWSER_ID,
+                WebBrowserRepository.DOWNLOAD_DIRECTORY_KEY,
+                "smb:$id/",
+            )
         }
     }
 }

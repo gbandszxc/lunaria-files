@@ -29,7 +29,7 @@ import com.github.gbandszxc.lunariafiles.domain.ImageSpread
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.plugins.PluginActions
 import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
-import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
+import com.github.gbandszxc.lunariafiles.plugins.externalEnabledPlugins
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvChip
 import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
@@ -60,7 +60,7 @@ internal fun ImageToolbar(
     val pairing = remember { FocusRequester() }
     val info = remember { FocusRequester() }
     val pluginFocus = remember { FocusRequester() }
-    val plugins = enabledPlugins(PluginSurface.Image)
+    val plugins = externalEnabledPlugins(PluginSurface.Image)
     var showPairing by remember { mutableStateOf(false) }
     val beforePlugin = if (options.doublePage) pairing else modeFocus
     val afterTool = if (plugins.isNotEmpty()) pluginFocus else info

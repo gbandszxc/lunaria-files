@@ -15,14 +15,17 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.gbandszxc.lunariafiles.data.persistence.BrowserPluginOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.PluginRepository
 import com.github.gbandszxc.lunariafiles.plugins.*
+import com.github.gbandszxc.lunariafiles.plugins.browser.BrowserLauncherAlias
 import com.github.gbandszxc.lunariafiles.ui.components.*
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
@@ -114,7 +117,20 @@ internal fun ColumnScope.PluginSettingsContent(
                     val enablePlugin: @Composable () -> Unit = {
                         SettingsRow(TvIcons.Grid, "启用插件", detail?.let(::pluginDescription) ?: "设备上的扩展应用已移除",
                             firstRow, checked = entry.enabled,
-                            enabled = detail != null || entry.enabled, onClick = { change { repo.enable(entry.id, !entry.enabled) } })
+                            enabled = detail != null || entry.enabled, onClick = {
+                                val nextEnabled = !entry.enabled
+                                change {
+                                    repo.enable(entry.id, nextEnabled)
+                                    if (entry.id == PluginRepository.BROWSER_ID) {
+                                        if (nextEnabled) {
+                                            val opts = BrowserPluginOptions.fromMap(repo.options(PluginRepository.BROWSER_ID).first())
+                                            BrowserLauncherAlias.sync(context, pluginEnabled = true, showLauncherIcon = opts.showLauncherIcon)
+                                        } else {
+                                            BrowserLauncherAlias.setEnabled(context, false)
+                                        }
+                                    }
+                                }
+                            })
                     }
                     val removePlugin: @Composable () -> Unit = {
                         SettingsRow(TvIcons.Trash2, "移除插件", "移除后可从插件目录重新添加。", row, detail = "移除", onClick = { removing = true })
@@ -166,7 +182,17 @@ internal fun ColumnScope.PluginSettingsContent(
             LaunchedEffect(Unit) { cancel.requestFocus() }
         }, actions = {
             TvActionButton(null, "取消", { removing = false }, modifier = Modifier.focusRequester(cancel), labelMode = TvLabelMode.Always)
-            TvActionButton(TvIcons.Trash2, "移除", { change { repo.remove(entry.id); removing = false; lastOpenedPlugin = null; goBack() } },
+            TvActionButton(TvIcons.Trash2, "移除", {
+                change {
+                    repo.remove(entry.id)
+                    if (entry.id == PluginRepository.BROWSER_ID) {
+                        BrowserLauncherAlias.setEnabled(context, false)
+                    }
+                    removing = false
+                    lastOpenedPlugin = null
+                    goBack()
+                }
+            },
                 tone = TvActionTone.Destructive, labelMode = TvLabelMode.Always)
         })
     }

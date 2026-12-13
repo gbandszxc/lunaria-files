@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.github.gbandszxc.lunariafiles.browser.isHtmlDocument
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.domain.supportsThumbnail
 import com.github.gbandszxc.lunariafiles.domain.reader.canOpenAsText
@@ -193,6 +194,9 @@ internal fun BrowserScreen(
     onInstallPackage: ((FileItem) -> Unit)? = null,
     onCreateFolder: (() -> Unit)? = null,
     forceFocusContent: Boolean = false,
+    browserPluginEnabled: Boolean = false,
+    onOpenAsWebPage: ((FileItem) -> Unit)? = null,
+    onOpenAsText: ((FileItem) -> Unit)? = null,
 ) {
     var contextMenuItem by remember { mutableStateOf<FileItem?>(null) }
     var fileInfoItem by remember { mutableStateOf<FileItem?>(null) }
@@ -497,6 +501,14 @@ internal fun BrowserScreen(
         val chosen = if (selection.isEmpty()) listOf(target) else selectableItems.filter { it.handle in selection }
         val options = buildList {
             add(FileMenuAction("文件信息", TvIcons.Info) { fileInfoItem = target })
+            if (selection.isEmpty() && rangeStart == null && target.isHtmlDocument() && browserPluginEnabled) {
+                add(FileMenuAction("以网页打开", TvIcons.Globe) {
+                    onOpenAsWebPage?.invoke(target) ?: onOpen(target)
+                })
+                if (onOpenAsText != null) {
+                    add(FileMenuAction("以文本打开", TvIcons.FileText) { onOpenAsText(target) })
+                }
+            }
             if (selection.isEmpty() && rangeStart == null && target.canOpenAsText() &&
                 !target.isArchive() && !target.isAndroidPackage()
             ) {

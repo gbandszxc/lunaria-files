@@ -42,7 +42,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.LyricStyle
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.plugins.PluginActions
 import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
-import com.github.gbandszxc.lunariafiles.plugins.enabledPlugins
+import com.github.gbandszxc.lunariafiles.plugins.externalEnabledPlugins
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
@@ -73,7 +73,7 @@ internal fun AudioTopBar(
     onSettings: () -> Unit,
     onInfo: () -> Unit,
 ) {
-    val plugins = enabledPlugins(PluginSurface.Audio)
+    val plugins = externalEnabledPlugins(PluginSurface.Audio)
     val selected = remember(tracks, path) { tracks.indexOfFirst { it.handle.path == path } }
     val down = if (hasMedia) focus.cover else FocusRequester.Cancel
     val first = if (tracks.isNotEmpty()) focus.queue else focus.library

@@ -439,4 +439,28 @@ class AppDatabaseTest {
         assertEquals(6, repository.preloadCount.first())
         assertEquals(1.1f, snapshot.startupPreferences.first().fontScale, 0.001f)
     }
+
+    @Test
+    fun deleting_connection_clears_browser_download_directory_for_that_source_only() = runBlocking {
+        val connections = SmbConnectionRepository(database)
+        val info = SmbConnectionInfo("nas", "NAS", "192.168.1.2", share = "media", username = "guest", password = "")
+        connections.save(info)
+        connections.save(info.copy(id = "nas-2"))
+
+        val plugins = PluginRepository(database)
+        plugins.enable(PluginRepository.BROWSER_ID, true)
+        val browserRepo = WebBrowserRepository(database)
+        val folder = ScreenshotDirectory("smb:nas-2", "Downloads/Browser")
+        browserRepo.setDownloadDirectory(folder)
+
+        connections.delete("nas")
+        assertEquals(folder, browserRepo.options.first().downloadDirectory)
+
+        connections.delete("nas-2")
+        assertNull(browserRepo.options.first().downloadDirectory)
+
+        val localDir = ScreenshotDirectory("local", "Download")
+        browserRepo.setDownloadDirectory(localDir)
+        assertEquals(localDir, browserRepo.options.first().downloadDirectory)
+    }
 }

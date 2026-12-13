@@ -678,4 +678,129 @@ object TvIcons {
             stroke("M7 16h10"),
         )
     }
+
+    // ---- 网页浏览器与协作 ----
+
+    val Globe: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Globe",
+            stroke("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"),
+            stroke("M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"),
+            stroke("M2 12h20"),
+        )
+    }
+
+    val ArrowRight: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.ArrowRight",
+            stroke("M5 12h14"),
+            stroke("m12 5 7 7-7 7"),
+        )
+    }
+
+    val Home: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Home",
+            stroke("M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"),
+            stroke("M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"),
+        )
+    }
+
+    val MousePointer: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.MousePointer",
+            stroke("M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"),
+            stroke("M13 13l6 6"),
+        )
+    }
+
+    val Compass: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Compass",
+            stroke("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"),
+            stroke("m16.24 7.76-2.12 6.36-6.36 2.12 2.12-6.36 6.36-2.12z"),
+        )
+    }
+
+    val QrCode: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.QrCode",
+            stroke("M3 3h5v5H3zM16 3h5v5h-5zM3 16h5v5H3z"),
+            stroke("M21 16h-3a2 2 0 0 0-2 2v3"),
+            stroke("M21 21v.01M12 7v3a2 2 0 0 1-2 2H7M3 12h.01M12 3h.01M12 16v.01M16 12h1M21 12v.01M12 21v-1"),
+        )
+    }
+
+    val Shield: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Shield",
+            stroke("M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"),
+        )
+    }
+
+    val Download: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Download",
+            stroke("M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"),
+            stroke("M7 10l5 5 5-5"),
+            stroke("M12 15V3"),
+        )
+    }
+
+    private const val BookmarkShape = "M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"
+    val Bookmark: ImageVector by lazy { tvIcon("TvIcon.Bookmark", stroke(BookmarkShape)) }
+    val BookmarkFilled: ImageVector by lazy { tvIcon("TvIcon.BookmarkFilled", filled(BookmarkShape)) }
+
+    val Layers: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Layers",
+            stroke("M12 2 2 7l10 5 10-5-10-5z"),
+            stroke("M2 17l10 5 10-5"),
+            stroke("M2 12l10 5 10-5"),
+        )
+    }
+
+    val BookOpen: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.BookOpen",
+            stroke("M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"),
+            stroke("M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"),
+        )
+    }
+
+    val Smartphone: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Smartphone",
+            stroke("M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"),
+            stroke("M12 18h.01"),
+        )
+    }
+
+    val ZoomIn: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.ZoomIn",
+            stroke("M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16z"),
+            stroke("m21 21-4.3-4.3"),
+            stroke("M11 8v6"),
+            stroke("M8 11h6"),
+        )
+    }
+
+    val ZoomOut: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.ZoomOut",
+            stroke("M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16z"),
+            stroke("m21 21-4.3-4.3"),
+            stroke("M8 11h6"),
+        )
+    }
+
+    val ExternalLink: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.ExternalLink",
+            stroke("M15 3h6v6"),
+            stroke("M10 14 21 3"),
+            stroke("M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"),
+        )
+    }
 }
