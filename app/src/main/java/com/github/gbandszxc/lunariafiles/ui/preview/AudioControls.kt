@@ -77,7 +77,12 @@ internal fun AudioTopBar(
     val selected = remember(tracks, path) { tracks.indexOfFirst { it.handle.path == path } }
     val down = if (hasMedia) focus.cover else FocusRequester.Cancel
     val first = if (tracks.isNotEmpty()) focus.queue else focus.library
-    val end = if (plugins.isNotEmpty()) focus.plugin else FocusRequester.Cancel
+    val afterSettings = when {
+        plugins.isNotEmpty() -> focus.plugin
+        hasMedia -> focus.info
+        else -> FocusRequester.Cancel
+    }
+    val beforeInfo = if (plugins.isNotEmpty()) focus.plugin else focus.settings
     fun item(current: FocusRequester, left: FocusRequester, right: FocusRequester): Modifier =
         (if (hasMedia) Modifier.trackAudioFocus(focus, current) else Modifier).audioFocus(current, left, right, down = down)
     Row(
@@ -112,17 +117,17 @@ internal fun AudioTopBar(
         )
         TvActionButton(
             TvIcons.Settings, "音频显示", onSettings,
-            item(focus.settings, focus.library, if (hasMedia) focus.info else end),
+            item(focus.settings, focus.library, afterSettings),
             labelMode = TvLabelMode.OnFocus,
         )
-        if (hasMedia) {
-            TvActionButton(TvIcons.Info, "信息", onInfo, item(focus.info, focus.settings, end))
-        }
         PluginActions(
             plugins, PluginSurface.Audio, fileName, path,
-            item(focus.plugin, if (hasMedia) focus.info else focus.settings, FocusRequester.Cancel),
+            item(focus.plugin, focus.settings, if (hasMedia) focus.info else FocusRequester.Cancel),
             media = media,
         )
+        if (hasMedia) {
+            TvActionButton(TvIcons.Info, "信息", onInfo, item(focus.info, beforeInfo, FocusRequester.Cancel))
+        }
     }
 }
 

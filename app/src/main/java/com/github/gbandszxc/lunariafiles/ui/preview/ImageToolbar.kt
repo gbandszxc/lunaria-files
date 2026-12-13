@@ -62,6 +62,9 @@ internal fun ImageToolbar(
     val pluginFocus = remember { FocusRequester() }
     val plugins = enabledPlugins(PluginSurface.Image)
     var showPairing by remember { mutableStateOf(false) }
+    val beforePlugin = if (options.doublePage) pairing else modeFocus
+    val afterTool = if (plugins.isNotEmpty()) pluginFocus else info
+    val beforeInfo = if (plugins.isNotEmpty()) pluginFocus else beforePlugin
     fun button(focus: FocusRequester, previous: FocusRequester, next: FocusRequester) =
         Modifier.focusRequester(focus).focusProperties {
             left = previous
@@ -101,7 +104,7 @@ internal fun ImageToolbar(
             contentDescription = if (options.doublePage) "双页，切换到单页" else "单页，切换到双页",
             selected = options.doublePage,
             onClick = { onReadingOptionsChange(options.copy(doublePage = !options.doublePage)) },
-            modifier = button(modeFocus, back, if (options.doublePage) direction else info),
+            modifier = button(modeFocus, back, if (options.doublePage) direction else afterTool),
         )
         if (options.doublePage) {
             TvActionButton(
@@ -117,23 +120,19 @@ internal fun ImageToolbar(
                 label = "配对",
                 labelMode = TvLabelMode.OnFocus,
                 onClick = { showPairing = true },
-                modifier = button(pairing, direction, info),
+                modifier = button(pairing, direction, afterTool),
             )
         }
+        PluginActions(
+            plugins, PluginSurface.Image, image.item.name, image.item.handle.path,
+            button(pluginFocus, beforePlugin, info),
+            media = StreamingMedia(image.source, image.item),
+        )
         TvActionButton(
             icon = TvIcons.Info,
             label = "信息",
             onClick = onInfo,
-            modifier = button(
-                info,
-                if (options.doublePage) pairing else modeFocus,
-                if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus,
-            ),
-        )
-        PluginActions(
-            plugins, PluginSurface.Image, image.item.name, image.item.handle.path,
-            Modifier.focusRequester(pluginFocus).focusProperties { left = info; down = filmstripFocus },
-            media = StreamingMedia(image.source, image.item),
+            modifier = button(info, beforeInfo, FocusRequester.Cancel),
         )
     }
     if (showPairing) {

@@ -1636,19 +1636,7 @@ private fun VideoPlayer(
                         contentDescription = "截图",
                         modifier = Modifier.focusRequester(screenshotFocus).focusProperties {
                             left = subtitleFocus
-                            right = infoFocus
-                            up = FocusRequester.Cancel
-                            down = playFocus
-                        },
-                    )
-                    Spacer(Modifier.width(TvSpacing.sm))
-                    TvActionButton(
-                        icon = TvIcons.Info,
-                        label = "信息",
-                        onClick = { showInfoDialog = true },
-                        modifier = Modifier.focusRequester(infoFocus).focusProperties {
-                            left = screenshotFocus
-                            right = pluginFocus.firstOrNull() ?: if (externalPlugins.isNotEmpty()) extensionFocus else FocusRequester.Cancel
+                            right = pluginFocus.firstOrNull() ?: if (externalPlugins.isNotEmpty()) extensionFocus else infoFocus
                             up = FocusRequester.Cancel
                             down = playFocus
                         },
@@ -1657,17 +1645,31 @@ private fun VideoPlayer(
                         TvActionButton(session.actionIcon, session.actionLabel, { openPlugin = session },
                             labelMode = TvLabelMode.OnFocus,
                             modifier = Modifier.padding(start = TvSpacing.sm).focusRequester(pluginFocus[index]).focusProperties {
-                                left = pluginFocus.getOrNull(index - 1) ?: infoFocus
-                                right = pluginFocus.getOrNull(index + 1) ?: if (externalPlugins.isNotEmpty()) extensionFocus else FocusRequester.Cancel
+                                left = pluginFocus.getOrNull(index - 1) ?: screenshotFocus
+                                right = pluginFocus.getOrNull(index + 1) ?: if (externalPlugins.isNotEmpty()) extensionFocus else infoFocus
                                 up = FocusRequester.Cancel
                                 down = playFocus
                             })
                     }
                     PluginActions(externalPlugins, PluginSurface.Video, name, media.item.handle.path,
                         Modifier.padding(start = TvSpacing.sm).focusRequester(extensionFocus).focusProperties {
-                            left = pluginFocus.lastOrNull() ?: infoFocus
+                            left = pluginFocus.lastOrNull() ?: screenshotFocus
+                            right = infoFocus
+                            up = FocusRequester.Cancel
                             down = playFocus
                         }, media = media)
+                    Spacer(Modifier.width(TvSpacing.sm))
+                    TvActionButton(
+                        icon = TvIcons.Info,
+                        label = "信息",
+                        onClick = { showInfoDialog = true },
+                        modifier = Modifier.focusRequester(infoFocus).focusProperties {
+                            left = if (externalPlugins.isNotEmpty()) extensionFocus else pluginFocus.lastOrNull() ?: screenshotFocus
+                            right = FocusRequester.Cancel
+                            up = FocusRequester.Cancel
+                            down = playFocus
+                        },
+                    )
                 }
                 Spacer(Modifier.weight(1f))
                 MediaControls(
