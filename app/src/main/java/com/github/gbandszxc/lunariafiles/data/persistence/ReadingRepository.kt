@@ -1,7 +1,6 @@
 package com.github.gbandszxc.lunariafiles.data.persistence
 
 import android.content.Context
-import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Insert
@@ -10,7 +9,6 @@ import androidx.room.Query
 import androidx.room.withTransaction
 import com.github.gbandszxc.lunariafiles.data.CodeLanguage
 import com.github.gbandszxc.lunariafiles.data.FileItem
-import com.github.gbandszxc.lunariafiles.data.NovelPaper
 import com.github.gbandszxc.lunariafiles.data.ReadingLocation
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
 import com.github.gbandszxc.lunariafiles.data.ReadingOptions
@@ -28,14 +26,6 @@ data class DocumentReadingEntity(
     val mode: String,
     val encoding: String,
     val language: String,
-    val novelFontSp: Int,
-    val lineHeightPercent: Int,
-    val paragraphGapDp: Int,
-    val widthPercent: Int,
-    val wrapCode: Boolean,
-    val showLineNumbers: Boolean,
-    @ColumnInfo(defaultValue = "1") val novelDoublePage: Boolean,
-    @ColumnInfo(defaultValue = "'Green'") val novelPaper: String,
 )
 
 @Dao
@@ -64,15 +54,7 @@ internal class ReadingRepository(private val database: AppDatabase) {
                 mode = ReadingMode.entries.find { it.name == saved.mode } ?: ReadingMode.Auto,
                 encoding = TextEncoding.entries.find { it.name == saved.encoding } ?: TextEncoding.Auto,
                 language = CodeLanguage.entries.find { it.name == saved.language } ?: CodeLanguage.Auto,
-                novelFontSp = saved.novelFontSp,
-                lineHeightPercent = saved.lineHeightPercent,
-                paragraphGapDp = saved.paragraphGapDp,
-                widthPercent = saved.widthPercent,
-                wrapCode = saved.wrapCode,
-                showLineNumbers = saved.showLineNumbers,
-                novelDoublePage = saved.novelDoublePage,
-                novelPaper = NovelPaper.entries.find { it.name == saved.novelPaper } ?: NovelPaper.Green,
-            ).normalized(),
+            ),
             ReadingLocation(saved.resource, saved.characterOffset.coerceAtLeast(0)),
         )
     }
@@ -83,15 +65,12 @@ internal class ReadingRepository(private val database: AppDatabase) {
         if (source.startsWith("smb:") && !database.smbConnectionDao().exists(source.removePrefix("smb:"))) {
             return@withTransaction
         }
-        val settings = state.options.normalized()
+        val settings = state.options
         documents.upsert(
             DocumentReadingEntity(
                 source, path, item.size, item.modifiedAtMillis,
                 state.location.resource, state.location.offset.coerceAtLeast(0),
                 settings.mode.name, settings.encoding.name, settings.language.name,
-                settings.novelFontSp, settings.lineHeightPercent, settings.paragraphGapDp,
-                settings.widthPercent, settings.wrapCode, settings.showLineNumbers,
-                settings.novelDoublePage, settings.novelPaper.name,
             ),
         )
     }

@@ -5,6 +5,7 @@ import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.DeleteColumn
 import androidx.room.DeleteTable
 import androidx.room.Entity
 import androidx.room.Insert
@@ -136,7 +137,7 @@ interface BrowserNavigationDao {
         ImageReadingEntity::class,
         DocumentReadingEntity::class,
     ],
-    version = 11,
+    version = 12,
     autoMigrations = [
         AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
@@ -145,12 +146,25 @@ interface BrowserNavigationDao {
         AutoMigration(from = 8, to = 9, spec = AppDatabase.MergeHistory::class),
         AutoMigration(from = 9, to = 10, spec = AppDatabase.ImportAudioHistory::class),
         AutoMigration(from = 10, to = 11, spec = AppDatabase.UpdateNovelDefaults::class),
+        AutoMigration(from = 11, to = 12, spec = AppDatabase.MoveReadingPreferencesToGlobal::class),
     ],
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     @DeleteTable(tableName = "danmaku_sessions")
     class RemoveDanmakuSessions : AutoMigrationSpec
+
+    @DeleteColumn.Entries(
+        DeleteColumn(tableName = "document_reading", columnName = "novelFontSp"),
+        DeleteColumn(tableName = "document_reading", columnName = "lineHeightPercent"),
+        DeleteColumn(tableName = "document_reading", columnName = "paragraphGapDp"),
+        DeleteColumn(tableName = "document_reading", columnName = "widthPercent"),
+        DeleteColumn(tableName = "document_reading", columnName = "wrapCode"),
+        DeleteColumn(tableName = "document_reading", columnName = "showLineNumbers"),
+        DeleteColumn(tableName = "document_reading", columnName = "novelDoublePage"),
+        DeleteColumn(tableName = "document_reading", columnName = "novelPaper"),
+    )
+    class MoveReadingPreferencesToGlobal : AutoMigrationSpec
 
     class UpdateNovelDefaults : AutoMigrationSpec {
         override fun onPostMigrate(db: SupportSQLiteDatabase) {

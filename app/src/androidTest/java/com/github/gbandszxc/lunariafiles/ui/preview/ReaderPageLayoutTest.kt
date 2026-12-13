@@ -6,9 +6,11 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.gbandszxc.lunariafiles.data.CodeLanguage
+import com.github.gbandszxc.lunariafiles.data.CodeReadingSettings
+import com.github.gbandszxc.lunariafiles.data.PlainReadingSettings
 import com.github.gbandszxc.lunariafiles.data.ReadingLocation
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
-import com.github.gbandszxc.lunariafiles.data.ReadingOptions
+import com.github.gbandszxc.lunariafiles.data.TextReadingSettings
 import com.github.gbandszxc.lunariafiles.domain.reader.Chapter
 import com.github.gbandszxc.lunariafiles.domain.reader.DocumentInfo
 import com.github.gbandszxc.lunariafiles.domain.reader.ReaderCatalog
@@ -44,10 +46,14 @@ class ReaderPageLayoutTest {
         compose.setContent {
             TvTheme {
                 TvDisplayScale(1f) {
-                    val larger = state.copy(options = state.options.copy(novelDoublePage = false, novelFontSp = 26))
+                    val larger = state.copy(
+                        settings = state.settings.copy(
+                            novel = state.settings.novel.copy(doublePage = false, fontSp = 26),
+                        ),
+                    )
                     val density = LocalDensity.current
                     fun area(reader: ReaderState) = with(density) {
-                        readingArea(960.dp.roundToPx(), 540.dp.roundToPx(), reader.mode, reader.options)
+                        readingArea(960.dp.roundToPx(), 540.dp.roundToPx(), reader.mode, reader.settings)
                     }
                     val columns = area(state)
                     val full = area(larger)
@@ -64,7 +70,7 @@ class ReaderPageLayoutTest {
             fun measure(at: Int) = spread.layout(section, content, at)
             val initial = measure(0)
             val row = initial.rows.first { !it.heading && it.index == 1 }
-            assertTrue(row.text.getLineEnd(1) - row.text.getLineStart(1) in 34..38)
+            assertTrue(row.text.getLineEnd(1) - row.text.getLineStart(1) in 27..30)
             val starts = mutableListOf<Int>()
             var page = initial
             while (true) {
@@ -102,7 +108,9 @@ class ReaderPageLayoutTest {
             TvTheme {
                 val soft = rememberReaderMeasurer(state, width = 640, height = 240).layout(section, content, 0)
                 val fixed = rememberReaderMeasurer(
-                    state.copy(options = ReadingOptions(wrapCode = false)), width = 640, height = 240,
+                    state.copy(settings = TextReadingSettings(code = CodeReadingSettings(wrapLines = false))),
+                    width = 640,
+                    height = 240,
                 ).layout(section, content, 0)
                 SideEffect {
                     wrapped = soft
@@ -122,6 +130,59 @@ class ReaderPageLayoutTest {
             assertEquals(3, unwrapped.lines.size)
             assertTrue(unwrapped.panLimit > 0f)
             assertEquals(0f, wrapped.panLimit, 0f)
+        }
+    }
+
+    @Test
+    fun codeAndPlainTextAdjustFontSizeIndependently() {
+        val sample = "val line = \"早晨的月亮和云层\"\n".repeat(12)
+        val section = ReaderSection("0", sample, null, null, firstLine = 1)
+        val codeBaseState = ReaderState(
+            info = DocumentInfo("sample.kt", autoMode = ReadingMode.Code, language = CodeLanguage.Kotlin),
+            section = section, loading = false,
+        )
+        val plainBaseState = ReaderState(
+            info = DocumentInfo("note.txt", autoMode = ReadingMode.Plain),
+            section = section, loading = false,
+        )
+        val codeContent = runBlocking { readerContent(section, ReadingMode.Code, CodeLanguage.Kotlin) }
+        val plainContent = runBlocking { readerContent(section, ReadingMode.Plain, CodeLanguage.Auto) }
+        lateinit var codeDefault: PageLayout
+        lateinit var codeLarge: PageLayout
+        lateinit var plainDefault: PageLayout
+        lateinit var plainLarge: PageLayout
+        compose.setContent {
+            TvTheme {
+                codeDefault = rememberReaderMeasurer(codeBaseState, width = 640, height = 360).layout(section, codeContent, 0)
+                codeLarge = rememberReaderMeasurer(
+                    codeBaseState.copy(
+                        settings = TextReadingSettings(
+                            code = CodeReadingSettings(fontSp = 28),
+                            plain = PlainReadingSettings(fontSp = 12),
+                        ),
+                    ),
+                    width = 640,
+                    height = 360,
+                ).layout(section, codeContent, 0)
+                plainDefault = rememberReaderMeasurer(plainBaseState, width = 640, height = 360).layout(section, plainContent, 0)
+                plainLarge = rememberReaderMeasurer(
+                    plainBaseState.copy(
+                        settings = TextReadingSettings(
+                            code = CodeReadingSettings(fontSp = 12),
+                            plain = PlainReadingSettings(fontSp = 28, showLineNumbers = true),
+                        ),
+                    ),
+                    width = 640,
+                    height = 360,
+                ).layout(section, plainContent, 0)
+            }
+        }
+        compose.runOnIdle {
+            assertTrue(codeLarge.pages.size > codeDefault.pages.size)
+            assertTrue(codeLarge.numberStyle.fontSize > codeDefault.numberStyle.fontSize)
+            assertTrue(plainLarge.pages.size > plainDefault.pages.size)
+            assertTrue(plainLarge.gutter > 0)
+            assertEquals(0, plainDefault.gutter)
         }
     }
 }

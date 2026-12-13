@@ -34,6 +34,7 @@ Application
 └── SettingsActivity
     ├── DisplaySettingsRepository
     ├── PlaybackSettingsRepository
+    ├── TextSettingsRepository
     ├── ShortcutSettingsRepository
     ├── FileOpenHistoryRepository
     └── CacheRepository
@@ -51,7 +52,7 @@ Application
 | 表 | 用途 |
 | --- | --- |
 | `smb_connections` | SMB 连接配置 |
-| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级、记忆播放位置开关、截图字幕、格式与保存位置、`shortcut:` 前缀自定义快捷键等） |
+| `app_preferences` | 应用偏好（字体缩放、播放快退快进步长、视频解码优先级、记忆播放位置开关、截图字幕、格式与保存位置、`text_reading_*` 前缀全局文本阅读设置、`shortcut:` 前缀自定义快捷键等） |
 | `browser_locations` | 每个本机 / SMB 来源的最近目录与访问时间 |
 | `browser_focus_anchors` | 每级目录最后进入的子目录，用于恢复 D-pad 焦点 |
 | `image_reading_options` | 以来源与父目录为主键，保存图片单双页、阅读方向、首图独立选项和手动配对起始文件路径 |
@@ -60,7 +61,7 @@ Application
 | `audio_playlists` / `audio_playlist_tracks` | 默认收藏夹与自建歌单，按来源和路径去重，删除歌单级联删除成员 |
 | `audio_history` | 最近播放的 1000 首曲目及标签，可按文件名、歌名、歌手和专辑离线检索 |
 | `audio_queue` / `audio_resume` | 单一来源的有序播放队列与当前曲目快照，包含播放进度、模式及文件版本 |
-| `document_reading` | 阅读位置、手动展示模式、编码、代码语言、换行与行号、小说单双页、纸色与排版。以来源和路径为主键，按大小与修改时间校验版本 |
+| `document_reading` | 单文件阅读位置、手动展示模式、编码与代码语言。以来源和路径为主键，按大小与修改时间校验版本 |
 | `recycled_files` | 本机回收站的文件标识、原路径、目录标记和删除时间 |
 | `plugins` / `plugin_options` | 插件安装、启停与独立的键值设置。版本 4 → 5 自动建表，首次打开时内置动画弹幕默认停用。移除会在同一事务中级联清除设置，重新添加从默认值开始。 |
 | `danmaku_github_sessions` | 动画弹幕使用的 GitHub 数字用户 ID、登录名、首次签发的到期时间和经 Android Keystore 加密的 Lunaria 会话令牌。移除插件会级联清除会话。 |
@@ -74,6 +75,7 @@ Application
 - 版本 9 自动迁移至版本 10。迁移时从旧打开记录导入音频文件名和时间，不构造播放位置。音频歌单、历史、队列和续播由 `AudioLibraryRepository` 管理。仅在队列换代时批量替换成员，平时只更新快照。清空打开历史会同时清除音频历史，并保留续播和收藏。后续标签更新不会恢复已清空的记录。
 - 首次进入目录使用单页、左起、首图独立。`ImageReadingRepository` 串行处理同一会话里的快速切换与重新打开。删除 SMB 连接的事务同步删除该来源的目录偏好，延迟保存任务在写入前重新校验来源。
 - 版本 10 自动迁移至版本 11。通过 `DocumentReadingEntity`、`DocumentReadingDao` 与 `ReadingRepository` 按文件保存小说的单双页与纸色，旧记录默认为双页、豆绿。旧版打开文件便写入整套排版值，迁移只更新完全匹配旧默认的记录，保留自定义排版、编码、展示方式与阅读位置。
+- 版本 11 自动迁移至版本 12（`MoveReadingPreferencesToGlobal`），将小说字号/间距/宽度/纸色/双页、代码自动换行和纯文本行号从单文件表 `document_reading` 迁出，`document_reading` 仅保留单文件阅读位置与手动模式/编码/语言。全局文本显示设置改由 `TextSettingsRepository` 复用 `AppPreferenceEntity` 和 `AppPreferenceDao` 按前缀 `text_reading_novel_`、`text_reading_code_`、`text_reading_plain_` 保存（小说默认 `20sp`，代码与纯文本默认独立可调 `17sp`），支持单模式或全部事务重置，并通过 `ReaderController` 在「设置 → 文本设置」与阅读页右上角各模式设置弹窗间实时同步。
 - 由 `ReadingRepository` 保存文本块或电子书资源标识及块内字符位置，换字号和切模式后重新排版。文件版本改变时从头读取并恢复自动识别。文本块标识还包含恢复该块所需的字节范围、行号与词法状态，重新打开长篇先读取命中块。目录索引与页面内容可随时重建，不写入业务表。
 - 删除 SMB 连接时，连接、最近目录、焦点锚点、打开历史、视频播放位置、音频歌单中的关联曲目、音频历史和队列快照、图片目录偏好、文档阅读记录、指向该连接的截图保存位置在同一 SQLite 事务中删除。写回文档进度会在同一事务内核对来源，避免已退出的阅读任务恢复已删除连接的状态。
 - 首次切换到 SQLite 不迁移旧 DataStore；旧文件保留但不再读取，新数据库使用默认设置和空连接列表。

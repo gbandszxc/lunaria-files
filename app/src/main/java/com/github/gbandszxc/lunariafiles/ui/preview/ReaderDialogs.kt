@@ -31,9 +31,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.lunariafiles.data.CodeLanguage
+import com.github.gbandszxc.lunariafiles.data.CodeReadingSettings
 import com.github.gbandszxc.lunariafiles.data.NovelPaper
+import com.github.gbandszxc.lunariafiles.data.NovelReadingSettings
+import com.github.gbandszxc.lunariafiles.data.PlainReadingSettings
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
-import com.github.gbandszxc.lunariafiles.data.ReadingOptions
 import com.github.gbandszxc.lunariafiles.data.TextEncoding
 import com.github.gbandszxc.lunariafiles.domain.FileInfoBuilder
 import com.github.gbandszxc.lunariafiles.domain.FileProperty
@@ -53,7 +55,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import com.github.gbandszxc.lunariafiles.viewmodel.ReaderController
 import com.github.gbandszxc.lunariafiles.viewmodel.ReaderState
 
-internal enum class ReaderDialog { Mode, Encoding, Language, Chapters, Typography, Info }
+internal enum class ReaderDialog { Mode, Encoding, Language, Chapters, Settings, Info }
 
 @Composable
 internal fun ReaderDialogs(
@@ -105,7 +107,32 @@ internal fun ReaderDialogs(
             onRead()
         }
         ReaderDialog.Chapters -> ChapterMenu(state, controller, onRead, dismiss)
-        ReaderDialog.Typography -> TypographyDialog(settings, controller::setOptions, onRead, dismiss)
+        ReaderDialog.Settings -> when (state.mode) {
+            ReadingMode.Novel -> NovelSettingsDialog(
+                settings = state.settings.novel,
+                isDefault = state.settings.isNovelDefault,
+                change = { next -> controller.updateNovelSettings { next } },
+                reset = controller::resetNovelSettings,
+                onRead = onRead,
+                dismiss = dismiss,
+            )
+            ReadingMode.Code -> CodeSettingsDialog(
+                settings = state.settings.code,
+                isDefault = state.settings.isCodeDefault,
+                change = { next -> controller.updateCodeSettings { next } },
+                reset = controller::resetCodeSettings,
+                onRead = onRead,
+                dismiss = dismiss,
+            )
+            else -> PlainSettingsDialog(
+                settings = state.settings.plain,
+                isDefault = state.settings.isPlainDefault,
+                change = { next -> controller.updatePlainSettings { next } },
+                reset = controller::resetPlainSettings,
+                onRead = onRead,
+                dismiss = dismiss,
+            )
+        }
         ReaderDialog.Info -> {
             val item = controller.media.item
             val details = buildList {
@@ -243,43 +270,164 @@ private fun ChapterMenu(state: ReaderState, controller: ReaderController, onRead
 }
 
 @Composable
-private fun TypographyDialog(
-    settings: ReadingOptions,
-    change: (ReadingOptions) -> Unit,
+private fun NovelSettingsDialog(
+    settings: NovelReadingSettings,
+    isDefault: Boolean,
+    change: (NovelReadingSettings) -> Unit,
+    reset: () -> Unit,
     onRead: () -> Unit,
     dismiss: () -> Unit,
 ) {
     val first = remember { FocusRequester() }
     TvDialog(
-        visible = true, title = "小说排版", width = 410.dp, onDismissRequest = dismiss,
+        visible = true,
+        title = "小说设置",
+        icon = TvIcons.Settings,
+        titleTrailing = { Text("全局生效", color = TvColors.TextSecondary, style = TvType.meta) },
+        width = 440.dp,
+        onDismissRequest = dismiss,
         content = {
             LaunchedEffect(Unit) { first.requestFocus() }
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Stepper("字号", settings.novelFontSp, "", 12..39, 1, first) { change(settings.copy(novelFontSp = it)) }
-                Stepper("行距", settings.lineHeightPercent, "%", 120..220, 5) { change(settings.copy(lineHeightPercent = it)) }
-                Stepper("段距", settings.paragraphGapDp, " dp", 0..24, 2) { change(settings.copy(paragraphGapDp = it)) }
-                Stepper("阅读宽度", settings.widthPercent, "%", 50..100, 5) { change(settings.copy(widthPercent = it)) }
-                Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("纸色", style = TvType.body, color = TvColors.TextPrimary, modifier = Modifier.weight(1f))
+                Stepper("字号", settings.fontSp, " sp", NovelReadingSettings.FONT_RANGE, 1, first) {
+                    change(settings.copy(fontSp = it))
+                }
+                Stepper("行距", settings.lineHeightPercent, "%", NovelReadingSettings.LINE_HEIGHT_RANGE, 5) {
+                    change(settings.copy(lineHeightPercent = it))
+                }
+                Stepper("段距", settings.paragraphGapDp, " dp", NovelReadingSettings.PARAGRAPH_GAP_RANGE, 2) {
+                    change(settings.copy(paragraphGapDp = it))
+                }
+                Stepper("阅读宽度", settings.widthPercent, "%", NovelReadingSettings.WIDTH_PERCENT_RANGE, 5) {
+                    change(settings.copy(widthPercent = it))
+                }
+                SegmentedOptionRow("纸色") {
                     TvSegmentedPill(options = NovelPaper.entries.map { paper ->
-                        TvSegmentedOption(paper.label, null, settings.novelPaper == paper,
-                            onClick = { change(settings.copy(novelPaper = paper)) })
+                        TvSegmentedOption(
+                            label = paper.label,
+                            selected = settings.paper == paper,
+                            onClick = { change(settings.copy(paper = paper)) },
+                        )
                     })
+                }
+                BooleanSegmentedRow("横屏双页", settings.doublePage, "双页", "单页") {
+                    change(settings.copy(doublePage = it))
                 }
             }
         },
         actions = {
-            TvActionButton(TvIcons.RotateCcw, "恢复默认", {
-                val defaults = ReadingOptions()
-                change(settings.copy(
-                    novelFontSp = defaults.novelFontSp, lineHeightPercent = defaults.lineHeightPercent,
-                    paragraphGapDp = defaults.paragraphGapDp, widthPercent = defaults.widthPercent,
-                    novelPaper = defaults.novelPaper, novelDoublePage = defaults.novelDoublePage,
-                ))
-            }, compact = true, labelMode = TvLabelMode.Always)
+            TvActionButton(
+                TvIcons.RotateCcw, "恢复默认", reset,
+                enabled = !isDefault, compact = true, labelMode = TvLabelMode.Always,
+            )
             TvActionButton(TvIcons.Check, "完成", onRead, compact = true, labelMode = TvLabelMode.Always)
         },
     )
+}
+
+@Composable
+private fun CodeSettingsDialog(
+    settings: CodeReadingSettings,
+    isDefault: Boolean,
+    change: (CodeReadingSettings) -> Unit,
+    reset: () -> Unit,
+    onRead: () -> Unit,
+    dismiss: () -> Unit,
+) {
+    val first = remember { FocusRequester() }
+    TvDialog(
+        visible = true,
+        title = "代码设置",
+        icon = TvIcons.Settings,
+        titleTrailing = { Text("全局生效", color = TvColors.TextSecondary, style = TvType.meta) },
+        width = 420.dp,
+        onDismissRequest = dismiss,
+        content = {
+            LaunchedEffect(Unit) { first.requestFocus() }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Stepper("字号", settings.fontSp, " sp", CodeReadingSettings.FONT_RANGE, 1, first) {
+                    change(settings.copy(fontSp = it))
+                }
+                BooleanSegmentedRow("自动换行", settings.wrapLines, "开启", "关闭") {
+                    change(settings.copy(wrapLines = it))
+                }
+            }
+        },
+        actions = {
+            TvActionButton(
+                TvIcons.RotateCcw, "恢复默认", reset,
+                enabled = !isDefault, compact = true, labelMode = TvLabelMode.Always,
+            )
+            TvActionButton(TvIcons.Check, "完成", onRead, compact = true, labelMode = TvLabelMode.Always)
+        },
+    )
+}
+
+@Composable
+private fun PlainSettingsDialog(
+    settings: PlainReadingSettings,
+    isDefault: Boolean,
+    change: (PlainReadingSettings) -> Unit,
+    reset: () -> Unit,
+    onRead: () -> Unit,
+    dismiss: () -> Unit,
+) {
+    val first = remember { FocusRequester() }
+    TvDialog(
+        visible = true,
+        title = "纯文本设置",
+        icon = TvIcons.Settings,
+        titleTrailing = { Text("全局生效", color = TvColors.TextSecondary, style = TvType.meta) },
+        width = 420.dp,
+        onDismissRequest = dismiss,
+        content = {
+            LaunchedEffect(Unit) { first.requestFocus() }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Stepper("字号", settings.fontSp, " sp", PlainReadingSettings.FONT_RANGE, 1, first) {
+                    change(settings.copy(fontSp = it))
+                }
+                BooleanSegmentedRow("显示行号", settings.showLineNumbers, "开启", "关闭") {
+                    change(settings.copy(showLineNumbers = it))
+                }
+            }
+        },
+        actions = {
+            TvActionButton(
+                TvIcons.RotateCcw, "恢复默认", reset,
+                enabled = !isDefault, compact = true, labelMode = TvLabelMode.Always,
+            )
+            TvActionButton(TvIcons.Check, "完成", onRead, compact = true, labelMode = TvLabelMode.Always)
+        },
+    )
+}
+
+@Composable
+private fun BooleanSegmentedRow(
+    label: String,
+    value: Boolean,
+    trueLabel: String,
+    falseLabel: String,
+    onChange: (Boolean) -> Unit,
+) {
+    SegmentedOptionRow(label) {
+        TvSegmentedPill(
+            options = listOf(
+                TvSegmentedOption(label = trueLabel, selected = value, onClick = { onChange(true) }),
+                TvSegmentedOption(label = falseLabel, selected = !value, onClick = { onChange(false) }),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SegmentedOptionRow(
+    label: String,
+    content: @Composable () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = TvType.body, color = TvColors.TextPrimary, modifier = Modifier.weight(1f))
+        content()
+    }
 }
 
 @Composable

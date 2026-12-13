@@ -1,11 +1,16 @@
 package com.github.gbandszxc.lunariafiles.viewmodel
 
 import com.github.gbandszxc.lunariafiles.data.CodeLanguage
+import com.github.gbandszxc.lunariafiles.data.CodeReadingSettings
+import com.github.gbandszxc.lunariafiles.data.NovelReadingSettings
+import com.github.gbandszxc.lunariafiles.data.PlainReadingSettings
 import com.github.gbandszxc.lunariafiles.data.ReadingLocation
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
 import com.github.gbandszxc.lunariafiles.data.ReadingOptions
 import com.github.gbandszxc.lunariafiles.data.ReadingState
+import com.github.gbandszxc.lunariafiles.data.TextReadingSettings
 import com.github.gbandszxc.lunariafiles.data.persistence.ReadingRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.TextSettingsRepository
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.reader.BookFormat
 import com.github.gbandszxc.lunariafiles.domain.reader.Chapter
@@ -17,15 +22,19 @@ import com.github.gbandszxc.lunariafiles.domain.reader.ReaderSection
 import com.github.gbandszxc.lunariafiles.domain.reader.bookFormat
 import com.github.gbandszxc.lunariafiles.domain.reader.openDocument
 import com.github.gbandszxc.lunariafiles.domain.reader.optionalResource
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -35,6 +44,7 @@ import kotlinx.coroutines.withContext
 
 internal data class ReaderState(
     val options: ReadingOptions = ReadingOptions(),
+    val settings: TextReadingSettings = TextReadingSettings.Default,
     val location: ReadingLocation = ReadingLocation(),
     val info: DocumentInfo? = null,
     val catalog: ReaderCatalog = ReaderCatalog(),
@@ -59,19 +69,55 @@ internal data class ReaderState(
 
 private data class Target(val location: ReadingLocation, val anchor: String? = null, val serial: Long = 0)
 
+private sealed interface SettingsCommand {
+    data class SaveNovel(val value: NovelReadingSettings) : SettingsCommand
+    data class SaveCode(val value: CodeReadingSettings) : SettingsCommand
+    data class SavePlain(val value: PlainReadingSettings) : SettingsCommand
+    data object ResetNovel : SettingsCommand
+    data object ResetCode : SettingsCommand
+    data object ResetPlain : SettingsCommand
+}
+
 /** 与当前预览的 Job 同寿命。翻页、跳章、切编码共用一个可取消的打开会话。 */
 class ReaderController internal constructor(
     internal val media: StreamingMedia,
     private val restore: suspend () -> ReadingState,
     private val save: suspend (ReadingState) -> Unit,
+    private val observeSettings: () -> Flow<TextReadingSettings> = { emptyFlow() },
+    private val readSettings: suspend () -> TextReadingSettings = { TextReadingSettings.Default },
+    private val saveNovel: suspend (NovelReadingSettings) -> Unit = {},
+    private val saveCode: suspend (CodeReadingSettings) -> Unit = {},
+    private val savePlain: suspend (PlainReadingSettings) -> Unit = {},
+    private val resetNovel: suspend () -> Unit = {},
+    private val resetCode: suspend () -> Unit = {},
+    private val resetPlain: suspend () -> Unit = {},
 ) {
-    internal constructor(media: StreamingMedia, repository: ReadingRepository) : this(
-        media, { repository.read(media.item) }, { repository.save(media.item, it) },
+    internal constructor(
+        media: StreamingMedia,
+        repository: ReadingRepository,
+        textSettings: TextSettingsRepository,
+    ) : this(
+        media = media,
+        restore = { repository.read(media.item) },
+        save = { repository.save(media.item, it) },
+        observeSettings = { textSettings.settings },
+        readSettings = { textSettings.read() },
+        saveNovel = textSettings::saveNovel,
+        saveCode = textSettings::saveCode,
+        savePlain = textSettings::savePlain,
+        resetNovel = textSettings::resetNovel,
+        resetCode = textSettings::resetCode,
+        resetPlain = textSettings::resetPlain,
     )
 
     private val view = MutableStateFlow(ReaderState())
     internal val state = view.asStateFlow()
     private val updates = MutableStateFlow<ReadingState?>(null)
+    private val pendingSettingsCommands = ArrayDeque<Pair<Long, SettingsCommand>>()
+    private val settingsSignal = Channel<Unit>(Channel.CONFLATED)
+    private val settingsMutationSerial = AtomicLong(0L)
+    private val settingsCompletedSerial = AtomicLong(0L)
+    private val settingsLock = Any()
     private val reopen = MutableStateFlow(0)
     private val target = MutableStateFlow(Target(ReadingLocation()))
     private val io = Mutex()
@@ -86,11 +132,35 @@ class ReaderController internal constructor(
 
     internal suspend fun run(onOpen: () -> Unit) = coroutineScope {
         val initial = optionalResource { restore() } ?: ReadingState()
-        view.value = ReaderState(options = initial.options, location = initial.location)
+        val initialSettings = optionalResource { readSettings() }?.normalized() ?: TextReadingSettings.Default
+        synchronized(settingsLock) {
+            view.value = ReaderState(
+                options = initial.options,
+                settings = if (settingsMutationSerial.get() == 0L) initialSettings else view.value.settings,
+                location = initial.location,
+            )
+        }
         val writer = launch {
             updates.filterNotNull().collectLatest {
                 delay(350)
                 optionalResource { save(it) }
+            }
+        }
+        val settingsWriter = launch {
+            for (unit in settingsSignal) {
+                drainSettingsCommands()
+            }
+        }
+        val settingsObserver = launch {
+            observeSettings().collect { latest ->
+                val normalized = latest.normalized()
+                synchronized(settingsLock) {
+                    if (settingsCompletedSerial.get() == settingsMutationSerial.get()) {
+                        view.update { current ->
+                            if (current.settings == normalized) current else current.copy(settings = normalized)
+                        }
+                    }
+                }
             }
         }
         var recorded = false
@@ -162,8 +232,35 @@ class ReaderController internal constructor(
             }
         } finally {
             withContext(NonCancellable) {
+                settingsObserver.cancelAndJoin()
+                settingsSignal.close()
+                settingsWriter.join()
+                drainSettingsCommands()
                 writer.cancelAndJoin()
                 updates.value?.let { last -> optionalResource { save(last) } }
+            }
+        }
+    }
+
+    private suspend fun drainSettingsCommands() = withContext(NonCancellable) {
+        while (true) {
+            val (serial, command) = synchronized(settingsLock) {
+                pendingSettingsCommands.removeFirstOrNull()
+            } ?: break
+            executeSettingsCommand(command)
+            settingsCompletedSerial.set(serial)
+        }
+    }
+
+    private suspend fun executeSettingsCommand(command: SettingsCommand) {
+        optionalResource {
+            when (command) {
+                is SettingsCommand.SaveNovel -> saveNovel(command.value)
+                is SettingsCommand.SaveCode -> saveCode(command.value)
+                is SettingsCommand.SavePlain -> savePlain(command.value)
+                SettingsCommand.ResetNovel -> resetNovel()
+                SettingsCommand.ResetCode -> resetCode()
+                SettingsCommand.ResetPlain -> resetPlain()
             }
         }
     }
@@ -174,18 +271,76 @@ class ReaderController internal constructor(
         updates.value = ReadingState(current.options, current.location.copy(resource = section.resumeResource))
     }
 
+    private fun applySettingsChange(
+        transform: (TextReadingSettings) -> Pair<TextReadingSettings, SettingsCommand>?,
+    ) {
+        synchronized(settingsLock) {
+            val current = view.value.settings
+            val (updated, command) = transform(current) ?: return
+            val normalized = updated.normalized()
+            val serial = settingsMutationSerial.incrementAndGet()
+            view.update { it.copy(settings = normalized) }
+            pendingSettingsCommands.addLast(serial to command)
+            settingsSignal.trySend(Unit)
+        }
+    }
+
+    internal fun updateNovelSettings(transform: (NovelReadingSettings) -> NovelReadingSettings) {
+        applySettingsChange { current ->
+            val next = transform(current.novel).normalized()
+            if (next == current.novel) null
+            else current.copy(novel = next) to SettingsCommand.SaveNovel(next)
+        }
+    }
+
+    internal fun updateCodeSettings(transform: (CodeReadingSettings) -> CodeReadingSettings) {
+        applySettingsChange { current ->
+            val next = transform(current.code).normalized()
+            if (next == current.code) null
+            else current.copy(code = next) to SettingsCommand.SaveCode(next)
+        }
+    }
+
+    internal fun updatePlainSettings(transform: (PlainReadingSettings) -> PlainReadingSettings) {
+        applySettingsChange { current ->
+            val next = transform(current.plain).normalized()
+            if (next == current.plain) null
+            else current.copy(plain = next) to SettingsCommand.SavePlain(next)
+        }
+    }
+
+    internal fun resetNovelSettings() {
+        applySettingsChange { current ->
+            if (current.isNovelDefault) null
+            else current.copy(novel = NovelReadingSettings.Default) to SettingsCommand.ResetNovel
+        }
+    }
+
+    internal fun resetCodeSettings() {
+        applySettingsChange { current ->
+            if (current.isCodeDefault) null
+            else current.copy(code = CodeReadingSettings.Default) to SettingsCommand.ResetCode
+        }
+    }
+
+    internal fun resetPlainSettings() {
+        applySettingsChange { current ->
+            if (current.isPlainDefault) null
+            else current.copy(plain = PlainReadingSettings.Default) to SettingsCommand.ResetPlain
+        }
+    }
+
     internal fun setOptions(options: ReadingOptions) {
         val before = view.value
-        val normalized = options.normalized()
-        if (normalized == before.options) return
-        var after = before.copy(options = normalized)
+        if (options == before.options) return
+        var after = before.copy(options = options)
         val section = before.section
         if (section?.markup != null && before.mode != after.mode) {
             val offset = mapReadingOffset(section.content(before.mode), section.content(after.mode), before.location.offset)
             after = after.copy(location = before.location.copy(offset = offset))
         }
         view.value = after
-        if (before.options.encoding != normalized.encoding || before.options.language != normalized.language) {
+        if (before.options.encoding != options.encoding || before.options.language != options.language) {
             reopen.value++
         } else {
             rememberProgress()

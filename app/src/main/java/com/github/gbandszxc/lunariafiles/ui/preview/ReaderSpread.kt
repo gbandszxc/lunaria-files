@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import com.github.gbandszxc.lunariafiles.data.ReadingLocation
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
-import com.github.gbandszxc.lunariafiles.data.ReadingOptions
+import com.github.gbandszxc.lunariafiles.data.TextReadingSettings
 import com.github.gbandszxc.lunariafiles.domain.reader.ReaderSection
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.viewmodel.ReaderController
@@ -25,7 +25,7 @@ internal fun Density.readingArea(
     width: Int,
     height: Int,
     mode: ReadingMode,
-    options: ReadingOptions,
+    settings: TextReadingSettings,
 ): ReadingArea {
     if (mode != ReadingMode.Novel) {
         return ReadingArea(
@@ -34,15 +34,16 @@ internal fun Density.readingArea(
             gap = 0, doublePage = false,
         )
     }
-    val em = options.novelFontSp.sp.toPx()
-    val doublePage = options.novelDoublePage && width > height && width >= 24 * em
+    val novel = settings.novel
+    val em = novel.fontSp.sp.toPx()
+    val doublePage = novel.doublePage && width > height && width >= 24 * em
     val gap = if (doublePage) (width * 0.044f).roundToInt() else 0
     val columns = if (doublePage) 2 else 1
     val margin = minOf(TvSpacing.lg.roundToPx(), width / 32)
     val available = (width - gap - 2 * margin) / columns
-    // 1080p 默认每栏约 36 个全角字。超宽屏和单页也限制行长，避免视线跨越整个屏幕。
+    // 1080p 默认 20sp 每栏约 28 个全角字。超宽屏和单页也限制行长，避免视线跨越整个屏幕。
     val maxMeasure = minOf(width.toFloat() / columns, em * if (doublePage) 42 else 54)
-    val pageWidth = (maxMeasure * options.widthPercent / 100).roundToInt().coerceAtMost(available)
+    val pageWidth = (maxMeasure * novel.widthPercent / 100).roundToInt().coerceAtMost(available)
     return ReadingArea(pageWidth.coerceAtLeast(1), (height * 0.90f).roundToInt().coerceAtLeast(1), gap, doublePage)
 }
 

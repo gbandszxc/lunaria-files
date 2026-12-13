@@ -4,16 +4,22 @@ import android.view.KeyEvent
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.gbandszxc.lunariafiles.data.CodeLanguage
+import com.github.gbandszxc.lunariafiles.data.CodeReadingSettings
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.NovelPaper
+import com.github.gbandszxc.lunariafiles.data.NovelReadingSettings
+import com.github.gbandszxc.lunariafiles.data.PlainReadingSettings
 import com.github.gbandszxc.lunariafiles.data.ReadingLocation
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
 import com.github.gbandszxc.lunariafiles.data.ReadingOptions
 import com.github.gbandszxc.lunariafiles.data.ReadingState
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
+import com.github.gbandszxc.lunariafiles.data.TextEncoding
+import com.github.gbandszxc.lunariafiles.data.TextReadingSettings
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import kotlinx.coroutines.flow.first
@@ -198,8 +204,7 @@ class AppDatabaseTest {
         val book = FileItem("a.epub", FileHandle("smb:nas", SourceKind.Smb, "a.epub"), FileKind.Text, 42L, 100L)
         val local = book.copy(handle = FileHandle("local", SourceKind.Local, "a.epub"))
         val saved = ReadingState(
-            ReadingOptions(mode = ReadingMode.Novel, novelFontSp = 27, widthPercent = 70,
-                novelDoublePage = false, novelPaper = NovelPaper.Night),
+            ReadingOptions(mode = ReadingMode.Novel, encoding = TextEncoding.Utf8, language = CodeLanguage.Kotlin),
             ReadingLocation("content/ch01.xhtml", 130),
         )
         val reading = ReadingRepository(database)
@@ -212,6 +217,35 @@ class AppDatabaseTest {
         reading.save(book, saved)
         assertEquals(ReadingState(), reading.read(book))
         assertEquals(12, reading.read(local).location.offset)
+    }
+
+    @Test
+    fun text_reading_settings_persist_and_reset_by_mode_without_affecting_other_preferences() = runBlocking {
+        database.appPreferenceDao().put(AppPreferenceEntity(DisplaySettingsRepository.FONT_SCALE_KEY, "1.15"))
+        val repository = TextSettingsRepository(database)
+        assertEquals(TextReadingSettings.Default, repository.read())
+
+        val novel = NovelReadingSettings(fontSp = 28, lineHeightPercent = 175, paragraphGapDp = 12, widthPercent = 80, doublePage = false, paper = NovelPaper.Night)
+        val code = CodeReadingSettings(fontSp = 22, wrapLines = false)
+        val plain = PlainReadingSettings(fontSp = 25, showLineNumbers = true)
+        repository.saveNovel(novel)
+        repository.saveCode(code)
+        repository.savePlain(plain)
+        assertEquals(TextReadingSettings(novel, code, plain), TextSettingsRepository(database).settings.first())
+
+        repository.resetCode()
+        assertEquals(TextReadingSettings(novel, CodeReadingSettings.Default, plain), repository.read())
+
+        repository.resetNovel()
+        assertEquals(TextReadingSettings(NovelReadingSettings.Default, CodeReadingSettings.Default, plain), repository.read())
+
+        repository.resetPlain()
+        assertEquals(TextReadingSettings.Default, repository.read())
+
+        repository.save(TextReadingSettings(novel, code, plain))
+        repository.resetAll()
+        assertEquals(TextReadingSettings.Default, repository.read())
+        assertEquals("1.15", database.appPreferenceDao().observeValue(DisplaySettingsRepository.FONT_SCALE_KEY).first())
     }
 
     @Test

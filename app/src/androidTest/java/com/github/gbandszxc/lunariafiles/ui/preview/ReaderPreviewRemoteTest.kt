@@ -4,19 +4,28 @@ import android.view.KeyEvent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
+import com.github.gbandszxc.lunariafiles.data.CodeReadingSettings
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
+import com.github.gbandszxc.lunariafiles.data.NovelReadingSettings
+import com.github.gbandszxc.lunariafiles.data.PlainReadingSettings
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
 import com.github.gbandszxc.lunariafiles.data.ReadingState
+import com.github.gbandszxc.lunariafiles.data.TextReadingSettings
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.ui.theme.TvDisplayScale
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
@@ -25,6 +34,7 @@ import com.github.gbandszxc.lunariafiles.viewmodel.ReaderController
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -98,7 +108,7 @@ class ReaderPreviewRemoteTest {
         val controller = open(".epub") { writeBook(it, "<p>海边的灯亮了。</p>".repeat(180)) }
         compose.waitUntil(5_000) { controller.state.value.section != null }
         compose.runOnIdle {
-            controller.setOptions(controller.state.value.options.copy(novelDoublePage = false))
+            controller.updateNovelSettings { it.copy(doublePage = false) }
             controller.jump(controller.state.value.catalog.chapters[2])
         }
         compose.waitUntil(5_000) {
@@ -123,11 +133,11 @@ class ReaderPreviewRemoteTest {
         }
         val initial = checkPages(5)
         compose.runOnIdle {
-            controller.setOptions(controller.state.value.options.copy(paragraphGapDp = 24))
+            controller.updateNovelSettings { it.copy(paragraphGapDp = 24) }
         }
         val spaced = checkPages(initial)
         compose.runOnIdle {
-            controller.setOptions(controller.state.value.options.copy(novelFontSp = 26))
+            controller.updateNovelSettings { it.copy(fontSp = 26) }
         }
         checkPages(spaced)
     }
@@ -169,6 +179,63 @@ class ReaderPreviewRemoteTest {
         assertEquals(position, controller.state.value.location)
     }
 
+    @Test
+    fun modeSpecificSettingsDialogsExposeOnlyOwnSettingsAndSyncGlobally() {
+        val store = MutableStateFlow(TextReadingSettings.Default)
+        val controller = open(".kt", store) { it.writeText("val answer = 42\n".repeat(40)) }
+        compose.waitUntil(5_000) { controller.state.value.mode == ReadingMode.Code && controller.state.value.section != null }
+
+        fun inDialog(text: String) = compose.onNode(hasAnyAncestor(isDialog()) and hasText(text))
+        fun inDialogAction(description: String) =
+            compose.onNode(hasAnyAncestor(isDialog()) and androidx.compose.ui.test.hasContentDescription(description))
+
+        press(KeyEvent.KEYCODE_ENTER)
+        compose.onNodeWithContentDescription("代码设置").performClick()
+        inDialog("代码设置").assertExists()
+        inDialog("全局生效").assertExists()
+        inDialog("自动换行").assertExists()
+        inDialog("行距").assertDoesNotExist()
+        inDialog("显示行号").assertDoesNotExist()
+        inDialogAction("恢复默认").assertIsNotEnabled()
+        inDialogAction("增大字号").performClick()
+        compose.waitUntil(5_000) { store.value.code.fontSp == 18 && store.value.plain.fontSp == 17 }
+        inDialogAction("恢复默认").performClick()
+        compose.waitUntil(5_000) { store.value.code.fontSp == 17 }
+        inDialogAction("完成").performClick()
+
+        compose.runOnIdle {
+            controller.setOptions(controller.state.value.options.copy(mode = ReadingMode.Plain))
+        }
+        compose.waitUntil(5_000) { controller.state.value.mode == ReadingMode.Plain }
+        press(KeyEvent.KEYCODE_ENTER)
+        compose.onNodeWithContentDescription("纯文本设置").performClick()
+        inDialog("纯文本设置").assertExists()
+        inDialog("显示行号").assertExists()
+        inDialog("自动换行").assertDoesNotExist()
+        inDialog("行距").assertDoesNotExist()
+        inDialogAction("增大字号").performClick()
+        compose.waitUntil(5_000) { store.value.plain.fontSp == 18 && store.value.code.fontSp == 17 }
+        inDialogAction("完成").performClick()
+
+        compose.runOnIdle {
+            controller.setOptions(controller.state.value.options.copy(mode = ReadingMode.Novel))
+        }
+        compose.waitUntil(5_000) { controller.state.value.mode == ReadingMode.Novel }
+        press(KeyEvent.KEYCODE_ENTER)
+        compose.onNodeWithContentDescription("小说设置").performClick()
+        inDialog("小说设置").assertExists()
+        inDialog("行距").assertExists()
+        inDialog("纸色").assertExists()
+        inDialog("横屏双页").assertExists()
+        inDialog("自动换行").assertDoesNotExist()
+        inDialog("显示行号").assertDoesNotExist()
+        inDialog("20 sp").assertExists()
+        inDialogAction("增大字号").performClick()
+        compose.waitUntil(5_000) { store.value.novel.fontSp == 21 }
+        inDialogAction("恢复默认").performClick()
+        compose.waitUntil(5_000) { store.value.novel.fontSp == 20 }
+    }
+
     private fun bounds(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 
     private fun press(code: Int) {
@@ -176,12 +243,28 @@ class ReaderPreviewRemoteTest {
         compose.waitForIdle()
     }
 
-    private fun open(extension: String, write: (File) -> Unit): ReaderController {
+    private fun open(
+        extension: String,
+        store: MutableStateFlow<TextReadingSettings> = MutableStateFlow(TextReadingSettings.Default),
+        write: (File) -> Unit,
+    ): ReaderController {
         val directory = instrumentation.targetContext.cacheDir
         val file = File.createTempFile("reader", extension, directory).also(write)
         val source = LocalFileSource(directory)
         val item = FileItem(file.name, FileHandle(source.key, source.kind, file.name), FileKind.Text, file.length(), null)
-        val controller = ReaderController(StreamingMedia(source, item), { ReadingState() }, {})
+        val controller = ReaderController(
+            media = StreamingMedia(source, item),
+            restore = { ReadingState() },
+            save = {},
+            observeSettings = { store },
+            readSettings = { store.value },
+            saveNovel = { novel -> store.value = store.value.copy(novel = novel) },
+            saveCode = { code -> store.value = store.value.copy(code = code) },
+            savePlain = { plain -> store.value = store.value.copy(plain = plain) },
+            resetNovel = { store.value = store.value.copy(novel = NovelReadingSettings.Default) },
+            resetCode = { store.value = store.value.copy(code = CodeReadingSettings.Default) },
+            resetPlain = { store.value = store.value.copy(plain = PlainReadingSettings.Default) },
+        )
         compose.setContent {
             LaunchedEffect(controller) {
                 try {

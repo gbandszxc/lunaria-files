@@ -54,21 +54,81 @@ internal data class ReadingOptions(
     val mode: ReadingMode = ReadingMode.Auto,
     val encoding: TextEncoding = TextEncoding.Auto,
     val language: CodeLanguage = CodeLanguage.Auto,
-    val novelFontSp: Int = 16,
-    val lineHeightPercent: Int = 155,
-    val paragraphGapDp: Int = 8,
-    val widthPercent: Int = 90,
-    val wrapCode: Boolean = true,
-    val showLineNumbers: Boolean = false,
-    val novelDoublePage: Boolean = true,
-    val novelPaper: NovelPaper = NovelPaper.Green,
+)
+
+internal data class NovelReadingSettings(
+    val fontSp: Int = DEFAULT_FONT_SP,
+    val lineHeightPercent: Int = DEFAULT_LINE_HEIGHT_PERCENT,
+    val paragraphGapDp: Int = DEFAULT_PARAGRAPH_GAP_DP,
+    val widthPercent: Int = DEFAULT_WIDTH_PERCENT,
+    val doublePage: Boolean = true,
+    val paper: NovelPaper = NovelPaper.Green,
 ) {
     fun normalized() = copy(
-        novelFontSp = novelFontSp.coerceIn(12, 39),
-        lineHeightPercent = lineHeightPercent.coerceIn(120, 220),
-        paragraphGapDp = paragraphGapDp.coerceIn(0, 24),
-        widthPercent = widthPercent.coerceIn(50, 100),
+        fontSp = fontSp.coerceIn(FONT_RANGE),
+        lineHeightPercent = lineHeightPercent.coerceIn(LINE_HEIGHT_RANGE),
+        paragraphGapDp = paragraphGapDp.coerceIn(PARAGRAPH_GAP_RANGE),
+        widthPercent = widthPercent.coerceIn(WIDTH_PERCENT_RANGE),
     )
+
+    companion object {
+        const val DEFAULT_FONT_SP = 20
+        const val DEFAULT_LINE_HEIGHT_PERCENT = 155
+        const val DEFAULT_PARAGRAPH_GAP_DP = 8
+        const val DEFAULT_WIDTH_PERCENT = 90
+        val FONT_RANGE = 12..39
+        val LINE_HEIGHT_RANGE = 120..220
+        val PARAGRAPH_GAP_RANGE = 0..24
+        val WIDTH_PERCENT_RANGE = 50..100
+        val Default = NovelReadingSettings()
+    }
+}
+
+internal data class CodeReadingSettings(
+    val fontSp: Int = DEFAULT_FONT_SP,
+    val wrapLines: Boolean = true,
+) {
+    fun normalized() = copy(fontSp = fontSp.coerceIn(FONT_RANGE))
+
+    companion object {
+        const val DEFAULT_FONT_SP = 17
+        val FONT_RANGE = 12..39
+        val Default = CodeReadingSettings()
+    }
+}
+
+internal data class PlainReadingSettings(
+    val fontSp: Int = DEFAULT_FONT_SP,
+    val showLineNumbers: Boolean = false,
+) {
+    fun normalized() = copy(fontSp = fontSp.coerceIn(FONT_RANGE))
+
+    companion object {
+        const val DEFAULT_FONT_SP = 17
+        val FONT_RANGE = 12..39
+        val Default = PlainReadingSettings()
+    }
+}
+
+internal data class TextReadingSettings(
+    val novel: NovelReadingSettings = NovelReadingSettings(),
+    val code: CodeReadingSettings = CodeReadingSettings(),
+    val plain: PlainReadingSettings = PlainReadingSettings(),
+) {
+    val isNovelDefault: Boolean get() = normalized().novel == NovelReadingSettings.Default
+    val isCodeDefault: Boolean get() = normalized().code == CodeReadingSettings.Default
+    val isPlainDefault: Boolean get() = normalized().plain == PlainReadingSettings.Default
+    val isDefault: Boolean get() = isNovelDefault && isCodeDefault && isPlainDefault
+
+    fun normalized() = copy(
+        novel = novel.normalized(),
+        code = code.normalized(),
+        plain = plain.normalized(),
+    )
+
+    companion object {
+        val Default = TextReadingSettings()
+    }
 }
 
 internal data class ReadingState(

@@ -91,7 +91,7 @@ fun TextPreview(name: String, state: PreviewState, onBack: () -> Unit) {
         val mode = reader.mode
         var dialog by remember { mutableStateOf<ReaderDialog?>(null) }
         var controls by remember { mutableStateOf(false) }
-        val paper = reader.options.novelPaper.takeIf { mode == ReadingMode.Novel }
+        val paper = reader.settings.novel.paper.takeIf { mode == ReadingMode.Novel }
         val shortcuts = LocalAppShortcuts.current
         Box(
             Modifier.fillMaxSize().background(paper?.background ?: TvColors.Background)
@@ -141,7 +141,7 @@ private fun ReaderViewport(
     val body = remember { FocusRequester() }
     val focus = remember(reader.mode) { ReaderFocus(reader.mode) }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val area = density.readingArea(constraints.maxWidth, constraints.maxHeight, reader.mode, reader.options)
+        val area = density.readingArea(constraints.maxWidth, constraints.maxHeight, reader.mode, reader.settings)
         val measurer = rememberReaderMeasurer(reader, area.width, area.height)
         val pager = remember(measurer, controller) { ReaderPager(measurer, controller) }
         val spread = rememberSpread(pager, reader, content, area.doublePage)
@@ -164,7 +164,7 @@ private fun ReaderViewport(
                     val previous = pager.previousSpread(spread.first)
                     val current = controller.state.value
                     if (previous != null && !current.loading && current.location == reader.location &&
-                        current.options == reader.options
+                        current.options == reader.options && current.settings == reader.settings
                     ) controller.turnTo(previous)
                 } finally {
                     findingPrevious = false
@@ -237,7 +237,7 @@ private fun ReaderViewport(
             if (busy) TvSpinner(size = PreviewSpinnerSize)
             if (panning && !controls) {
                 TvChip("左右键横向移动 · 返回退出横移", Modifier.align(Alignment.BottomCenter)
-                    .background(TvColors.GlassOverlay, TvPillShape))
+                    .background(TvColors.GlassFallbackOpaque, TvPillShape))
             }
         }
         PreviewControlsVisibility(visible = controls) {
@@ -262,7 +262,7 @@ private fun PageContent(
     pan: Float,
 ) {
     val density = LocalDensity.current
-    val ink = if (reader.mode == ReadingMode.Novel) reader.options.novelPaper.ink else TvColors.TextSecondary
+    val ink = if (reader.mode == ReadingMode.Novel) reader.settings.novel.paper.ink else TvColors.TextSecondary
     val page = with(density) { Modifier.size(area.width.toDp(), area.height.toDp()) }
     Row(horizontalArrangement = Arrangement.spacedBy(with(density) { area.gap.toDp() })) {
         Box(page.testTag("reader-page-start")) {

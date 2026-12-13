@@ -22,6 +22,7 @@ import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.VideoPlayMode
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.ReadingRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.TextSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingOptions
@@ -371,6 +372,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val navigation = BrowserNavigationRepository(app)
     private val history = FileOpenHistoryRepository(app)
     private val reading = ReadingRepository(app)
+    private val textSettings = TextSettingsRepository(app)
     private val videoPositions = VideoPlaybackPositionRepository(app)
     private val imageReading = ImageReadingRepository(app)
     private val videoPositionMutex = Mutex()
@@ -1212,7 +1214,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val source = sources[handle.sourceKey] ?: return showError("文件源不存在")
         val screen = Screen.TextPreview(handle.sourceKey, handle.path, item.name)
         val media = StreamingMedia(source, item)
-        val reader = ReaderController(media, reading)
+        val reader = ReaderController(media, reading, textSettings)
         previewJob?.cancel()
         _state.update { it.copy(screen = screen, preview = PreviewState(reader = reader, media = media)) }
         previewJob = viewModelScope.launch {

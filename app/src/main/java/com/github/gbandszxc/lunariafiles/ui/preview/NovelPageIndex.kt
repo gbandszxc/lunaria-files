@@ -9,6 +9,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import com.github.gbandszxc.lunariafiles.data.CodeLanguage
 import com.github.gbandszxc.lunariafiles.data.NovelPaper
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
+import com.github.gbandszxc.lunariafiles.data.TextReadingSettings
 import com.github.gbandszxc.lunariafiles.domain.reader.optionalResource
 import com.github.gbandszxc.lunariafiles.viewmodel.ReaderController
 import com.github.gbandszxc.lunariafiles.viewmodel.ReaderState
@@ -66,9 +67,9 @@ internal fun rememberNovelProgress(
 ): String {
     // TXT 的章首会强制分页，等目录稳定后再算。纸色、翻页和 EPUB 的目录标题补全不影响页界。
     if (reader.catalog.indexing) return Counting
-    val options = reader.options.copy(novelPaper = NovelPaper.Green)
+    val novel = reader.settings.novel.copy(paper = NovelPaper.Green)
     val density = LocalDensity.current
-    return key(controller, reader.info, area, density, options) {
+    return key(controller, reader.info, area, density, novel) {
         // 单独的测量器和缓存，避免后台扫描与正文绘制竞争或冲掉当前页。
         val text = rememberTextMeasurer(cacheSize = 8)
         val pages by produceState<NovelPageIndex?>(null, text) {
@@ -76,7 +77,7 @@ internal fun rememberNovelProgress(
                 optionalResource {
                     val measurer = ReaderMeasurer(
                         text, density, area.width, area.height, ReadingMode.Novel,
-                        reader.language, options, reader.catalog.chapters,
+                        reader.language, TextReadingSettings(novel = novel), reader.catalog.chapters,
                     )
                     controller.countNovelPages(measurer, reader.language)
                 } ?: NovelPageIndex(emptyMap(), 0)

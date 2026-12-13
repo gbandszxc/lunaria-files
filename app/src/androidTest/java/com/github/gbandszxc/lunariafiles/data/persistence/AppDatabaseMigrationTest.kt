@@ -9,15 +9,17 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.security.KeyStore
 import java.util.UUID
+import com.github.gbandszxc.lunariafiles.data.CodeLanguage
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
-import com.github.gbandszxc.lunariafiles.data.NovelPaper
 import com.github.gbandszxc.lunariafiles.data.ReadingLocation
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
 import com.github.gbandszxc.lunariafiles.data.ReadingOptions
 import com.github.gbandszxc.lunariafiles.data.ReadingState
 import com.github.gbandszxc.lunariafiles.data.SourceKind
+import com.github.gbandszxc.lunariafiles.data.TextEncoding
+import com.github.gbandszxc.lunariafiles.data.TextReadingSettings
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -63,18 +65,70 @@ class AppDatabaseMigrationTest {
                 )
             }
         }
-        helper.runMigrationsAndValidate(databaseName, 11, true).close()
+        helper.runMigrationsAndValidate(databaseName, 11, true).use { v11 ->
+            v11.query(
+                "SELECT novelFontSp, paragraphGapDp, widthPercent, novelDoublePage, novelPaper FROM document_reading WHERE path = '85.epub'",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(16, cursor.getInt(0))
+                assertEquals(8, cursor.getInt(1))
+                assertEquals(90, cursor.getInt(2))
+                assertEquals(1, cursor.getInt(3))
+                assertEquals("Green", cursor.getString(4))
+            }
+            v11.query(
+                "SELECT novelFontSp, paragraphGapDp, widthPercent FROM document_reading WHERE path = '75.epub'",
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(23, cursor.getInt(0))
+                assertEquals(6, cursor.getInt(1))
+                assertEquals(75, cursor.getInt(2))
+            }
+        }
+        helper.runMigrationsAndValidate(databaseName, 12, true).close()
         val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
         try {
             val reading = ReadingRepository(db)
             fun item(path: String) = FileItem(path, FileHandle("local", SourceKind.Local, path), FileKind.Text, 42L, 100L)
-            val expected = ReadingState(
-                ReadingOptions(mode = ReadingMode.Novel, novelDoublePage = true, novelPaper = NovelPaper.Green),
-                ReadingLocation("ch03.xhtml", 903),
-            )
+            val expected = ReadingState(ReadingOptions(mode = ReadingMode.Novel), ReadingLocation("ch03.xhtml", 903))
             assertEquals(expected, reading.read(item("85.epub")))
-            val custom = expected.options.copy(novelFontSp = 23, paragraphGapDp = 6, widthPercent = 75)
-            assertEquals(expected.copy(options = custom), reading.read(item("75.epub")))
+            assertEquals(expected, reading.read(item("75.epub")))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun upgradingV11MovesReadingPreferencesToGlobalAndPreservesPerFileProgress() = runBlocking {
+        helper.createDatabase(databaseName, 11).use { old ->
+            old.execSQL(
+                """INSERT INTO document_reading (sourceKey, path, size, modifiedAtMillis, resource, characterOffset,
+                    mode, encoding, language, novelFontSp, lineHeightPercent, paragraphGapDp, widthPercent,
+                    wrapCode, showLineNumbers, novelDoublePage, novelPaper)
+                    VALUES ('local', 'note.kt', 42, 100, '0', 120, 'Code', 'Utf8', 'Kotlin', 28, 170, 12, 80, 0, 1, 0, 'Night')""",
+            )
+        }
+        helper.runMigrationsAndValidate(databaseName, 12, true).use { v12 ->
+            val columns = mutableSetOf<String>()
+            v12.query("PRAGMA table_info(document_reading)").use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) columns += cursor.getString(nameIndex)
+            }
+            assertFalse("novelFontSp" in columns)
+            assertFalse("wrapCode" in columns)
+            assertFalse("showLineNumbers" in columns)
+        }
+        val db = Room.databaseBuilder(context, AppDatabase::class.java, databaseName).build()
+        try {
+            val item = FileItem("note.kt", FileHandle("local", SourceKind.Local, "note.kt"), FileKind.Text, 42L, 100L)
+            assertEquals(
+                ReadingState(
+                    ReadingOptions(mode = ReadingMode.Code, encoding = TextEncoding.Utf8, language = CodeLanguage.Kotlin),
+                    ReadingLocation("0", 120),
+                ),
+                ReadingRepository(db).read(item),
+            )
+            assertEquals(TextReadingSettings.Default, TextSettingsRepository(db).read())
         } finally {
             db.close()
         }

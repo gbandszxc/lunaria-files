@@ -41,7 +41,7 @@ import coil3.compose.AsyncImage
 import com.github.gbandszxc.lunariafiles.data.CodeLanguage
 import com.github.gbandszxc.lunariafiles.data.NovelPaper
 import com.github.gbandszxc.lunariafiles.data.ReadingMode
-import com.github.gbandszxc.lunariafiles.data.ReadingOptions
+import com.github.gbandszxc.lunariafiles.data.TextReadingSettings
 import com.github.gbandszxc.lunariafiles.domain.reader.Chapter
 import com.github.gbandszxc.lunariafiles.domain.reader.ReaderSection
 import com.github.gbandszxc.lunariafiles.domain.reader.SyntaxSpan
@@ -91,14 +91,13 @@ internal data class PageLayout(
     val numberGap: Int,
     val totalLength: Int,
     val panLimit: Float,
+    val numberStyle: TextStyle,
 ) {
     val page get() = pages[pageIndex]
     val previousOffset get() = pages.getOrNull(pageIndex - 1)?.start ?: (window.start - 1).takeIf { it >= 0 }
     val nextOffset get() = pages.getOrNull(pageIndex + 1)?.start ?: window.end.takeIf { it < totalLength }
     val line get() = lines[page.rows.first].sourceLine
 }
-
-private val numberStyle = TvType.caption.copy(color = TvColors.TextSecondary, fontFamily = FontFamily.Monospace)
 
 internal val NovelPaper.background: Color
     get() = when (this) {
@@ -119,8 +118,8 @@ internal fun rememberReaderMeasurer(state: ReaderState, width: Int, height: Int)
     val measurer = rememberTextMeasurer(cacheSize = 8)
     val density = LocalDensity.current
     val chapters = if (state.mode == ReadingMode.Novel) state.catalog.chapters else emptyList()
-    return remember(measurer, density, width, height, state.mode, state.language, state.options, chapters) {
-        ReaderMeasurer(measurer, density, width, height, state.mode, state.language, state.options, chapters)
+    return remember(measurer, density, width, height, state.mode, state.language, state.settings, chapters) {
+        ReaderMeasurer(measurer, density, width, height, state.mode, state.language, state.settings, chapters)
     }
 }
 
@@ -132,27 +131,47 @@ internal class ReaderMeasurer(
     private val height: Int,
     mode: ReadingMode,
     private val language: CodeLanguage,
-    private val options: ReadingOptions,
+    settings: TextReadingSettings,
     chapters: List<Chapter>,
 ) {
     private val novel = mode == ReadingMode.Novel
     private val code = mode == ReadingMode.Code
-    private val wrap = !code || options.wrapCode
-    private val numbers = code || (!novel && options.showLineNumbers)
+    private val novelSettings = settings.novel
+    private val codeSettings = settings.code
+    private val plainSettings = settings.plain
+    private val wrap = !code || codeSettings.wrapLines
+    private val numbers = code || (!novel && plainSettings.showLineNumbers)
     private val numberGap = with(density) { TvSpacing.md.roundToPx() }
-    private val spacing = if (novel) with(density) { options.paragraphGapDp.dp.toPx() } else 0f
-    private val ruleGap = with(density) { (options.novelFontSp * 0.55f).sp.toPx() }
+    private val spacing = if (novel) with(density) { novelSettings.paragraphGapDp.dp.toPx() } else 0f
+    private val ruleGap = with(density) { (novelSettings.fontSp * 0.55f).sp.toPx() }
     private val titles = chapters.groupBy { it.location.resource }
     private val headingsByResource = mutableMapOf<String, Map<Int, String>>()
     private val cache = LinkedHashMap<Pair<String, Int>, PageLayout>(4, 0.75f, true)
+    private val activeNonNovelFontSp = if (code) codeSettings.fontSp else plainSettings.fontSp
+    private val numberStyle = TvType.caption.copy(
+        color = TvColors.TextSecondary,
+        fontFamily = FontFamily.Monospace,
+        fontSize = (activeNonNovelFontSp * 14f / 17f).coerceIn(11f, 32f).sp,
+        lineHeight = (activeNonNovelFontSp * 17f / 17f).coerceIn(14f, 40f).sp,
+    )
     private val style = when {
-        code -> TvType.body.copy(color = TvColors.TextPrimary, fontFamily = FontFamily.Monospace, textDirection = TextDirection.Ltr)
-        novel -> TvType.body.copy(
-            color = options.novelPaper.ink,
-            fontSize = options.novelFontSp.sp,
-            lineHeight = (options.novelFontSp * options.lineHeightPercent / 100f).sp,
+        code -> TvType.body.copy(
+            color = TvColors.TextPrimary,
+            fontFamily = FontFamily.Monospace,
+            textDirection = TextDirection.Ltr,
+            fontSize = codeSettings.fontSp.sp,
+            lineHeight = (codeSettings.fontSp * 24f / 17f).sp,
         )
-        else -> TvType.body.copy(color = TvColors.TextPrimary)
+        novel -> TvType.body.copy(
+            color = novelSettings.paper.ink,
+            fontSize = novelSettings.fontSp.sp,
+            lineHeight = (novelSettings.fontSp * novelSettings.lineHeightPercent / 100f).sp,
+        )
+        else -> TvType.body.copy(
+            color = TvColors.TextPrimary,
+            fontSize = plainSettings.fontSp.sp,
+            lineHeight = (plainSettings.fontSp * 24f / 17f).sp,
+        )
     }
 
     fun layout(section: ReaderSection, content: ReaderContent, offset: Int): PageLayout {
@@ -221,12 +240,12 @@ internal class ReaderMeasurer(
                 val typography = when {
                     heading -> style.copy(
                         textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold,
-                        fontSize = (options.novelFontSp * 1.4f).sp,
-                        lineHeight = (options.novelFontSp * 2f).sp,
+                        fontSize = (novelSettings.fontSp * 1.4f).sp,
+                        lineHeight = (novelSettings.fontSp * 2f).sp,
                     )
                     !continued && text.isNotEmpty() && !text.first().isWhitespace() &&
                         text.take(16).any { it in '\u3000'..'\u9fff' } ->
-                        style.copy(textIndent = TextIndent(firstLine = (options.novelFontSp * 2).sp))
+                        style.copy(textIndent = TextIndent(firstLine = (novelSettings.fontSp * 2).sp))
                     else -> style
                 }
                 append(AnnotatedString(text), start, typography, heading)
@@ -241,11 +260,11 @@ internal class ReaderMeasurer(
             else -> section.markup == null && section.next != null
         }
         val pages = pageRanges(lines, window.end, height.toFloat(), spacing, headings.keys, continues)
-        return PageLayout(window, lines, pages, 0, rows, gutter, numberGap, content.text.length, 0f)
+        return PageLayout(window, lines, pages, 0, rows, gutter, numberGap, content.text.length, 0f, numberStyle)
     }
 }
 
-private fun TextMeasurer.lineNumber(number: Long): TextLayoutResult = measure(number.toString(), numberStyle)
+private fun TextMeasurer.lineNumber(number: Long, style: TextStyle): TextLayoutResult = measure(number.toString(), style)
 
 @Composable
 internal fun ReaderPageCanvas(
@@ -268,10 +287,10 @@ internal fun ReaderPageCanvas(
     }
     val page = frame.page
     val measurer = rememberTextMeasurer(cacheSize = 40)
-    val numbers = remember(measurer, frame.gutter, page, frame.lines) {
+    val numbers = remember(measurer, frame.gutter, frame.numberStyle, page, frame.lines) {
         if (frame.gutter == 0) emptyMap() else page.rows.filter { index ->
             index == page.rows.first || frame.lines[index].startsParagraph
-        }.associateWith { measurer.lineNumber(frame.lines[it].sourceLine) }
+        }.associateWith { measurer.lineNumber(frame.lines[it].sourceLine, frame.numberStyle) }
     }
     val visible = remember(page, content) { AnnotatedString(content.text.substring(page.start, page.end)) }
     Canvas(Modifier.fillMaxSize().semantics { text = visible }) {
