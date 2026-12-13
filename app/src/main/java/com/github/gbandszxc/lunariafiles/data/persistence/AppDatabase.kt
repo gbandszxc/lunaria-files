@@ -374,6 +374,7 @@ internal data class StartupPreferencesSnapshot(
     val videoDecoderPreference: VideoDecoderPreference,
     val videoPlayMode: VideoPlayMode,
     val rememberVideoPosition: Boolean,
+    val imagePreloadCount: Int = ImageSettingsRepository.DEFAULT_PRELOAD_COUNT,
     val shortcuts: ShortcutBindings = ShortcutBindings.Default,
 )
 
@@ -392,6 +393,7 @@ internal class AppPreferencesSnapshotRepository internal constructor(database: A
                 it.storageValue == values[PlaybackSettingsRepository.VIDEO_PLAY_MODE_KEY]
             } ?: VideoPlayMode.Off,
             rememberVideoPosition = values[PlaybackSettingsRepository.REMEMBER_VIDEO_POSITION_KEY] != "false",
+            imagePreloadCount = ImageSettingsRepository.parsePreloadCount(values[ImageSettingsRepository.PRELOAD_COUNT_KEY]),
             shortcuts = ShortcutSettingsRepository.parseBindings(values),
         )
     }.distinctUntilChanged().flowOn(Dispatchers.IO)

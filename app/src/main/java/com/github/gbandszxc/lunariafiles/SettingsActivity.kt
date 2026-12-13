@@ -73,6 +73,7 @@ import com.github.gbandszxc.lunariafiles.data.deviceReleaseAbi
 import com.github.gbandszxc.lunariafiles.data.fontScalePercent
 import com.github.gbandszxc.lunariafiles.data.persistence.DisplaySettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.FileOpenHistoryRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.ImageSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.ScreenshotFormat
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
@@ -133,6 +134,7 @@ private enum class SettingsSection(val title: String) {
     Display("显示设置"),
     Playback("播放设置"),
     Text("文本设置"),
+    Image("图片设置"),
     Files("文件管理"),
     Shortcuts("快捷键"),
     Plugins("插件"),
@@ -145,6 +147,7 @@ class SettingsActivity : ComponentActivity() {
     private val displaySettings by lazy { DisplaySettingsRepository(applicationContext) }
     private val playbackSettings by lazy { PlaybackSettingsRepository(applicationContext) }
     private val textSettings by lazy { TextSettingsRepository(applicationContext) }
+    private val imageSettings by lazy { ImageSettingsRepository(applicationContext) }
     private val shortcutSettings by lazy { ShortcutSettingsRepository(applicationContext) }
     private val recycleBin by lazy { RecycleBinRepository(applicationContext) }
     private val cache by lazy { CacheRepository(applicationContext) }
@@ -158,6 +161,7 @@ class SettingsActivity : ComponentActivity() {
                 val videoDecoderPreference by playbackSettings.videoDecoderPreference.collectAsState(initial = VideoDecoderPreference.Smart)
                 val rememberVideoPosition by playbackSettings.rememberVideoPosition.collectAsState(initial = true)
                 val textReadingSettings by textSettings.settings.collectAsState(initial = TextReadingSettings.Default)
+                val imagePreloadCount by imageSettings.preloadCount.collectAsState(initial = ImageSettingsRepository.DEFAULT_PRELOAD_COUNT)
                 val shortcuts by shortcutSettings.bindings.collectAsState(initial = ShortcutBindings.Default)
                 val recycleSettings by recycleBin.settings.collectAsState(initial = RecycleSettings())
                 TvDisplayScale(fontScale = fontScale) {
@@ -180,6 +184,9 @@ class SettingsActivity : ComponentActivity() {
                         onResetCodeSettings = textSettings::resetCode,
                         onResetPlainSettings = textSettings::resetPlain,
                         onResetAllTextSettings = textSettings::resetAll,
+                        imagePreloadCount = imagePreloadCount,
+                        onSaveImagePreloadCount = imageSettings::setPreloadCount,
+                        onResetImagePreloadCount = imageSettings::resetPreloadCount,
                         shortcuts = shortcuts,
                         onBindShortcut = shortcutSettings::bind,
                         onClearShortcut = shortcutSettings::clear,
@@ -218,6 +225,9 @@ private fun SettingsScreen(
     onResetCodeSettings: suspend () -> Unit,
     onResetPlainSettings: suspend () -> Unit,
     onResetAllTextSettings: suspend () -> Unit,
+    imagePreloadCount: Int,
+    onSaveImagePreloadCount: suspend (Int) -> Unit,
+    onResetImagePreloadCount: suspend () -> Unit,
     shortcuts: ShortcutBindings,
     onBindShortcut: suspend (ShortcutAction, Int, ShortcutConflictResolution) -> ShortcutBindResult,
     onClearShortcut: suspend (ShortcutAction) -> Unit,
@@ -236,6 +246,7 @@ private fun SettingsScreen(
     val displayMenuFocus = remember { FocusRequester() }
     val playbackMenuFocus = remember { FocusRequester() }
     val textMenuFocus = remember { FocusRequester() }
+    val imageMenuFocus = remember { FocusRequester() }
     val filesMenuFocus = remember { FocusRequester() }
     val shortcutsMenuFocus = remember { FocusRequester() }
     val pluginsMenuFocus = remember { FocusRequester() }
@@ -243,6 +254,7 @@ private fun SettingsScreen(
     val recycleActionFocus = remember { FocusRequester() }
     val textActionFocus = remember { FocusRequester() }
     val textResetAllFocus = remember { FocusRequester() }
+    val imageActionFocus = remember { FocusRequester() }
     val shortcutActionFocus = remember { FocusRequester() }
     val shortcutResetAllFocus = remember { FocusRequester() }
     val cacheMenuFocus = remember { FocusRequester() }
@@ -260,6 +272,7 @@ private fun SettingsScreen(
         SettingsSection.Display -> if (percentage > DisplayScaleRange.first) decreaseFontFocus else increaseFontFocus
         SettingsSection.Playback -> playbackActionFocus
         SettingsSection.Text -> textActionFocus
+        SettingsSection.Image -> imageActionFocus
         SettingsSection.Files -> recycleActionFocus
         SettingsSection.Shortcuts -> shortcutActionFocus
         SettingsSection.Plugins -> pluginsActionFocus
@@ -271,6 +284,7 @@ private fun SettingsScreen(
         SettingsSection.Display -> displayMenuFocus
         SettingsSection.Playback -> playbackMenuFocus
         SettingsSection.Text -> textMenuFocus
+        SettingsSection.Image -> imageMenuFocus
         SettingsSection.Files -> filesMenuFocus
         SettingsSection.Shortcuts -> shortcutsMenuFocus
         SettingsSection.Plugins -> pluginsMenuFocus
@@ -340,6 +354,14 @@ private fun SettingsScreen(
                         focusRequester = textMenuFocus,
                         rightFocus = sectionContentFocus,
                         onClick = { section = SettingsSection.Text },
+                    )
+                    SettingsMenuItem(
+                        icon = TvIcons.Image,
+                        text = SettingsSection.Image.title,
+                        selected = section == SettingsSection.Image,
+                        focusRequester = imageMenuFocus,
+                        rightFocus = sectionContentFocus,
+                        onClick = { section = SettingsSection.Image },
                     )
                     SettingsMenuItem(
                         icon = TvIcons.Folder,
@@ -474,6 +496,14 @@ private fun SettingsScreen(
                                     onResetCode = onResetCodeSettings,
                                     onResetPlain = onResetPlainSettings,
                                     onResetAll = onResetAllTextSettings,
+                                    onMessage = hint::show,
+                                )
+                                SettingsSection.Image -> ImageSettingsContent(
+                                    preloadCount = imagePreloadCount,
+                                    menuFocus = imageMenuFocus,
+                                    firstActionFocus = imageActionFocus,
+                                    onSavePreloadCount = onSaveImagePreloadCount,
+                                    onResetPreloadCount = onResetImagePreloadCount,
                                     onMessage = hint::show,
                                 )
                                 SettingsSection.Files -> FileSettingsContent(

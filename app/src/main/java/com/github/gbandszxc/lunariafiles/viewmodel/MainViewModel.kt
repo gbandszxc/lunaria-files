@@ -27,6 +27,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.PlaybackSettingsReposi
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.ImageSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.VideoPlaybackPositionRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.domain.AudioLyricsRepository
@@ -156,6 +157,7 @@ data class MainUiState(
     val videoDecoderPreference: VideoDecoderPreference = VideoDecoderPreference.Smart,
     val videoPlayMode: VideoPlayMode = VideoPlayMode.Off,
     val rememberVideoPosition: Boolean = true,
+    val imagePreloadCount: Int = ImageSettingsRepository.DEFAULT_PRELOAD_COUNT,
     val shortcuts: ShortcutBindings = ShortcutBindings.Default,
     val browserEntryNonce: Int = 0,
     val focusBrowserContent: Boolean = false,
@@ -471,6 +473,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         videoDecoderPreference = settings.videoDecoderPreference,
                         videoPlayMode = settings.videoPlayMode,
                         rememberVideoPosition = settings.rememberVideoPosition,
+                        imagePreloadCount = settings.imagePreloadCount,
                         shortcuts = settings.shortcuts,
                     )
                 }

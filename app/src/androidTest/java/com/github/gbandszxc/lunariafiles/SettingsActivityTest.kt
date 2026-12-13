@@ -72,6 +72,7 @@ class SettingsActivityTest {
         waitForSettingsReady()
         composeRule
             .onNode(hasText("缓存设置") and hasClickAction())
+            .performScrollTo()
             .performClick()
             .assertIsSelected()
             .assertIsFocused()
@@ -83,6 +84,7 @@ class SettingsActivityTest {
         // 侧栏菜单顺序会随功能增减变化（如新增“播放设置”），直接点按“关于”避免依赖 ↓ 次数。
         composeRule
             .onNode(hasText("关于") and hasClickAction())
+            .performScrollTo()
             .performClick()
             .assertIsSelected()
 
@@ -102,7 +104,7 @@ class SettingsActivityTest {
     @Test
     fun updatePreviewShowsDownloadProgressAndRestoresFocusWhenClosed() {
         waitForDisplayMenuFocused()
-        composeRule.onNode(hasText("关于") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("关于") and hasClickAction()).performScrollTo().performClick()
         sendKey(Key.DirectionRight)
         sendKey(Key.DirectionDown)
 
@@ -160,7 +162,7 @@ class SettingsActivityTest {
         val listHeading = composeRule.onNode(heading and hasText("插件"))
         val detailHeading = composeRule.onNode(heading and hasText("动画弹幕"))
 
-        plugins.performClick()
+        plugins.performScrollTo().performClick()
         val headingTop = listHeading.fetchSemanticsNode().boundsInRoot.top
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(hasText("动画弹幕") and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
@@ -266,6 +268,45 @@ class SettingsActivityTest {
                 composeRule.onAllNodes(hasText("18 sp")).fetchSemanticsNodes().isEmpty()
         }
         composeRule.onNode(hasText("全部恢复默认") and hasClickAction()).assertIsNotEnabled()
+    }
+
+    @Test
+    fun imageSettingsAppearBelowTextAndSupportStepPersistAndReset() {
+        waitForDisplayMenuFocused()
+        val textBounds = composeRule.onNode(hasText("文本设置") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val imageBounds = composeRule.onNode(hasText("图片设置") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue(imageBounds.top > textBounds.bottom)
+
+        composeRule.onNode(hasText("图片设置") and hasClickAction()).performScrollTo().performClick()
+        if (composeRule.onAllNodes(hasText("6 张")).fetchSemanticsNodes().isEmpty()) {
+            composeRule.onNode(hasText("恢复默认") and hasClickAction()).performClick()
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodes(hasText("6 张")).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        composeRule.onNode(hasText("恢复默认") and hasClickAction()).assertIsNotEnabled()
+
+        sendKey(Key.DirectionRight)
+        composeRule.onNodeWithContentDescription("减少预加载张数").assertIsFocused()
+        repeat(6) { sendKey(Key.DirectionCenter) }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("关闭")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithContentDescription("减少预加载张数").assertIsNotEnabled()
+        composeRule.onNode(hasText("恢复默认") and hasClickAction()).assertIsEnabled()
+
+        composeRule.activityRule.scenario.recreate()
+        waitForDisplayMenuFocused()
+        composeRule.onNode(hasText("图片设置") and hasClickAction()).performScrollTo().performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("关闭")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNode(hasText("恢复默认") and hasClickAction()).performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("6 张")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNode(hasText("恢复默认") and hasClickAction()).assertIsNotEnabled()
     }
 
     @Test

@@ -413,4 +413,30 @@ class AppDatabaseTest {
         assertEquals(ShortcutBindings.Default, shortcuts.bindings.first())
         assertEquals(1.15f, snapshot.startupPreferences.first().fontScale, 0.001f)
     }
+
+    @Test
+    fun image_preload_count_defaults_to_6_clamps_range_and_resets_cleanly() = runBlocking {
+        database.appPreferenceDao().put(AppPreferenceEntity(DisplaySettingsRepository.FONT_SCALE_KEY, "1.1"))
+        val repository = ImageSettingsRepository(database)
+        val snapshot = AppPreferencesSnapshotRepository(database)
+
+        assertEquals(6, repository.preloadCount.first())
+        assertEquals(6, snapshot.startupPreferences.first().imagePreloadCount)
+
+        repository.setPreloadCount(0)
+        assertEquals(0, repository.preloadCount.first())
+        assertEquals(0, snapshot.startupPreferences.first().imagePreloadCount)
+
+        repository.setPreloadCount(99)
+        assertEquals(20, repository.preloadCount.first())
+
+        database.appPreferenceDao().put(AppPreferenceEntity(ImageSettingsRepository.PRELOAD_COUNT_KEY, "invalid"))
+        assertEquals(6, repository.preloadCount.first())
+
+        repository.setPreloadCount(12)
+        assertEquals(12, repository.preloadCount.first())
+        repository.resetPreloadCount()
+        assertEquals(6, repository.preloadCount.first())
+        assertEquals(1.1f, snapshot.startupPreferences.first().fontScale, 0.001f)
+    }
 }
