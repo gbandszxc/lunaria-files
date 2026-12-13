@@ -315,6 +315,7 @@ class MainActivity : ComponentActivity() {
                                 thumbnails = state.thumbnails,
                                 sort = state.browserSort,
                                 onReadingOptionsChange = viewModel::setImageReadingOptions,
+                                preloadCount = state.imagePreloadCount,
                                 onPrevious = { viewModel.movePreviewItem(-1) },
                                 onNext = { viewModel.movePreviewItem(1) },
                                 onSelect = viewModel::selectPreviewItem,

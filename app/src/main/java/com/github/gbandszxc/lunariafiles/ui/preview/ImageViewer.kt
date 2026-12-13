@@ -62,6 +62,7 @@ import coil3.size.Precision
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.persistence.ImageReadingOptions
+import com.github.gbandszxc.lunariafiles.data.persistence.ImageSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.domain.ComicNameOrder
@@ -123,6 +124,7 @@ fun ImageViewer(
     onBack: () -> Unit,
     sort: BrowserSort = BrowserSort(),
     onReadingOptionsChange: (ImageReadingOptions) -> Unit = {},
+    preloadCount: Int = ImageSettingsRepository.DEFAULT_PRELOAD_COUNT,
 ) {
     val options = state.imageOptions ?: ImageReadingOptions()
     val rightToLeft = options.doublePage && options.rightToLeft
@@ -148,17 +150,19 @@ fun ImageViewer(
         if (!options.doublePage || sorting || source == null) null
         else ImageSpreads(ordered.size, options.firstPageAlone, pairFromIndex) { ImageHeaders.aspect(source, ordered[it]) }
     }
-    var resolved by remember(pager, selectedIndex) { mutableStateOf(pager?.cached(selectedIndex)) }
+    var resolved by remember(pager, selectedIndex) { mutableStateOf(pager?.peekIfReady(selectedIndex)) }
     val spread = resolved ?: ImageSpread(selectedIndex)
     val ready = !sorting && (state.imageOptions != null || source == null) && (pager == null || resolved != null)
-    LaunchedEffect(pager, selectedIndex) {
+    LaunchedEffect(pager, selectedIndex, preloadCount) {
         if (pager == null) return@LaunchedEffect
         val current = pager.resolve(selectedIndex)
         resolved = current
-        delay(180)
-        for (distance in 1..2) {
-            pager.preload(current.last + distance)
-            pager.preload(current.first - distance)
+        if (preloadCount < 4) {
+            delay(180)
+            for (distance in 1..2) {
+                pager.preload(current.last + distance)
+                pager.preload(current.first - distance)
+            }
         }
     }
     val stage = remember(ordered, spread) { ImageStageState() }
@@ -168,6 +172,7 @@ fun ImageViewer(
     var pendingTurn by remember(selectedPath) { mutableStateOf<Boolean?>(null) }
     var lastTurnAt by remember { mutableLongStateOf(0L) }
     var fastTurning by remember { mutableStateOf(false) }
+    var preferForward by remember(ordered) { mutableStateOf(true) }
     fun turn(forward: Boolean) {
         if (!ready) {
             pendingTurn = forward
@@ -178,6 +183,7 @@ fun ImageViewer(
             fastTurning = now - lastTurnAt < 180
             lastTurnAt = now
         }
+        preferForward = forward
         if (options.doublePage) {
             ordered.getOrNull(spread.target(forward))?.let(onSelect)
         } else if (forward) onNext() else onPrevious()
@@ -294,8 +300,13 @@ fun ImageViewer(
                 images = ordered,
                 thumbnails = thumbnails,
                 spread = spread,
-                ready = ready && !fastTurning,
+                pager = pager,
+                spreadReady = ready,
+                allowNetworkLoad = ready && !fastTurning,
                 rightToLeft = rightToLeft,
+                doublePage = options.doublePage,
+                preloadCount = preloadCount,
+                preferForward = preferForward,
                 state = stage,
                 controlsVisible = controlsVisible,
                 onInfo = { showInfoDialog = true },
@@ -360,7 +371,12 @@ fun ImageViewer(
                                 focusRequester = filmFocus,
                                 onFocused = { returnToFilm = filmFocus },
                                 toolbarFocus = if (state.image != null) modeFocus else FocusRequester.Cancel,
-                                onSelect = { if (!selected) onSelect(item) },
+                                onSelect = {
+                                    if (!selected) {
+                                        preferForward = index >= selectedIndex
+                                        onSelect(item)
+                                    }
+                                },
                             )
                         }
                     }

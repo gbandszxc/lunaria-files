@@ -64,19 +64,65 @@ internal class ImageSpreads(
 
     fun cached(index: Int): ImageSpread? = confirmed[index]
 
+    /** 仅当所需比例均已在内存缓存时同步返回组合，不触发网络或磁盘读取，也不锁定已确认集合。 */
+    fun peekIfReady(index: Int): ImageSpread? {
+        if (index !in 0 until count) return null
+        cached(index)?.let { return it }
+        if (index < start) return ImageSpread(index)
+        val lower = lowerBound(index)
+        val upper = upperBound(index)
+        if (upper - lower <= 1) return ImageSpread(index)
+        if (!ratios.containsKey(index)) return null
+        val own = portraitIfCached(index) ?: return ImageSpread(index)
+        if ((index - lower) % 2 == 1) {
+            if (!ratios.containsKey(index - 1)) return null
+            val previous = portraitIfCached(index - 1)
+            if (previous != null) return ImageSpread(index - 1, index, previous / (previous + own))
+        }
+        if (index + 1 >= upper) return ImageSpread(index)
+        if (!ratios.containsKey(index + 1)) return null
+        val next = portraitIfCached(index + 1) ?: return ImageSpread(index)
+        return ImageSpread(index, index + 1, own / (own + next))
+    }
+
     suspend fun resolve(index: Int): ImageSpread {
         require(index in 0 until count)
         cached(index)?.let { return it }
-        val spread = pair(index) ?: ImageSpread(index)
+        val spread = simulatePair(index) ?: ImageSpread(index)
         currentCoroutineContext().ensureActive()
         confirmed[spread.first] = spread
         confirmed[spread.last] = spread
         return spread
     }
 
+    /** 向前预测相邻组合，仅缓存宽高比而不锁定 confirmed。 */
+    suspend fun predictForward(index: Int, simulatedLower: Int = index): ImageSpread? {
+        if (index !in 0 until count) return null
+        cached(index)?.takeIf { it.first >= simulatedLower }?.let { return it }
+        return simulatePair(index, simulatedLower = simulatedLower) ?: ImageSpread(index)
+    }
+
+    /** 向后预测相邻组合，仅缓存宽高比而不锁定 confirmed。 */
+    suspend fun predictBackward(index: Int, simulatedUpper: Int = index + 1): ImageSpread? {
+        if (index !in 0 until count) return null
+        cached(index)?.takeIf { it.last < simulatedUpper }?.let { return it }
+        return simulatePair(index, simulatedUpper = simulatedUpper) ?: ImageSpread(index)
+    }
+
     suspend fun preload(index: Int) {
         if (index in start until count) portrait(index)
     }
+
+    private fun lowerBound(index: Int, simulatedLower: Int = 0): Int =
+        maxOf(start, if (pairFrom <= index) pairFrom else 0, (confirmed.lowerKey(index) ?: -1) + 1, simulatedLower)
+
+    private fun upperBound(index: Int, simulatedUpper: Int = count): Int =
+        minOf(count, if (pairFrom > index) pairFrom else count, confirmed.higherKey(index) ?: count, simulatedUpper)
+
+    private fun portraitIfCached(index: Int): Float? =
+        ratios[index]?.takeIf(::isPortraitRatio)
+
+    private fun isPortraitRatio(ratio: Float): Boolean = ratio > 0f && ratio < 1f
 
     private suspend fun portrait(index: Int): Float? {
         if (!ratios.containsKey(index)) {
@@ -84,13 +130,17 @@ internal class ImageSpreads(
             currentCoroutineContext().ensureActive()
             ratios[index] = ratio
         }
-        return ratios[index]?.takeIf { it > 0f && it < 1f }
+        return portraitIfCached(index)
     }
 
-    private suspend fun pair(index: Int): ImageSpread? {
+    private suspend fun simulatePair(
+        index: Int,
+        simulatedLower: Int = 0,
+        simulatedUpper: Int = count,
+    ): ImageSpread? {
         if (index < start) return null
-        val lower = maxOf(start, if (pairFrom <= index) pairFrom else 0, (confirmed.lowerKey(index) ?: -1) + 1)
-        val upper = minOf(count, if (pairFrom > index) pairFrom else count, confirmed.higherKey(index) ?: count)
+        val lower = lowerBound(index, simulatedLower)
+        val upper = upperBound(index, simulatedUpper)
         if (upper - lower <= 1) return null
         val own = portrait(index) ?: return null
         if ((index - lower) % 2 == 1) {
