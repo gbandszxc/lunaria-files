@@ -2,6 +2,7 @@ package com.github.gbandszxc.lunariafiles.ui.preview
 
 import android.graphics.Bitmap
 import android.view.KeyEvent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,6 +31,7 @@ import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.SavedVideoScreenshot
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
+import com.github.gbandszxc.lunariafiles.plugins.LocalEnabledPluginsOverride
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import com.github.gbandszxc.lunariafiles.viewmodel.PreviewState
 import org.junit.Assert.assertEquals
@@ -261,22 +263,24 @@ class VideoPreviewRemoteTest {
 
             composeRule.setContent {
                 TvTheme {
-                    VideoPreviewHost(
-                        name = name,
-                        selectedPath = video.handle.path,
-                        state = state,
-                        videos = listOf(video),
-                        onPrevious = {},
-                        onNext = {},
-                        onSelect = {},
-                        onBack = {},
-                        onRetry = {},
-                        saveScreenshot = { _, bitmap, settings ->
-                            assertTrue(bitmap.width > 0 && bitmap.height > 0)
-                            captureCount += 1
-                            SavedVideoScreenshot("shot-$captureCount.${settings.format.extension}", "NAS / Shots")
-                        },
-                    )
+                    CompositionLocalProvider(LocalEnabledPluginsOverride provides { emptyList() }) {
+                        VideoPreviewHost(
+                            name = name,
+                            selectedPath = video.handle.path,
+                            state = state,
+                            videos = listOf(video),
+                            onPrevious = {},
+                            onNext = {},
+                            onSelect = {},
+                            onBack = {},
+                            onRetry = {},
+                            saveScreenshot = { _, bitmap, settings ->
+                                assertTrue(bitmap.width > 0 && bitmap.height > 0)
+                                captureCount += 1
+                                SavedVideoScreenshot("shot-$captureCount.${settings.format.extension}", "NAS / Shots")
+                            },
+                        )
+                    }
                 }
             }
 

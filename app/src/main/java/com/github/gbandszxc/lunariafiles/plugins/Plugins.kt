@@ -100,8 +100,12 @@ internal fun rememberPluginCatalog(): List<PluginDescriptor> {
     return available
 }
 
+internal val LocalEnabledPluginsOverride =
+    staticCompositionLocalOf<((PluginSurface) -> List<PluginDescriptor>)?>(defaultFactory = { null })
+
 @Composable
 internal fun enabledPlugins(surface: PluginSurface): List<PluginDescriptor> {
+    LocalEnabledPluginsOverride.current?.let { return it(surface) }
     val context = LocalContext.current
     val repo = remember(context) { PluginRepository(context) }
     val installed by repo.installed.collectAsStateWithLifecycle(initialValue = emptyList())
