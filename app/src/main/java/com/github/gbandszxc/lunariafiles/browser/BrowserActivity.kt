@@ -13,6 +13,7 @@ import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -28,16 +29,22 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -69,6 +76,19 @@ import com.github.gbandszxc.lunariafiles.browser.companion.CompanionServerSnapsh
 import com.github.gbandszxc.lunariafiles.browser.companion.CompanionTvState
 import com.github.gbandszxc.lunariafiles.browser.companion.LanCompanionServer
 import com.github.gbandszxc.lunariafiles.browser.companion.PhoneCompanionDialog
+import com.github.gbandszxc.lunariafiles.browser.download.BrowserDownloadConfirmDialog
+import com.github.gbandszxc.lunariafiles.browser.download.BrowserDownloadNaming
+import com.github.gbandszxc.lunariafiles.browser.download.BrowserDownloadService
+import com.github.gbandszxc.lunariafiles.browser.download.BrowserDownloadStore
+import com.github.gbandszxc.lunariafiles.browser.download.BrowserDownloadTask
+import com.github.gbandszxc.lunariafiles.browser.download.BrowserDownloadsDialog
+import com.github.gbandszxc.lunariafiles.browser.download.PendingBrowserDownloadPrompt
+import com.github.gbandszxc.lunariafiles.browser.download.formatDownloadDestinationLabel
+import com.github.gbandszxc.lunariafiles.browser.media.SniffedVideoCandidate
+import com.github.gbandszxc.lunariafiles.browser.media.WebVideoPlayerActivity
+import com.github.gbandszxc.lunariafiles.browser.media.WebVideoSniffer
+import com.github.gbandszxc.lunariafiles.browser.reader.WebReadabilityExtractor
+import com.github.gbandszxc.lunariafiles.browser.reader.WebReaderActivity
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavMode
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserPluginOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserUserAgent
@@ -84,7 +104,10 @@ import com.github.gbandszxc.lunariafiles.plugins.browser.inspectWebView
 import java.io.File
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
+import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
+import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
+import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
 import com.github.gbandszxc.lunariafiles.ui.components.rememberTvHintState
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvModalBlurController
@@ -98,6 +121,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -106,7 +130,10 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONTokener
 
 /**
  * 供阶段 2（光学光标/广告拦截/书签历史弹窗）、阶段 3（局域网手机协作）与阶段 4（视频嗅探/净化阅读/下载）
@@ -166,8 +193,10 @@ class BrowserActivity : ComponentActivity() {
     private var adBlockEngine: AdBlockEngine? = null
 
     private val tabUrlsById = ConcurrentHashMap<String, String>()
+    private val tabTitlesById = ConcurrentHashMap<String, String>()
     private val tabAdBlockById = ConcurrentHashMap<String, Boolean>()
     private val cursorController = OpticalCursorController()
+    private val videoSniffer = WebVideoSniffer()
     private lateinit var browserKeyRouter: BrowserKeyRouter
 
     private var controlsVisible by mutableStateOf(false)
@@ -182,6 +211,10 @@ class BrowserActivity : ComponentActivity() {
     private var companionSnapshot by mutableStateOf(CompanionServerSnapshot())
     private var pendingUploadedWebViewFile by mutableStateOf<File?>(null)
     private var currentWebViewDiagnostics by mutableStateOf<WebViewDiagnostics?>(null)
+    private var videoChooserCandidates by mutableStateOf<List<SniffedVideoCandidate>?>(null)
+    private var downloadTasks by mutableStateOf<List<BrowserDownloadTask>>(emptyList())
+    private var pendingDownloadPrompt by mutableStateOf<PendingBrowserDownloadPrompt?>(null)
+    private var downloadsDialogOpen by mutableStateOf(false)
 
     private var companionServer: LanCompanionServer? = null
     private var companionCollectJob: Job? = null
@@ -200,11 +233,22 @@ class BrowserActivity : ComponentActivity() {
             val requestUrl = request.url?.toString().orEmpty()
             val pageUrl = tabUrlsById[tabId]
             val adBlockEnabled = tabAdBlockById[tabId] ?: latestPluginOptions.adBlockEnabled
-            return if (engine.shouldBlockRequest(requestUrl, pageUrl, adBlockEnabled)) {
-                engine.emptyBlockedResponse()
-            } else {
-                null
+            if (engine.shouldBlockRequest(requestUrl, pageUrl, adBlockEnabled)) {
+                return engine.emptyBlockedResponse()
             }
+            if (latestPluginOptions.videoSniffEnabled) {
+                val hit = videoSniffer.inspectRequest(
+                    tabId = tabId,
+                    requestUrl = requestUrl,
+                    requestHeaders = request.requestHeaders ?: emptyMap(),
+                    pageUrl = pageUrl.orEmpty(),
+                    pageTitle = tabTitlesById[tabId].orEmpty(),
+                )
+                if (hit != null) {
+                    syncSniffedVideoCount(tabId)
+                }
+            }
+            return null
         }
 
         override fun onCreateWindow(tabId: String, targetUrl: String?, isUserGesture: Boolean): Boolean {
@@ -273,15 +317,97 @@ class BrowserActivity : ComponentActivity() {
         }
 
         override fun onOpenDownloadsManager() {
-            hintMessages.tryEmit("下载管理将在后续阶段接入")
+            toolsDialogOpen = false
+            requestDownloadSync()
+            downloadsDialogOpen = true
         }
 
         override fun onReadabilityClick(tab: BrowserTabState) {
-            hintMessages.tryEmit("净化阅读模式将在后续阶段接入")
+            if (tab.isHome) {
+                hintMessages.tryEmit("请先打开网页后再开启净化阅读")
+                return
+            }
+            val webView = tabManager.activeWebView ?: run {
+                hintMessages.tryEmit("当前页面尚未准备就绪")
+                return
+            }
+            controlsVisible = false
+            webView.evaluateJavascript("document.documentElement ? document.documentElement.outerHTML : ''") { raw ->
+                val html = decodeJsEvaluatedString(raw)
+                if (html.isNullOrBlank()) {
+                    hintMessages.tryEmit("未能读取当前网页正文")
+                    return@evaluateJavascript
+                }
+                lifecycleScope.launch {
+                    val prepared = withContext(Dispatchers.Default) {
+                        val article = WebReadabilityExtractor.extract(
+                            html = html,
+                            baseUrl = tab.url,
+                            fallbackTitle = tab.title,
+                        )
+                        if (article.plainText.isBlank()) {
+                            null
+                        } else {
+                            val dir = File(cacheDir, "web-reader").apply { mkdirs() }
+                            val staleBefore = System.currentTimeMillis() - 3_600_000L
+                            dir.listFiles()?.forEach { old ->
+                                if (old.lastModified() < staleBefore) runCatching { old.delete() }
+                            }
+                            val file = File(dir, "article_${System.currentTimeMillis()}.txt")
+                            file.writeText(article.plainText, Charsets.UTF_8)
+                            article to file
+                        }
+                    }
+                    if (prepared == null) {
+                        hintMessages.tryEmit("未在该页面识别到可阅读的正文内容")
+                        return@launch
+                    }
+                    val (article, tempFile) = prepared
+                    startActivity(
+                        Intent(this@BrowserActivity, WebReaderActivity::class.java).apply {
+                            putExtra(BrowserContracts.EXTRA_READER_HTML_PATH, tempFile.absolutePath)
+                            putExtra(BrowserContracts.EXTRA_TITLE, article.title.ifBlank { tab.title })
+                            putExtra(BrowserContracts.EXTRA_URL, tab.url)
+                        },
+                    )
+                }
+            }
         }
 
         override fun onOpenSniffedVideo(tab: BrowserTabState) {
-            hintMessages.tryEmit("原生播放器接管将在后续阶段接入")
+            val candidates = videoSniffer.candidatesFor(tab.id)
+            if (candidates.isEmpty()) {
+                hintMessages.tryEmit("当前网页暂未嗅探到可接管的视频流")
+                return
+            }
+            if (candidates.size == 1) {
+                controlsVisible = false
+                launchWebVideoPlayer(candidates.first(), candidates)
+            } else {
+                videoChooserCandidates = candidates
+            }
+        }
+
+        override fun onPageFinished(tabId: String, url: String, title: String?) {
+            if (!title.isNullOrBlank()) {
+                tabTitlesById[tabId] = title
+            }
+            if (!latestPluginOptions.videoSniffEnabled || !::tabManager.isInitialized) return
+            if (tabId != tabManager.activeTabId.value) return
+            val webView = tabManager.activeWebView ?: return
+            val ua = webView.settings.userAgentString.orEmpty()
+            webView.evaluateJavascript(videoSniffer.probeVideoElementsJs()) { raw ->
+                if (!raw.isNullOrBlank() && raw != "null") {
+                    videoSniffer.ingestDomUrls(
+                        tabId = tabId,
+                        rawJsonArray = raw,
+                        pageUrl = url,
+                        pageTitle = title.orEmpty(),
+                        defaultUserAgent = ua,
+                    )
+                    syncSniffedVideoCount(tabId)
+                }
+            }
         }
 
         override fun onDownloadStart(
@@ -291,7 +417,30 @@ class BrowserActivity : ComponentActivity() {
             mimetype: String,
             contentLength: Long,
         ) {
-            hintMessages.tryEmit("下载服务将在后续阶段接入")
+            val trimmed = url.trim()
+            if (!trimmed.startsWith("http://", ignoreCase = true) &&
+                !trimmed.startsWith("https://", ignoreCase = true)
+            ) {
+                hintMessages.tryEmit("暂仅支持 HTTP/HTTPS 链接下载")
+                return
+            }
+            val suggested = BrowserDownloadNaming.suggestFileName(
+                url = trimmed,
+                contentDisposition = contentDisposition,
+                mimeType = mimetype,
+            )
+            val cookie = runCatching { CookieManager.getInstance().getCookie(trimmed).orEmpty() }.getOrDefault("")
+            val active = if (::tabManager.isInitialized) tabManager.currentActiveTab() else null
+            val referer = active?.url?.takeIf { !active.isHome }.orEmpty()
+            pendingDownloadPrompt = PendingBrowserDownloadPrompt(
+                url = trimmed,
+                suggestedFileName = suggested,
+                mimeType = mimetype,
+                contentLength = contentLength,
+                userAgent = userAgent,
+                referer = referer,
+                cookie = cookie,
+            )
         }
 
         @Composable
@@ -315,6 +464,14 @@ class BrowserActivity : ComponentActivity() {
             if (intent.action == BrowserContracts.ACTION_CLEAR_WEBVIEW_DATA && ::tabManager.isInitialized) {
                 tabManager.clearAllWebViewData()
                 hintMessages.tryEmit("已清理浏览器缓存与站点数据")
+            }
+        }
+    }
+    private val downloadStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == BrowserContracts.ACTION_DOWNLOAD_STATE_CHANGED) {
+                val json = intent.getStringExtra(BrowserContracts.EXTRA_DOWNLOADS_JSON)
+                downloadTasks = BrowserDownloadStore.decodeTasks(json)
             }
         }
     }
@@ -389,6 +546,8 @@ class BrowserActivity : ComponentActivity() {
 
                 override fun onPageStarted(tabId: String, url: String) {
                     if (url.isNotBlank()) tabUrlsById[tabId] = url
+                    videoSniffer.clearTab(tabId)
+                    syncSniffedVideoCount(tabId)
                     if (::tabManager.isInitialized && tabManager.activeTabId.value == tabId) {
                         cursorController.clearTarget()
                     }
@@ -396,6 +555,7 @@ class BrowserActivity : ComponentActivity() {
 
                 override fun onPageFinished(tabId: String, url: String, title: String?) {
                     if (url.isNotBlank()) tabUrlsById[tabId] = url
+                    if (!title.isNullOrBlank()) tabTitlesById[tabId] = title
                     val tab = tabManager.tabs.value.firstOrNull { it.id == tabId }
                     if (tab != null && !tab.isLocalHtml) {
                         lifecycleScope.launch { browserRepo.recordHistory(url, title.orEmpty()) }
@@ -428,6 +588,13 @@ class BrowserActivity : ComponentActivity() {
             IntentFilter(BrowserContracts.ACTION_CLEAR_WEBVIEW_DATA),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        ContextCompat.registerReceiver(
+            this,
+            downloadStateReceiver,
+            IntentFilter(BrowserContracts.ACTION_DOWNLOAD_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        requestDownloadSync()
 
         setContent {
             TvTheme {
@@ -472,12 +639,17 @@ class BrowserActivity : ComponentActivity() {
                         LaunchedEffect(tabs, pluginOptions, sitePrefsByHost) {
                             val activeIds = tabs.mapTo(HashSet()) { it.id }
                             tabUrlsById.keys.retainAll(activeIds)
+                            tabTitlesById.keys.retainAll(activeIds)
                             tabAdBlockById.keys.retainAll(activeIds)
                             tabs.forEach { tab ->
                                 if (tab.isHome || tab.url.isBlank()) {
                                     tabUrlsById.remove(tab.id)
+                                    tabTitlesById.remove(tab.id)
+                                    videoSniffer.clearTab(tab.id)
+                                    syncSniffedVideoCount(tab.id)
                                 } else {
                                     tabUrlsById[tab.id] = tab.url
+                                    tabTitlesById[tab.id] = tab.title
                                 }
                                 val tabHost = extractHost(tab.url)
                                 val tabAdBlock = tab.adBlockOverride
@@ -558,6 +730,9 @@ class BrowserActivity : ComponentActivity() {
                         BackHandler {
                             when {
                                 pendingUploadedWebViewFile != null -> Unit
+                                pendingDownloadPrompt != null -> pendingDownloadPrompt = null
+                                downloadsDialogOpen -> downloadsDialogOpen = false
+                                videoChooserCandidates != null -> videoChooserCandidates = null
                                 companionDialogOpen -> dismissCompanionDialog()
                                 linkContextTarget != null -> linkContextTarget = null
                                 siteSettingsDialogOpen -> siteSettingsDialogOpen = false
@@ -941,6 +1116,94 @@ class BrowserActivity : ComponentActivity() {
                                 onDismiss = { pendingUploadedWebViewFile = null },
                             )
 
+                            WebVideoCandidateChooserDialog(
+                                candidates = videoChooserCandidates,
+                                onDismiss = { videoChooserCandidates = null },
+                                onSelect = { selected ->
+                                    val all = videoChooserCandidates.orEmpty()
+                                    videoChooserCandidates = null
+                                    controlsVisible = false
+                                    launchWebVideoPlayer(selected, all)
+                                },
+                            )
+
+                            BrowserDownloadConfirmDialog(
+                                prompt = pendingDownloadPrompt,
+                                destinationLabel = formatDownloadDestinationLabel(pluginOptions.downloadDirectory),
+                                onDismiss = { pendingDownloadPrompt = null },
+                                onConfirm = { finalName ->
+                                    val prompt = pendingDownloadPrompt ?: return@BrowserDownloadConfirmDialog
+                                    pendingDownloadPrompt = null
+                                    enqueueDownload(
+                                        url = prompt.url,
+                                        suggestedFileName = finalName,
+                                        mimeType = prompt.mimeType,
+                                        userAgent = prompt.userAgent,
+                                        referer = prompt.referer,
+                                        cookie = prompt.cookie,
+                                    )
+                                    hint.show("已加入下载队列：$finalName")
+                                },
+                            )
+
+                            BrowserDownloadsDialog(
+                                visible = downloadsDialogOpen,
+                                tasks = downloadTasks,
+                                onDismissRequest = { downloadsDialogOpen = false },
+                                onCancelTask = { id ->
+                                    runCatching {
+                                        startService(
+                                            Intent(this@BrowserActivity, BrowserDownloadService::class.java).apply {
+                                                action = BrowserContracts.ACTION_CANCEL_DOWNLOAD
+                                                putExtra(BrowserContracts.EXTRA_DOWNLOAD_ID, id)
+                                            },
+                                        )
+                                    }
+                                },
+                                onRetryTask = { task ->
+                                    val cookie = runCatching {
+                                        CookieManager.getInstance().getCookie(task.url).orEmpty()
+                                    }.getOrDefault("")
+                                    enqueueDownload(
+                                        url = task.url,
+                                        suggestedFileName = task.fileName,
+                                        mimeType = task.mimeType,
+                                        userAgent = tabManager.activeWebView?.settings?.userAgentString.orEmpty(),
+                                        referer = "",
+                                        cookie = cookie,
+                                        targetSourceKeyOverride = task.targetSourceKey,
+                                        targetPathOverride = task.targetDirectoryPath,
+                                        targetLabelOverride = task.targetLabel,
+                                        reuseTaskId = task.id,
+                                    )
+                                },
+                                onInstallTask = { task ->
+                                    val path = task.savedFilePath ?: return@BrowserDownloadsDialog
+                                    downloadsDialogOpen = false
+                                    startActivity(
+                                        Intent(this@BrowserActivity, MainActivity::class.java).apply {
+                                            action = BrowserContracts.ACTION_INSTALL_PACKAGE_FILE
+                                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                            putExtra(BrowserContracts.EXTRA_SOURCE_KEY, task.targetSourceKey)
+                                            putExtra(BrowserContracts.EXTRA_FILE_PATH, path)
+                                            putExtra(BrowserContracts.EXTRA_FILE_NAME, task.fileName)
+                                        },
+                                    )
+                                },
+                                onLocateTask = { task ->
+                                    val path = task.savedFilePath ?: return@BrowserDownloadsDialog
+                                    downloadsDialogOpen = false
+                                    startActivity(
+                                        Intent(this@BrowserActivity, MainActivity::class.java).apply {
+                                            action = BrowserContracts.ACTION_OPEN_DOWNLOADED_FILE
+                                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                            putExtra(BrowserContracts.EXTRA_SOURCE_KEY, task.targetSourceKey)
+                                            putExtra(BrowserContracts.EXTRA_FILE_PATH, path)
+                                        },
+                                    )
+                                },
+                            )
+
                             TvHintHost(
                                 state = hint,
                                 modifier = Modifier
@@ -976,6 +1239,7 @@ class BrowserActivity : ComponentActivity() {
     override fun onDestroy() {
         stopCompanionServer()
         runCatching { unregisterReceiver(clearDataReceiver) }
+        runCatching { unregisterReceiver(downloadStateReceiver) }
         if (::tabManager.isInitialized) tabManager.destroyAll()
         super.onDestroy()
     }
@@ -987,10 +1251,38 @@ class BrowserActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
         if (::tabManager.isInitialized && ::browserKeyRouter.isInitialized) {
+            val isFullscreen = tabManager.customFullscreenView.value != null
+            if (isFullscreen && !hasOpenModalDialog()) {
+                when (event.keyCode) {
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                    AndroidKeyEvent.KEYCODE_ENTER,
+                    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        if (event.action == AndroidKeyEvent.ACTION_DOWN) return true
+                        if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
+                            when (event.keyCode) {
+                                AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                                    tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("seek", -10))
+                                    hintMessages.tryEmit("快退 10 秒")
+                                }
+                                AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                    tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("seek", 10))
+                                    hintMessages.tryEmit("快进 10 秒")
+                                }
+                                else -> tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("toggle"))
+                            }
+                        }
+                        return true
+                    }
+                }
+            }
+
             val isWebStageActive =
                 !controlsVisible &&
                     !hasOpenModalDialog() &&
-                    tabManager.customFullscreenView.value == null &&
+                    !isFullscreen &&
                     !tabManager.currentActiveTab().isHome
 
             if (isWebStageActive) {
@@ -1020,7 +1312,103 @@ class BrowserActivity : ComponentActivity() {
             siteSettingsDialogOpen ||
             companionDialogOpen ||
             pendingUploadedWebViewFile != null ||
+            videoChooserCandidates != null ||
+            pendingDownloadPrompt != null ||
+            downloadsDialogOpen ||
             linkContextTarget != null
+
+    private fun syncSniffedVideoCount(tabId: String) {
+        val count = videoSniffer.countFor(tabId)
+        sniffedVideoCountsFlow.update { current ->
+            if (count <= 0) current - tabId else current + (tabId to count)
+        }
+    }
+
+    private fun launchWebVideoPlayer(
+        selected: SniffedVideoCandidate,
+        candidates: List<SniffedVideoCandidate>,
+    ) {
+        val active = if (::tabManager.isInitialized) tabManager.currentActiveTab() else null
+        val cookie = runCatching { CookieManager.getInstance().getCookie(selected.url).orEmpty() }.getOrDefault("")
+        val ua = selected.userAgent.ifBlank { tabManager.activeWebView?.settings?.userAgentString.orEmpty() }
+        val referer = selected.referer.ifBlank { active?.url?.takeIf { !active.isHome }.orEmpty() }
+        val title = selected.titleHint.ifBlank { active?.title.orEmpty() }
+        startActivity(
+            Intent(this, WebVideoPlayerActivity::class.java).apply {
+                putExtra(BrowserContracts.EXTRA_URL, selected.url)
+                putExtra(BrowserContracts.EXTRA_TITLE, title)
+                putExtra(BrowserContracts.EXTRA_REFERER, referer)
+                putExtra(BrowserContracts.EXTRA_COOKIE, cookie)
+                putExtra(BrowserContracts.EXTRA_USER_AGENT, ua)
+                putExtra(
+                    BrowserContracts.EXTRA_CANDIDATES_JSON,
+                    videoSniffer.encodeCandidatesJson(candidates),
+                )
+            },
+        )
+    }
+
+    private fun decodeJsEvaluatedString(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed == "null" || trimmed == "undefined") return null
+        return runCatching {
+            val parsed = JSONTokener(trimmed).nextValue()
+            parsed as? String ?: trimmed
+        }.getOrDefault(trimmed)
+    }
+
+    private fun requestDownloadSync() {
+        runCatching {
+            startService(
+                Intent(this, BrowserDownloadService::class.java).apply {
+                    action = BrowserContracts.ACTION_REQUEST_DOWNLOADS_SYNC
+                },
+            )
+        }
+    }
+
+    private fun enqueueDownload(
+        url: String,
+        suggestedFileName: String,
+        mimeType: String,
+        userAgent: String,
+        referer: String,
+        cookie: String,
+        targetSourceKeyOverride: String? = null,
+        targetPathOverride: String? = null,
+        targetLabelOverride: String? = null,
+        reuseTaskId: String? = null,
+    ) {
+        val configured = latestPluginOptions.downloadDirectory
+        val sourceKey = targetSourceKeyOverride ?: configured?.sourceKey?.takeIf { it.isNotBlank() } ?: "local"
+        val dirPath = targetPathOverride ?: configured?.path.orEmpty()
+        val label = targetLabelOverride ?: if (sourceKey.startsWith("smb:")) {
+            ""
+        } else {
+            formatDownloadDestinationLabel(configured)
+        }
+        runCatching {
+            startService(
+                Intent(this, BrowserDownloadService::class.java).apply {
+                    action = BrowserContracts.ACTION_ENQUEUE_DOWNLOAD
+                    putExtra(BrowserContracts.EXTRA_DOWNLOAD_ID, reuseTaskId ?: UUID.randomUUID().toString())
+                    putExtra(BrowserContracts.EXTRA_URL, url)
+                    putExtra(BrowserContracts.EXTRA_SUGGESTED_NAME, suggestedFileName)
+                    putExtra(BrowserContracts.EXTRA_MIME_TYPE, mimeType)
+                    putExtra(BrowserContracts.EXTRA_USER_AGENT, userAgent)
+                    putExtra(BrowserContracts.EXTRA_REFERER, referer)
+                    putExtra(BrowserContracts.EXTRA_COOKIE, cookie)
+                    putExtra(BrowserContracts.EXTRA_TARGET_SOURCE_KEY, sourceKey)
+                    putExtra(BrowserContracts.EXTRA_TARGET_PATH, dirPath)
+                    if (label.isNotBlank()) {
+                        putExtra(BrowserContracts.EXTRA_TITLE, label)
+                    }
+                },
+            )
+        }.onFailure {
+            hintMessages.tryEmit("无法启动下载服务")
+        }
+    }
 
     private fun companionUploadDirectory(): File =
         File(cacheDir, "companion-uploads").apply { mkdirs() }
@@ -1514,4 +1902,52 @@ private fun BlockedPopupBanner(
             )
         }
     }
+}
+
+@Composable
+private fun WebVideoCandidateChooserDialog(
+    candidates: List<SniffedVideoCandidate>?,
+    onDismiss: () -> Unit,
+    onSelect: (SniffedVideoCandidate) -> Unit,
+) {
+    if (candidates.isNullOrEmpty()) return
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(candidates) {
+        runCatching { firstFocus.requestFocus() }
+    }
+    TvDialog(
+        visible = true,
+        onDismissRequest = onDismiss,
+        title = "选择要接管的视频流 (${candidates.size})",
+        icon = TvIcons.Film,
+        width = 560.dp,
+        content = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(TvSpacing.xs),
+            ) {
+                candidates.forEachIndexed { idx, candidate ->
+                    TvMenuItem(
+                        icon = TvIcons.Play,
+                        label = candidate.titleHint.ifBlank { extractHost(candidate.url).ifBlank { candidate.url } },
+                        trailing = "${candidate.kind.label} · ${candidate.url.substringAfterLast('/').substringBefore('?').take(24)}",
+                        focusRequester = if (idx == 0) firstFocus else null,
+                        onClick = { onSelect(candidate) },
+                    )
+                }
+            }
+        },
+        actions = {
+            TvActionButton(
+                icon = null,
+                label = "取消",
+                onClick = onDismiss,
+                tone = TvActionTone.Neutral,
+                labelMode = TvLabelMode.Always,
+            )
+        },
+    )
 }
