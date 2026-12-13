@@ -63,7 +63,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
+import com.github.gbandszxc.lunariafiles.data.CodeReadingSettings
 import com.github.gbandszxc.lunariafiles.data.DisplayScaleRange
+import com.github.gbandszxc.lunariafiles.data.NovelReadingSettings
+import com.github.gbandszxc.lunariafiles.data.PlainReadingSettings
+import com.github.gbandszxc.lunariafiles.data.TextReadingSettings
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.data.deviceReleaseAbi
 import com.github.gbandszxc.lunariafiles.data.fontScalePercent
@@ -77,6 +81,7 @@ import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutConflictResolution
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
+import com.github.gbandszxc.lunariafiles.data.persistence.TextSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.VideoScreenshotSettings
 import com.github.gbandszxc.lunariafiles.domain.defaultScreenshotPath
 import com.github.gbandszxc.lunariafiles.data.persistence.RecycleBinRepository
@@ -127,6 +132,7 @@ private val SettingsDescriptionStyle = TvType.meta
 private enum class SettingsSection(val title: String) {
     Display("显示设置"),
     Playback("播放设置"),
+    Text("文本设置"),
     Files("文件管理"),
     Shortcuts("快捷键"),
     Plugins("插件"),
@@ -138,6 +144,7 @@ private enum class SettingsSection(val title: String) {
 class SettingsActivity : ComponentActivity() {
     private val displaySettings by lazy { DisplaySettingsRepository(applicationContext) }
     private val playbackSettings by lazy { PlaybackSettingsRepository(applicationContext) }
+    private val textSettings by lazy { TextSettingsRepository(applicationContext) }
     private val shortcutSettings by lazy { ShortcutSettingsRepository(applicationContext) }
     private val recycleBin by lazy { RecycleBinRepository(applicationContext) }
     private val cache by lazy { CacheRepository(applicationContext) }
@@ -150,6 +157,7 @@ class SettingsActivity : ComponentActivity() {
                 val seekStepSeconds by playbackSettings.seekStepSeconds.collectAsState(initial = PlaybackSettingsRepository.DEFAULT_SEEK_STEP_SECONDS)
                 val videoDecoderPreference by playbackSettings.videoDecoderPreference.collectAsState(initial = VideoDecoderPreference.Smart)
                 val rememberVideoPosition by playbackSettings.rememberVideoPosition.collectAsState(initial = true)
+                val textReadingSettings by textSettings.settings.collectAsState(initial = TextReadingSettings.Default)
                 val shortcuts by shortcutSettings.bindings.collectAsState(initial = ShortcutBindings.Default)
                 val recycleSettings by recycleBin.settings.collectAsState(initial = RecycleSettings())
                 TvDisplayScale(fontScale = fontScale) {
@@ -164,6 +172,14 @@ class SettingsActivity : ComponentActivity() {
                         onVideoDecoderChange = { preference -> lifecycleScope.launch { playbackSettings.setVideoDecoderPreference(preference) } },
                         rememberVideoPosition = rememberVideoPosition,
                         onRememberVideoPositionChange = { enabled -> lifecycleScope.launch { playbackSettings.setRememberVideoPosition(enabled) } },
+                        textReadingSettings = textReadingSettings,
+                        onSaveNovelSettings = textSettings::saveNovel,
+                        onSaveCodeSettings = textSettings::saveCode,
+                        onSavePlainSettings = textSettings::savePlain,
+                        onResetNovelSettings = textSettings::resetNovel,
+                        onResetCodeSettings = textSettings::resetCode,
+                        onResetPlainSettings = textSettings::resetPlain,
+                        onResetAllTextSettings = textSettings::resetAll,
                         shortcuts = shortcuts,
                         onBindShortcut = shortcutSettings::bind,
                         onClearShortcut = shortcutSettings::clear,
@@ -194,6 +210,14 @@ private fun SettingsScreen(
     onVideoDecoderChange: (VideoDecoderPreference) -> Unit,
     rememberVideoPosition: Boolean,
     onRememberVideoPositionChange: (Boolean) -> Unit,
+    textReadingSettings: TextReadingSettings,
+    onSaveNovelSettings: suspend (NovelReadingSettings) -> Unit,
+    onSaveCodeSettings: suspend (CodeReadingSettings) -> Unit,
+    onSavePlainSettings: suspend (PlainReadingSettings) -> Unit,
+    onResetNovelSettings: suspend () -> Unit,
+    onResetCodeSettings: suspend () -> Unit,
+    onResetPlainSettings: suspend () -> Unit,
+    onResetAllTextSettings: suspend () -> Unit,
     shortcuts: ShortcutBindings,
     onBindShortcut: suspend (ShortcutAction, Int, ShortcutConflictResolution) -> ShortcutBindResult,
     onClearShortcut: suspend (ShortcutAction) -> Unit,
@@ -211,11 +235,14 @@ private fun SettingsScreen(
     var section by remember { mutableStateOf(SettingsSection.Display) }
     val displayMenuFocus = remember { FocusRequester() }
     val playbackMenuFocus = remember { FocusRequester() }
+    val textMenuFocus = remember { FocusRequester() }
     val filesMenuFocus = remember { FocusRequester() }
     val shortcutsMenuFocus = remember { FocusRequester() }
     val pluginsMenuFocus = remember { FocusRequester() }
     val pluginsActionFocus = remember { FocusRequester() }
     val recycleActionFocus = remember { FocusRequester() }
+    val textActionFocus = remember { FocusRequester() }
+    val textResetAllFocus = remember { FocusRequester() }
     val shortcutActionFocus = remember { FocusRequester() }
     val shortcutResetAllFocus = remember { FocusRequester() }
     val cacheMenuFocus = remember { FocusRequester() }
@@ -232,6 +259,7 @@ private fun SettingsScreen(
     val sectionContentFocus = when (section) {
         SettingsSection.Display -> if (percentage > DisplayScaleRange.first) decreaseFontFocus else increaseFontFocus
         SettingsSection.Playback -> playbackActionFocus
+        SettingsSection.Text -> textActionFocus
         SettingsSection.Files -> recycleActionFocus
         SettingsSection.Shortcuts -> shortcutActionFocus
         SettingsSection.Plugins -> pluginsActionFocus
@@ -242,6 +270,7 @@ private fun SettingsScreen(
     val sectionMenuFocus = when (section) {
         SettingsSection.Display -> displayMenuFocus
         SettingsSection.Playback -> playbackMenuFocus
+        SettingsSection.Text -> textMenuFocus
         SettingsSection.Files -> filesMenuFocus
         SettingsSection.Shortcuts -> shortcutsMenuFocus
         SettingsSection.Plugins -> pluginsMenuFocus
@@ -303,6 +332,14 @@ private fun SettingsScreen(
                         focusRequester = playbackMenuFocus,
                         rightFocus = sectionContentFocus,
                         onClick = { section = SettingsSection.Playback },
+                    )
+                    SettingsMenuItem(
+                        icon = TvIcons.FileText,
+                        text = SettingsSection.Text.title,
+                        selected = section == SettingsSection.Text,
+                        focusRequester = textMenuFocus,
+                        rightFocus = sectionContentFocus,
+                        onClick = { section = SettingsSection.Text },
                     )
                     SettingsMenuItem(
                         icon = TvIcons.Folder,
@@ -375,18 +412,27 @@ private fun SettingsScreen(
             ) {
                 Column(Modifier.widthIn(max = 720.dp).fillMaxHeight()) {
                     key(section) {
+                        var confirmResetText by remember { mutableStateOf(false) }
                         var confirmResetShortcuts by remember { mutableStateOf(false) }
                         val isPluginSection = section == SettingsSection.Plugins
                         if (!isPluginSection) {
                             SettingsPageHeader(section.title) {
-                                if (section == SettingsSection.Shortcuts) {
-                                    ShortcutSettingsHeaderAction(
+                                when (section) {
+                                    SettingsSection.Text -> TextSettingsHeaderAction(
+                                        hasCustomizations = !textReadingSettings.isDefault,
+                                        menuFocus = textMenuFocus,
+                                        resetAllFocus = textResetAllFocus,
+                                        firstActionFocus = textActionFocus,
+                                        onRequestResetAll = { confirmResetText = true },
+                                    )
+                                    SettingsSection.Shortcuts -> ShortcutSettingsHeaderAction(
                                         hasCustomizations = shortcuts.hasCustomizations(),
                                         menuFocus = shortcutsMenuFocus,
                                         resetAllFocus = shortcutResetAllFocus,
                                         firstActionFocus = shortcutActionFocus,
                                         onRequestResetAll = { confirmResetShortcuts = true },
                                     )
+                                    else -> Unit
                                 }
                             }
                         }
@@ -413,6 +459,22 @@ private fun SettingsScreen(
                                     menuFocus = playbackMenuFocus,
                                     firstActionFocus = playbackActionFocus,
                                     onScreenshotSettingError = { hint.show("无法更新截图设置，请重试") },
+                                )
+                                SettingsSection.Text -> TextSettingsContent(
+                                    settings = textReadingSettings,
+                                    menuFocus = textMenuFocus,
+                                    firstActionFocus = textActionFocus,
+                                    resetAllFocus = textResetAllFocus,
+                                    confirmResetAll = confirmResetText,
+                                    onDismissResetAll = { confirmResetText = false },
+                                    onSaveNovel = onSaveNovelSettings,
+                                    onSaveCode = onSaveCodeSettings,
+                                    onSavePlain = onSavePlainSettings,
+                                    onResetNovel = onResetNovelSettings,
+                                    onResetCode = onResetCodeSettings,
+                                    onResetPlain = onResetPlainSettings,
+                                    onResetAll = onResetAllTextSettings,
+                                    onMessage = hint::show,
                                 )
                                 SettingsSection.Files -> FileSettingsContent(
                                     settings = recycleSettings,

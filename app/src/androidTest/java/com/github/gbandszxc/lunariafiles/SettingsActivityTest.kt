@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -138,7 +139,7 @@ class SettingsActivityTest {
     fun thirdPartyCreditsSupportRemoteFocusAcrossPanels() {
         waitForDisplayMenuFocused()
         val credits = composeRule.onNode(hasText("第三方致谢") and hasClickAction())
-        credits.performClick().assertIsSelected()
+        credits.performScrollTo().performClick().assertIsSelected()
 
         sendKey(Key.DirectionRight)
         composeRule.onNode(hasText("MiSans") and hasClickAction()).assertIsFocused()
@@ -222,6 +223,49 @@ class SettingsActivityTest {
         composeRule.onNodeWithText("系统软解").assertExists()
         composeRule.onNodeWithText("关闭").assertIsFocused().performClick()
         detect.assertIsFocused()
+    }
+
+    @Test
+    fun textSettingsAppearBelowPlaybackAndSupportAdjustAndReset() {
+        waitForDisplayMenuFocused()
+        val playbackBounds = composeRule.onNode(hasText("播放设置") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        val textBounds = composeRule.onNode(hasText("文本设置") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue(textBounds.top > playbackBounds.bottom)
+
+        composeRule.onNode(hasText("文本设置") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("全部恢复默认") and hasClickAction()).assertIsNotEnabled()
+
+        sendKey(Key.DirectionRight)
+        composeRule.onNodeWithContentDescription("减小小说字号").assertIsFocused()
+        composeRule.onNodeWithText("20 sp").assertExists()
+        composeRule.onNodeWithContentDescription("增大小说字号").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("21 sp")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNode(hasText("全部恢复默认") and hasClickAction()).assertIsEnabled()
+
+        composeRule.onNodeWithContentDescription("增大代码字号").performScrollTo().performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("18 sp")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNode(hasText("恢复代码默认") and hasClickAction()).performScrollTo().assertIsEnabled().performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("18 sp")).fetchSemanticsNodes().isEmpty()
+        }
+
+        composeRule.onNodeWithContentDescription("增大纯文本字号").performScrollTo().performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("18 sp")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNode(hasText("全部恢复默认") and hasClickAction()).performClick()
+        composeRule.onNodeWithText("恢复全部默认文本设置？").assertExists()
+        composeRule.onNodeWithContentDescription("恢复默认").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("20 sp")).fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodes(hasText("18 sp")).fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNode(hasText("全部恢复默认") and hasClickAction()).assertIsNotEnabled()
     }
 
     @Test
