@@ -1,0 +1,1963 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0E0D15">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Lunaria 手机助手</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239382FF' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Ccircle cx='12' cy='12' r='4' fill='%239382FF' fill-opacity='0.28'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0E0D15;
+    --card: rgba(26, 23, 39, 0.84);
+    --card-solid: #1A1727;
+    --sunken: rgba(11, 9, 19, 0.72);
+    --border: rgba(255, 255, 255, 0.14);
+    --border-soft: rgba(255, 255, 255, 0.08);
+    --accent: #9382FF;
+    --accent-bright: #B0A3FF;
+    --accent-soft: rgba(147, 130, 255, 0.18);
+    --accent-border: rgba(147, 130, 255, 0.48);
+    --text: #F7F5FC;
+    --text-sec: #BEB7D6;
+    --text-muted: #847CA0;
+    --ok: #4ADE80;
+    --warn: #FBBF24;
+    --err: #FF8CA6;
+    --err-bg: rgba(212, 61, 99, 0.18);
+    --err-border: rgba(255, 140, 166, 0.42);
+    --radius-lg: 18px;
+    --radius-md: 14px;
+    --radius-sm: 12px;
+    --pill: 999px;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "MiSans", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.45;
+    overscroll-behavior-y: contain;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background:
+      radial-gradient(circle at 12% -6%, rgba(147, 130, 255, 0.22), transparent 52%),
+      radial-gradient(circle at 92% 106%, rgba(84, 52, 128, 0.22), transparent 50%);
+  }
+
+  .app {
+    position: relative;
+    z-index: 1;
+    max-width: 560px;
+    margin: 0 auto;
+    padding:
+      calc(14px + env(safe-area-inset-top))
+      calc(16px + env(safe-area-inset-right))
+      calc(28px + env(safe-area-inset-bottom))
+      calc(16px + env(safe-area-inset-left));
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  .glass-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+    box-shadow: 0 12px 32px rgba(4, 2, 10, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+
+  /* Header */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: var(--radius-lg);
+    background: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: 0 8px 24px rgba(4, 2, 10, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent-bright);
+    flex-shrink: 0;
+  }
+
+  .brand-text {
+    min-width: 0;
+  }
+
+  .brand-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .brand-sub {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 11px;
+    border-radius: var(--pill);
+    background: var(--sunken);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-sec);
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--err);
+    flex-shrink: 0;
+  }
+
+  .status-badge[data-state="connected"] .status-dot {
+    background: var(--ok);
+    box-shadow: 0 0 8px rgba(74, 222, 128, 0.6);
+  }
+
+  .status-badge[data-state="reconnecting"] .status-dot {
+    background: var(--warn);
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+
+  .status-badge[data-state="disconnected"] .status-dot {
+    background: var(--err);
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.85); }
+  }
+
+  .icon-btn {
+    width: 48px;
+    height: 48px;
+    border-radius: var(--pill);
+    border: 1px solid var(--border);
+    background: var(--sunken);
+    color: var(--text-sec);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 0.12s ease, background 0.15s ease, color 0.15s ease;
+  }
+
+  .icon-btn:active {
+    transform: scale(0.95);
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  /* Buttons & Inputs */
+  .btn {
+    min-height: 48px;
+    padding: 0 16px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+    font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  }
+
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn-primary {
+    background: linear-gradient(135deg, #9F8FFF, #7E6AE8);
+    border-color: rgba(255, 255, 255, 0.24);
+    color: #FFFFFF;
+    box-shadow: 0 6px 18px rgba(147, 130, 255, 0.28);
+  }
+
+  .btn-accent-soft {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-bright);
+  }
+
+  .btn-danger {
+    background: var(--err-bg);
+    border-color: var(--err-border);
+    color: var(--err);
+  }
+
+  .btn-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .btn-row-3 {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 8px;
+  }
+
+  .field-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .input, .textarea {
+    width: 100%;
+    min-height: 48px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--sunken);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 16px;
+    padding: 12px 14px;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .input-with-clear {
+    padding-right: 48px;
+  }
+
+  .textarea {
+    min-height: 104px;
+    resize: vertical;
+    line-height: 1.5;
+  }
+
+  .input:focus, .textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  .input::placeholder, .textarea::placeholder {
+    color: var(--text-muted);
+  }
+
+  .clear-btn {
+    position: absolute;
+    right: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 44px;
+    height: 44px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  /* Pair View */
+  .pair-card {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 8px;
+  }
+
+  .pair-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+  }
+
+  .pair-desc {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text-sec);
+  }
+
+  .pin-input {
+    text-align: center;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: 0.35em;
+    font-variant-numeric: tabular-nums;
+    min-height: 58px;
+    padding-left: calc(14px + 0.35em);
+  }
+
+  .alert {
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--err-border);
+    background: var(--err-bg);
+    color: var(--err);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .alert-info {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+
+  /* Top Tabs */
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    padding: 5px;
+    border-radius: var(--radius-lg);
+    background: var(--card);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+
+  .tab-btn {
+    min-height: 48px;
+    border-radius: var(--radius-md);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-sec);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 4px;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  }
+
+  .tab-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+
+  .tab-btn.active svg {
+    color: var(--accent-bright);
+  }
+
+  .panel {
+    display: none;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .panel.active {
+    display: flex;
+  }
+
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+
+  .section-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .section-title svg {
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .mini-pill {
+    min-height: 36px;
+    padding: 6px 12px;
+    border-radius: var(--pill);
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-sec);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+    white-space: nowrap;
+  }
+
+  .mini-pill:active {
+    transform: scale(0.96);
+  }
+
+  /* Live TV card */
+  .tv-live-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tv-live-url {
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .editable-banner {
+    background: linear-gradient(135deg, rgba(147, 130, 255, 0.22), rgba(147, 130, 255, 0.1));
+    border: 1px solid var(--accent-border);
+    border-radius: var(--radius-md);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .editable-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .editable-preview {
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(10, 8, 18, 0.55);
+    border: 1px solid var(--border-soft);
+    font-size: 13px;
+    color: var(--text-sec);
+    word-break: break-all;
+    max-height: 76px;
+    overflow-y: auto;
+  }
+
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .inline-confirm {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ok);
+    opacity: 0;
+    transition: opacity 0.18s ease;
+  }
+
+  .inline-confirm.visible {
+    opacity: 1;
+  }
+
+  /* Touchpad */
+  .seg-group {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: var(--pill);
+    background: var(--sunken);
+    border: 1px solid var(--border);
+    gap: 3px;
+  }
+
+  .seg-btn {
+    min-height: 40px;
+    min-width: 54px;
+    padding: 0 12px;
+    border-radius: var(--pill);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-sec);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .seg-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--text);
+  }
+
+  .touchpad-surface {
+    position: relative;
+    height: clamp(230px, 42vh, 350px);
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border);
+    background:
+      radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px) 0 0 / 22px 22px,
+      linear-gradient(180deg, rgba(26, 23, 39, 0.9), rgba(14, 12, 22, 0.94));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), inset 0 -16px 32px rgba(0, 0, 0, 0.35);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    text-align: center;
+  }
+
+  .touchpad-hint {
+    pointer-events: none;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .touchpad-dot {
+    position: absolute;
+    width: 56px;
+    height: 56px;
+    margin-left: -28px;
+    margin-top: -28px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(147, 130, 255, 0.55) 0%, rgba(147, 130, 255, 0) 72%);
+    border: 1px solid rgba(176, 163, 255, 0.55);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.14s ease;
+  }
+
+  .touchpad-dot.active {
+    opacity: 1;
+  }
+
+  /* D-Pad & Remote */
+  .dpad-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 8px 0;
+  }
+
+  .dpad-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 74px);
+    grid-template-rows: repeat(3, 66px);
+    gap: 10px;
+    align-items: center;
+    justify-items: center;
+  }
+
+  .dpad-btn {
+    width: 100%;
+    height: 100%;
+    min-width: 56px;
+    min-height: 56px;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: transform 0.1s ease, background 0.14s ease;
+  }
+
+  .dpad-btn:active {
+    transform: scale(0.94);
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+  }
+
+  .dpad-ok {
+    border-radius: 50%;
+    width: 68px;
+    height: 68px;
+    background: linear-gradient(135deg, #9F8FFF, #7A65E6);
+    border-color: rgba(255, 255, 255, 0.3);
+    font-size: 16px;
+    font-weight: 700;
+    color: #FFFFFF;
+    box-shadow: 0 8px 22px rgba(147, 130, 255, 0.35);
+  }
+
+  .dpad-up { grid-column: 2; grid-row: 1; }
+  .dpad-left { grid-column: 1; grid-row: 2; }
+  .dpad-ok { grid-column: 2; grid-row: 2; }
+  .dpad-right { grid-column: 3; grid-row: 2; }
+  .dpad-down { grid-column: 2; grid-row: 3; }
+
+  .remote-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .remote-btn {
+    min-height: 54px;
+    justify-content: flex-start;
+    padding: 0 14px;
+  }
+
+  /* Upload */
+  .file-dropzone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 118px;
+    padding: 18px 14px;
+    border-radius: var(--radius-md);
+    border: 1.5px dashed rgba(147, 130, 255, 0.45);
+    background: rgba(147, 130, 255, 0.06);
+    color: var(--text);
+    text-align: center;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background 0.16s ease, border-color 0.16s ease;
+  }
+
+  .file-dropzone.dragover {
+    background: rgba(147, 130, 255, 0.16);
+    border-color: var(--accent);
+  }
+
+  .file-dropzone input[type="file"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .file-meta-card {
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--sunken);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .file-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    word-break: break-all;
+  }
+
+  .file-size {
+    font-size: 12px;
+    color: var(--text-sec);
+  }
+
+  .progress-track {
+    height: 10px;
+    border-radius: var(--pill);
+    background: var(--sunken);
+    border: 1px solid var(--border-soft);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: var(--pill);
+    background: linear-gradient(90deg, #7E6AE8, #B8ACFF);
+    transition: width 0.14s linear;
+  }
+
+  .progress-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-sec);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: calc(20px + env(safe-area-inset-bottom));
+    transform: translate(-50%, 18px);
+    padding: 10px 18px;
+    border-radius: var(--pill);
+    background: rgba(18, 15, 30, 0.94);
+    border: 1px solid var(--border);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 40;
+    max-width: calc(100vw - 32px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: opacity 0.18s ease, transform 0.2s ease;
+  }
+
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="header">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="14" rx="2"/>
+          <path d="M8 21h8M12 17v4"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-title">Lunaria 手机助手</div>
+        <div class="brand-sub" id="mode-subtitle">局域网离线协同</div>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="status-badge" id="conn-badge" data-state="disconnected">
+        <span class="status-dot"></span>
+        <span id="conn-label">未连接</span>
+      </div>
+      <button type="button" class="icon-btn hidden" id="repair-btn" title="重新配对" aria-label="重新配对">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+          <path d="M21 3v5h-5"/>
+          <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
+          <path d="M8 16H3v5"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Pairing Card -->
+  <section id="pair-view" class="glass-card pair-card">
+    <div>
+      <h1 class="pair-title">连接电视端浏览器</h1>
+      <p class="pair-desc" id="pair-desc">请输入电视端弹窗显示的 6 位数字配对码，免外网直接建立本地连接。</p>
+    </div>
+    <div id="pair-loading" class="alert alert-info hidden">正在验证配对凭证…</div>
+    <div id="pair-error" class="alert hidden"></div>
+    <form id="pair-form" class="stack" autocomplete="off">
+      <input
+        id="pin-input"
+        class="input pin-input"
+        type="text"
+        inputmode="numeric"
+        pattern="[0-9]*"
+        maxlength="6"
+        autocomplete="one-time-code"
+        placeholder="000000"
+        aria-label="6 位数字配对码"
+      >
+      <button type="submit" id="pair-submit" class="btn btn-primary">连接电视</button>
+    </form>
+  </section>
+
+  <!-- Main Authenticated View -->
+  <main id="main-view" class="stack hidden">
+    <nav id="tab-bar" class="tabs" role="tablist" aria-label="控制功能切换">
+      <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="input">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="4" width="20" height="16" rx="2"/>
+          <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>
+        </svg>
+        <span>输入</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="touchpad">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m3 3 7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/>
+          <path d="m13 13 6 6"/>
+        </svg>
+        <span>触控板</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="remote">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/>
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+        </svg>
+        <span>遥控器</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="upload">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <span>传包升级</span>
+      </button>
+    </nav>
+
+    <div id="upload-only-banner" class="alert alert-info hidden">
+      当前为 WebView 安装包传输模式，请在下方选择安装包上传到电视。
+    </div>
+
+    <!-- Tab 1: Input & URL -->
+    <section id="panel-input" class="panel active">
+      <div class="glass-card">
+        <div class="section-head">
+          <div class="section-title">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M2 12h20M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
+            </svg>
+            <span>电视当前页面</span>
+          </div>
+          <button type="button" id="copy-tv-url-btn" class="mini-pill hidden">填入下方地址</button>
+        </div>
+        <div class="tv-live-title" id="tv-title">等待同步电视页面…</div>
+        <div class="tv-live-url" id="tv-url">暂无打开网页</div>
+      </div>
+
+      <div id="editable-banner" class="editable-banner hidden">
+        <div class="editable-head">
+          <span id="editable-title">正在聚焦电视输入框：网页输入框</span>
+          <button type="button" id="prefill-editable-btn" class="mini-pill hidden">带入编辑</button>
+        </div>
+        <div id="editable-preview" class="editable-preview hidden"></div>
+      </div>
+
+      <div class="glass-card stack">
+        <div class="section-head" style="margin-bottom: 0;">
+          <div class="section-title">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+            </svg>
+            <span>推送网址或搜索</span>
+          </div>
+        </div>
+        <div class="field-wrap">
+          <input
+            id="url-input"
+            class="input input-with-clear"
+            type="text"
+            inputmode="url"
+            enterkeyhint="go"
+            placeholder="输入网址（如 example.com）或搜索词"
+            aria-label="网址或搜索关键词"
+          >
+          <button type="button" id="url-clear-btn" class="clear-btn hidden" aria-label="清空网址">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="open-current-btn" class="btn btn-primary">当前页打开</button>
+          <button type="button" id="open-newtab-btn" class="btn btn-accent-soft">新标签打开</button>
+        </div>
+      </div>
+
+      <div class="glass-card stack">
+        <div class="section-head" style="margin-bottom: 0;">
+          <div class="section-title">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
+              <path d="m15 5 4 4"/>
+            </svg>
+            <span>直输电视输入框</span>
+          </div>
+          <span id="input-confirm" class="inline-confirm">已发送</span>
+        </div>
+        <textarea
+          id="text-input"
+          class="textarea"
+          placeholder="输入中文、账号密码或长文本，一键填入电视网页输入框…"
+          aria-label="直输文本"
+        ></textarea>
+        <div class="btn-row">
+          <button type="button" id="inject-text-btn" class="btn btn-accent-soft">填入电视输入框</button>
+          <button type="button" id="inject-submit-btn" class="btn btn-primary">填入并提交</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Optical Touchpad -->
+    <section id="panel-touchpad" class="panel">
+      <div class="glass-card stack">
+        <div class="section-head" style="margin-bottom: 0;">
+          <div class="section-title">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m3 3 7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/>
+              <path d="m13 13 6 6"/>
+            </svg>
+            <span>灵敏度</span>
+          </div>
+          <div class="seg-group" id="sens-group" role="group" aria-label="触控板灵敏度">
+            <button type="button" class="seg-btn" data-sens="0.8">0.8x</button>
+            <button type="button" class="seg-btn active" data-sens="1.4">1.4x</button>
+            <button type="button" class="seg-btn" data-sens="2.2">2.2x</button>
+          </div>
+        </div>
+
+        <div id="touchpad-surface" class="touchpad-surface" role="application" aria-label="无线触控板区域">
+          <div id="touchpad-dot" class="touchpad-dot"></div>
+          <div class="touchpad-hint">
+            单指拖动移动光标 · 轻点模拟左键<br>
+            双指上下 / 左右拖动滚动页面
+          </div>
+        </div>
+
+        <div class="btn-row-3">
+          <button type="button" id="pad-click-btn" class="btn btn-primary">左键点击</button>
+          <button type="button" id="pad-menu-btn" class="btn">长按/菜单</button>
+          <button type="button" id="pad-back-btn" class="btn">返回</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: D-Pad Remote -->
+    <section id="panel-remote" class="panel">
+      <div class="glass-card stack">
+        <div class="section-title">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"/>
+            <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+          </svg>
+          <span>方向遥控</span>
+        </div>
+        <div class="dpad-wrap">
+          <div class="dpad-grid">
+            <button type="button" class="dpad-btn dpad-up" data-key="up" aria-label="向上">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+            </button>
+            <button type="button" class="dpad-btn dpad-left" data-key="left" aria-label="向左">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <button type="button" class="dpad-btn dpad-ok" data-key="ok" aria-label="确认">OK</button>
+            <button type="button" class="dpad-btn dpad-right" data-key="right" aria-label="向右">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+            <button type="button" class="dpad-btn dpad-down" data-key="down" aria-label="向下">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="glass-card stack">
+        <div class="section-title">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2 2 7l10 5 10-5-10-5z"/>
+            <path d="m2 17 10 5 10-5"/>
+            <path d="m2 12 10 5 10-5"/>
+          </svg>
+          <span>浏览器快捷操作</span>
+        </div>
+        <div class="remote-grid">
+          <button type="button" class="btn remote-btn" data-key="back">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l-7-7 7-7"/><path d="M19 12H5"/></svg>
+            <span>返回</span>
+          </button>
+          <button type="button" class="btn remote-btn" data-key="menu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+            <span>菜单</span>
+          </button>
+          <button type="button" class="btn remote-btn" data-key="home">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span>主页</span>
+          </button>
+          <button type="button" class="btn remote-btn" data-key="reload">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+            <span>刷新</span>
+          </button>
+          <button type="button" class="btn remote-btn" data-key="prev_tab">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            <span>上一标签</span>
+          </button>
+          <button type="button" class="btn remote-btn" data-key="next_tab">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+            <span>下一标签</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Offline Package Upload -->
+    <section id="panel-upload" class="panel">
+      <div class="glass-card stack">
+        <div class="section-head" style="margin-bottom: 0;">
+          <div class="section-title">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 3h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/>
+              <path d="M4 10v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9M10 14h4"/>
+            </svg>
+            <span>WebView 离线安装包上传</span>
+          </div>
+        </div>
+
+        <label class="file-dropzone" id="file-dropzone" for="apk-file">
+          <input id="apk-file" type="file" accept=".apk,.apks,.apkm,.xapk">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--accent);">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <span style="font-size: 15px; font-weight: 600;">点击选择安装包文件</span>
+          <span style="font-size: 12px; color: var(--text-muted);">支持 .apk / .apks / .apkm / .xapk（直传电视内网）</span>
+        </label>
+
+        <div id="file-meta" class="file-meta-card hidden">
+          <div id="file-name" class="file-name"></div>
+          <div id="file-size" class="file-size"></div>
+        </div>
+
+        <div id="upload-progress-box" class="stack hidden">
+          <div class="progress-track">
+            <div id="upload-bar" class="progress-fill"></div>
+          </div>
+          <div class="progress-meta">
+            <span id="upload-status">准备上传…</span>
+            <span id="upload-metrics">0%</span>
+          </div>
+        </div>
+
+        <div id="upload-feedback" class="alert hidden"></div>
+
+        <div class="btn-row">
+          <button type="button" id="upload-start-btn" class="btn btn-primary" disabled>开始上传到电视</button>
+          <button type="button" id="upload-cancel-btn" class="btn btn-danger hidden">取消上传</button>
+          <button type="button" id="upload-reselect-btn" class="btn hidden">重新选择</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const STORAGE_KEY = "lunaria_companion_token";
+  const BACKOFF_MS = [1000, 1600, 2600, 4000, 6000];
+
+  const state = {
+    token: "",
+    mode: "full",
+    activeTab: "input",
+    sensitivity: 1.4,
+    ws: null,
+    connStatus: "disconnected",
+    reconnectAttempt: 0,
+    reconnectTimer: null,
+    heartbeatTimer: null,
+    manualDisconnect: false,
+    tvTitle: "",
+    tvUrl: "",
+    editableFocused: false,
+    editableLabel: "",
+    editableValue: "",
+    selectedFile: null,
+    activeXhr: null,
+    toastTimer: null,
+    confirmTimer: null
+  };
+
+  const els = {
+    modeSubtitle: document.getElementById("mode-subtitle"),
+    connBadge: document.getElementById("conn-badge"),
+    connLabel: document.getElementById("conn-label"),
+    repairBtn: document.getElementById("repair-btn"),
+
+    pairView: document.getElementById("pair-view"),
+    pairLoading: document.getElementById("pair-loading"),
+    pairError: document.getElementById("pair-error"),
+    pairForm: document.getElementById("pair-form"),
+    pinInput: document.getElementById("pin-input"),
+    pairSubmit: document.getElementById("pair-submit"),
+
+    mainView: document.getElementById("main-view"),
+    tabBar: document.getElementById("tab-bar"),
+    uploadOnlyBanner: document.getElementById("upload-only-banner"),
+
+    tvTitle: document.getElementById("tv-title"),
+    tvUrl: document.getElementById("tv-url"),
+    copyTvUrlBtn: document.getElementById("copy-tv-url-btn"),
+    editableBanner: document.getElementById("editable-banner"),
+    editableTitle: document.getElementById("editable-title"),
+    editablePreview: document.getElementById("editable-preview"),
+    prefillEditableBtn: document.getElementById("prefill-editable-btn"),
+
+    urlInput: document.getElementById("url-input"),
+    urlClearBtn: document.getElementById("url-clear-btn"),
+    openCurrentBtn: document.getElementById("open-current-btn"),
+    openNewTabBtn: document.getElementById("open-newtab-btn"),
+
+    textInput: document.getElementById("text-input"),
+    inputConfirm: document.getElementById("input-confirm"),
+    injectTextBtn: document.getElementById("inject-text-btn"),
+    injectSubmitBtn: document.getElementById("inject-submit-btn"),
+
+    sensGroup: document.getElementById("sens-group"),
+    touchpadSurface: document.getElementById("touchpad-surface"),
+    touchpadDot: document.getElementById("touchpad-dot"),
+    padClickBtn: document.getElementById("pad-click-btn"),
+    padMenuBtn: document.getElementById("pad-menu-btn"),
+    padBackBtn: document.getElementById("pad-back-btn"),
+
+    fileDropzone: document.getElementById("file-dropzone"),
+    apkFile: document.getElementById("apk-file"),
+    fileMeta: document.getElementById("file-meta"),
+    fileName: document.getElementById("file-name"),
+    fileSize: document.getElementById("file-size"),
+    uploadProgressBox: document.getElementById("upload-progress-box"),
+    uploadBar: document.getElementById("upload-bar"),
+    uploadStatus: document.getElementById("upload-status"),
+    uploadMetrics: document.getElementById("upload-metrics"),
+    uploadFeedback: document.getElementById("upload-feedback"),
+    uploadStartBtn: document.getElementById("upload-start-btn"),
+    uploadCancelBtn: document.getElementById("upload-cancel-btn"),
+    uploadReselectBtn: document.getElementById("upload-reselect-btn"),
+
+    toast: document.getElementById("toast")
+  };
+
+  function showToast(msg) {
+    if (!msg) return;
+    els.toast.textContent = msg;
+    els.toast.classList.add("show");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => {
+      els.toast.classList.remove("show");
+    }, 2200);
+  }
+
+  function showInlineConfirm(msg) {
+    els.inputConfirm.textContent = msg;
+    els.inputConfirm.classList.add("visible");
+    clearTimeout(state.confirmTimer);
+    state.confirmTimer = setTimeout(() => {
+      els.inputConfirm.classList.remove("visible");
+    }, 2200);
+  }
+
+  function setConnStatus(status) {
+    state.connStatus = status;
+    els.connBadge.dataset.state = status;
+    if (status === "connected") {
+      els.connLabel.textContent = "已连接";
+    } else if (status === "reconnecting") {
+      els.connLabel.textContent = "重连中…";
+    } else {
+      els.connLabel.textContent = "未连接";
+    }
+  }
+
+  function saveToken(token) {
+    state.token = token || "";
+    try {
+      if (state.token) {
+        sessionStorage.setItem(STORAGE_KEY, state.token);
+      } else {
+        sessionStorage.removeItem(STORAGE_KEY);
+      }
+    } catch (_) {}
+  }
+
+  function loadStoredToken() {
+    try {
+      return sessionStorage.getItem(STORAGE_KEY) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function showPairError(message) {
+    if (message) {
+      els.pairError.textContent = message;
+      els.pairError.classList.remove("hidden");
+    } else {
+      els.pairError.textContent = "";
+      els.pairError.classList.add("hidden");
+    }
+  }
+
+  function enterPairMode(errorMsg) {
+    closeSocket(false);
+    saveToken("");
+    if (window.location.pathname !== "/" || window.location.search.includes("t=")) {
+      try {
+        window.history.replaceState(null, "", "/");
+      } catch (_) {}
+    }
+    setConnStatus("disconnected");
+    els.mainView.classList.add("hidden");
+    els.repairBtn.classList.add("hidden");
+    els.pairView.classList.remove("hidden");
+    els.pairLoading.classList.add("hidden");
+    els.pairForm.classList.remove("hidden");
+    showPairError(errorMsg || "");
+    els.pinInput.value = "";
+    setTimeout(() => {
+      try { els.pinInput.focus(); } catch (_) {}
+    }, 60);
+  }
+
+  function enterMainMode() {
+    els.pairView.classList.add("hidden");
+    els.mainView.classList.remove("hidden");
+    els.repairBtn.classList.remove("hidden");
+    applyModeLayout();
+    connectWebSocket();
+  }
+
+  function applyModeLayout() {
+    const uploadOnly = state.mode === "upload_only";
+    els.modeSubtitle.textContent = uploadOnly ? "WebView 离线传包" : "局域网离线协同";
+    els.tabBar.classList.toggle("hidden", uploadOnly);
+    els.uploadOnlyBanner.classList.toggle("hidden", !uploadOnly);
+    if (uploadOnly) {
+      activateTab("upload");
+    } else {
+      activateTab(state.activeTab || "input");
+    }
+  }
+
+  function activateTab(tabName) {
+    if (state.mode !== "upload_only") {
+      state.activeTab = tabName;
+    }
+    const buttons = els.tabBar.querySelectorAll(".tab-btn");
+    buttons.forEach((btn) => {
+      const match = btn.dataset.tab === tabName;
+      btn.classList.toggle("active", match);
+      btn.setAttribute("aria-selected", match ? "true" : "false");
+    });
+    document.querySelectorAll(".panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.id === "panel-" + tabName);
+    });
+  }
+
+  function applyTvState(s) {
+    if (!s || typeof s !== "object") return;
+    if (typeof s.mode === "string" && (s.mode === "full" || s.mode === "upload_only")) {
+      const modeChanged = state.mode !== s.mode;
+      state.mode = s.mode;
+      if (modeChanged) applyModeLayout();
+    }
+    if (typeof s.title === "string") state.tvTitle = s.title;
+    if (typeof s.url === "string") state.tvUrl = s.url;
+    if (typeof s.editableFocused === "boolean") state.editableFocused = s.editableFocused;
+    if (typeof s.editableLabel === "string") state.editableLabel = s.editableLabel;
+    if (typeof s.editableValue === "string") state.editableValue = s.editableValue;
+
+    els.tvTitle.textContent = state.tvTitle.trim() || "主页 / 暂无网页标题";
+    els.tvUrl.textContent = state.tvUrl.trim() || "暂无打开网页";
+    els.copyTvUrlBtn.classList.toggle("hidden", !state.tvUrl.trim());
+
+    if (state.editableFocused) {
+      const label = state.editableLabel.trim() || "网页输入框";
+      els.editableTitle.textContent = "正在聚焦电视输入框：" + label;
+      const previewVal = state.editableValue || "";
+      const hasPreview = previewVal.length > 0;
+      els.editablePreview.textContent = previewVal;
+      els.editablePreview.classList.toggle("hidden", !hasPreview);
+      els.prefillEditableBtn.classList.toggle("hidden", !hasPreview);
+      els.editableBanner.classList.remove("hidden");
+    } else {
+      els.editableBanner.classList.add("hidden");
+    }
+  }
+
+  async function requestPair(payload) {
+    const resp = await fetch("/api/pair", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (resp.status === 401) {
+      const err = new Error("UNAUTHORIZED");
+      err.status = 401;
+      throw err;
+    }
+    if (!resp.ok) {
+      let msg = "配对失败 (HTTP " + resp.status + ")";
+      try {
+        const body = await resp.json();
+        if (body && (body.message || body.error)) msg = body.message || body.error;
+      } catch (_) {}
+      const err = new Error(msg);
+      err.status = resp.status;
+      throw err;
+    }
+    return resp.json();
+  }
+
+  async function initPairing() {
+    const queryToken = new URLSearchParams(window.location.search).get("t") || "";
+    const candidate = queryToken.trim() || loadStoredToken().trim();
+    if (!candidate) {
+      enterPairMode("");
+      return;
+    }
+
+    els.pairView.classList.remove("hidden");
+    els.pairForm.classList.add("hidden");
+    els.pairLoading.classList.remove("hidden");
+    showPairError("");
+
+    try {
+      const data = await requestPair({ token: candidate });
+      onPairSuccess(data);
+    } catch (err) {
+      if (err && err.status === 401) {
+        enterPairMode(queryToken ? "二维码会话已失效，请重新扫码或输入 6 位配对码" : "");
+      } else {
+        enterPairMode("无法连接电视端服务，请确认处于同一局域网后重试");
+      }
+    }
+  }
+
+  function onPairSuccess(data) {
+    if (!data || !data.token) {
+      enterPairMode("配对响应异常，请重试");
+      return;
+    }
+    saveToken(data.token);
+    if (window.location.pathname !== "/" || window.location.search.includes("t=")) {
+      try {
+        window.history.replaceState(null, "", "/");
+      } catch (_) {}
+    }
+    if (typeof data.mode === "string") {
+      state.mode = data.mode === "upload_only" ? "upload_only" : "full";
+    }
+    if (data.state) {
+      applyTvState(data.state);
+    }
+    enterMainMode();
+  }
+
+  function closeSocket(allowReconnect) {
+    clearTimeout(state.reconnectTimer);
+    clearInterval(state.heartbeatTimer);
+    state.reconnectTimer = null;
+    state.heartbeatTimer = null;
+    state.manualDisconnect = !allowReconnect;
+    if (state.ws) {
+      try {
+        state.ws.onopen = null;
+        state.ws.onmessage = null;
+        state.ws.onerror = null;
+        state.ws.onclose = null;
+        state.ws.close();
+      } catch (_) {}
+      state.ws = null;
+    }
+  }
+
+  function connectWebSocket() {
+    if (!state.token) return;
+    closeSocket(true);
+    state.manualDisconnect = false;
+
+    const proto = window.location.protocol === "https:" ? "wss://" : "ws://";
+    const wsUrl = proto + window.location.host + "/ws?t=" + encodeURIComponent(state.token);
+    if (state.reconnectAttempt > 0) {
+      setConnStatus("reconnecting");
+    }
+
+    let ws;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch (_) {
+      scheduleReconnect();
+      return;
+    }
+    state.ws = ws;
+
+    ws.onopen = function () {
+      state.reconnectAttempt = 0;
+      setConnStatus("connected");
+      clearInterval(state.heartbeatTimer);
+      state.heartbeatTimer = setInterval(() => {
+        if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+          try {
+            state.ws.send(JSON.stringify({ type: "ping" }));
+          } catch (_) {}
+        }
+      }, 15000);
+    };
+
+    ws.onmessage = function (event) {
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch (_) {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "tv_state") {
+        applyTvState(msg);
+      } else if (msg.type === "error" && msg.message) {
+        showToast(msg.message);
+      }
+    };
+
+    ws.onerror = function () {
+      // Handled via onclose backoff
+    };
+
+    ws.onclose = function (event) {
+      clearInterval(state.heartbeatTimer);
+      state.heartbeatTimer = null;
+      if (state.ws === ws) state.ws = null;
+      if (state.manualDisconnect || !state.token) {
+        setConnStatus("disconnected");
+        return;
+      }
+      if (event && (event.code === 4001 || event.code === 1008)) {
+        enterPairMode("连接已断开，请重新输入电视端 6 位配对码");
+        return;
+      }
+      scheduleReconnect();
+    };
+  }
+
+  function scheduleReconnect() {
+    if (state.manualDisconnect || !state.token || state.reconnectTimer) return;
+    setConnStatus("reconnecting");
+    const delay = BACKOFF_MS[Math.min(state.reconnectAttempt, BACKOFF_MS.length - 1)];
+    state.reconnectAttempt += 1;
+
+    state.reconnectTimer = setTimeout(async () => {
+      state.reconnectTimer = null;
+      if (state.manualDisconnect || !state.token) return;
+      if (state.reconnectAttempt >= 2) {
+        try {
+          await requestPair({ token: state.token });
+        } catch (err) {
+          if (err && err.status === 401) {
+            enterPairMode("电视端已断开连接，请重新扫码或输入配对码");
+            return;
+          }
+        }
+      }
+      connectWebSocket();
+    }, delay);
+  }
+
+  function sendWs(payload) {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+      showToast("连接尚未就绪，正在重连…");
+      if (!state.reconnectTimer && !state.ws) {
+        connectWebSocket();
+      }
+      return false;
+    }
+    try {
+      state.ws.send(JSON.stringify(payload));
+      return true;
+    } catch (_) {
+      showToast("发送失败，正在重连…");
+      scheduleReconnect();
+      return false;
+    }
+  }
+
+  function vibrateLight() {
+    try {
+      if (navigator.vibrate) navigator.vibrate(10);
+    } catch (_) {}
+  }
+
+  // Pair form events
+  els.pinInput.addEventListener("input", () => {
+    const digits = els.pinInput.value.replace(/\D+/g, "").slice(0, 6);
+    if (els.pinInput.value !== digits) els.pinInput.value = digits;
+    showPairError("");
+  });
+
+  els.pairForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pin = els.pinInput.value.replace(/\D+/g, "");
+    if (pin.length !== 6) {
+      showPairError("请输入完整的 6 位数字配对码");
+      return;
+    }
+    els.pairSubmit.disabled = true;
+    els.pairSubmit.textContent = "正在连接…";
+    showPairError("");
+    try {
+      const data = await requestPair({ pin });
+      onPairSuccess(data);
+    } catch (err) {
+      if (err && err.status === 401) {
+        showPairError("配对码不正确或已过期，请核对电视屏幕显示");
+      } else {
+        showPairError((err && err.message) || "连接失败，请确认与电视处于同一局域网");
+      }
+    } finally {
+      els.pairSubmit.disabled = false;
+      els.pairSubmit.textContent = "连接电视";
+    }
+  });
+
+  els.repairBtn.addEventListener("click", () => {
+    enterPairMode("");
+  });
+
+  // Tab navigation
+  els.tabBar.addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn || !btn.dataset.tab) return;
+    activateTab(btn.dataset.tab);
+  });
+
+  // Tab 1: Input & URL
+  function updateUrlClearVisibility() {
+    els.urlClearBtn.classList.toggle("hidden", els.urlInput.value.length === 0);
+  }
+  els.urlInput.addEventListener("input", updateUrlClearVisibility);
+  els.urlClearBtn.addEventListener("click", () => {
+    els.urlInput.value = "";
+    updateUrlClearVisibility();
+    els.urlInput.focus();
+  });
+
+  els.copyTvUrlBtn.addEventListener("click", () => {
+    if (!state.tvUrl.trim()) return;
+    els.urlInput.value = state.tvUrl.trim();
+    updateUrlClearVisibility();
+    els.urlInput.focus();
+    showToast("已填入当前网页地址");
+  });
+
+  els.prefillEditableBtn.addEventListener("click", () => {
+    els.textInput.value = state.editableValue || "";
+    els.textInput.focus();
+    showToast("已带入电视输入框内容");
+  });
+
+  function dispatchOpenUrl(newTab) {
+    const url = els.urlInput.value.trim();
+    if (!url) {
+      showToast("请先输入网址或搜索词");
+      els.urlInput.focus();
+      return;
+    }
+    if (sendWs({ type: "open_url", url, newTab })) {
+      vibrateLight();
+      showToast(newTab ? "已在电视新标签打开" : "已发送到电视当前页");
+    }
+  }
+
+  els.openCurrentBtn.addEventListener("click", () => dispatchOpenUrl(false));
+  els.openNewTabBtn.addEventListener("click", () => dispatchOpenUrl(true));
+  els.urlInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      dispatchOpenUrl(false);
+    }
+  });
+
+  function dispatchInjectText(submit) {
+    const text = els.textInput.value;
+    if (!text) {
+      showToast("请先输入要发送的文字");
+      els.textInput.focus();
+      return;
+    }
+    if (sendWs({ type: "input_text", text, submit })) {
+      vibrateLight();
+      els.textInput.value = "";
+      showInlineConfirm(submit ? "✓ 已填入并提交" : "✓ 已填入电视输入框");
+    }
+  }
+
+  els.injectTextBtn.addEventListener("click", () => dispatchInjectText(false));
+  els.injectSubmitBtn.addEventListener("click", () => dispatchInjectText(true));
+
+  // Tab 2: Touchpad
+  els.sensGroup.addEventListener("click", (e) => {
+    const btn = e.target.closest(".seg-btn");
+    if (!btn || !btn.dataset.sens) return;
+    const val = parseFloat(btn.dataset.sens);
+    if (!Number.isFinite(val)) return;
+    state.sensitivity = val;
+    els.sensGroup.querySelectorAll(".seg-btn").forEach((item) => {
+      item.classList.toggle("active", item === btn);
+    });
+    showToast("触控板灵敏度：" + val + "x");
+  });
+
+  (function setupTouchpad() {
+    const pad = els.touchpadSurface;
+    const dot = els.touchpadDot;
+    const pointers = new Map();
+
+    let gestureStartMs = 0;
+    let startX = 0;
+    let startY = 0;
+    let maxDist = 0;
+    let maxPointerCount = 0;
+
+    let pendingMoveDx = 0;
+    let pendingMoveDy = 0;
+    let pendingScrollDx = 0;
+    let pendingScrollDy = 0;
+    let rafId = 0;
+
+    function updateDot(clientX, clientY, visible) {
+      if (!visible) {
+        dot.classList.remove("active");
+        return;
+      }
+      const rect = pad.getBoundingClientRect();
+      dot.style.left = (clientX - rect.left) + "px";
+      dot.style.top = (clientY - rect.top) + "px";
+      dot.classList.add("active");
+    }
+
+    function scheduleFlush() {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        const mdx = Math.trunc(pendingMoveDx);
+        const mdy = Math.trunc(pendingMoveDy);
+        if (mdx !== 0 || mdy !== 0) {
+          pendingMoveDx -= mdx;
+          pendingMoveDy -= mdy;
+          sendWs({ type: "touchpad_move", dx: mdx, dy: mdy });
+        }
+
+        const sdx = Math.trunc(pendingScrollDx);
+        const sdy = Math.trunc(pendingScrollDy);
+        if (sdx !== 0 || sdy !== 0) {
+          pendingScrollDx -= sdx;
+          pendingScrollDy -= sdy;
+          sendWs({ type: "touchpad_scroll", dx: sdx, dy: sdy });
+        }
+      });
+    }
+
+    // Prevent browser rubber-banding / pinch-zoom on mobile WebViews
+    pad.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+    pad.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
+
+    pad.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      maxPointerCount = Math.max(maxPointerCount, pointers.size);
+      if (pointers.size === 1) {
+        gestureStartMs = performance.now();
+        startX = e.clientX;
+        startY = e.clientY;
+        maxDist = 0;
+        pendingMoveDx = 0;
+        pendingMoveDy = 0;
+        pendingScrollDx = 0;
+        pendingScrollDy = 0;
+      }
+      updateDot(e.clientX, e.clientY, true);
+      try { pad.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+
+    pad.addEventListener("pointermove", (e) => {
+      const prev = pointers.get(e.pointerId);
+      if (!prev) return;
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      updateDot(e.clientX, e.clientY, true);
+
+      if (pointers.size === 1 && maxPointerCount === 1) {
+        const dist = Math.hypot(e.clientX - startX, e.clientY - startY);
+        if (dist > maxDist) maxDist = dist;
+        pendingMoveDx += dx * state.sensitivity;
+        pendingMoveDy += dy * state.sensitivity;
+        scheduleFlush();
+      } else if (pointers.size >= 2) {
+        pendingScrollDx += (dx / pointers.size) * state.sensitivity;
+        pendingScrollDy += (dy / pointers.size) * state.sensitivity;
+        scheduleFlush();
+      }
+    });
+
+    function finishPointer(e, canceled) {
+      pointers.delete(e.pointerId);
+      if (pointers.size === 0) {
+        updateDot(0, 0, false);
+        const elapsed = performance.now() - gestureStartMs;
+        if (!canceled && maxPointerCount === 1 && elapsed < 220 && maxDist < 8) {
+          pendingMoveDx = 0;
+          pendingMoveDy = 0;
+          vibrateLight();
+          sendWs({ type: "touchpad_click" });
+        }
+        maxPointerCount = 0;
+      }
+    }
+
+    pad.addEventListener("pointerup", (e) => finishPointer(e, false));
+    pad.addEventListener("pointercancel", (e) => finishPointer(e, true));
+  })();
+
+  els.padClickBtn.addEventListener("click", () => {
+    vibrateLight();
+    sendWs({ type: "touchpad_click" });
+  });
+  els.padMenuBtn.addEventListener("click", () => {
+    vibrateLight();
+    sendWs({ type: "remote_key", key: "menu" });
+  });
+  els.padBackBtn.addEventListener("click", () => {
+    vibrateLight();
+    sendWs({ type: "remote_key", key: "back" });
+  });
+
+  // Tab 3: Remote keys
+  document.getElementById("panel-remote").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-key]");
+    if (!btn || !btn.dataset.key) return;
+    vibrateLight();
+    sendWs({ type: "remote_key", key: btn.dataset.key });
+  });
+
+  // Tab 4: Offline Package Upload
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+  }
+
+  function setUploadFeedback(msg, isError) {
+    if (!msg) {
+      els.uploadFeedback.textContent = "";
+      els.uploadFeedback.classList.add("hidden");
+      els.uploadFeedback.classList.remove("alert-info");
+      return;
+    }
+    els.uploadFeedback.textContent = msg;
+    els.uploadFeedback.classList.remove("hidden");
+    els.uploadFeedback.classList.toggle("alert-info", !isError);
+  }
+
+  function selectFile(file) {
+    if (!file) return;
+    state.selectedFile = file;
+    els.fileName.textContent = file.name;
+    els.fileSize.textContent = "大小：" + formatBytes(file.size);
+    els.fileMeta.classList.remove("hidden");
+    els.uploadStartBtn.disabled = false;
+    els.uploadReselectBtn.classList.remove("hidden");
+    els.uploadProgressBox.classList.add("hidden");
+    els.uploadBar.style.width = "0%";
+    setUploadFeedback("", false);
+  }
+
+  els.apkFile.addEventListener("change", () => {
+    const file = els.apkFile.files && els.apkFile.files[0];
+    if (file) selectFile(file);
+  });
+
+  els.uploadReselectBtn.addEventListener("click", () => {
+    if (state.activeXhr) return;
+    els.apkFile.value = "";
+    els.apkFile.click();
+  });
+
+  els.fileDropzone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    els.fileDropzone.classList.add("dragover");
+  });
+  els.fileDropzone.addEventListener("dragleave", () => {
+    els.fileDropzone.classList.remove("dragover");
+  });
+  els.fileDropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    els.fileDropzone.classList.remove("dragover");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file && !state.activeXhr) selectFile(file);
+  });
+
+  function setUploadingUi(uploading) {
+    els.uploadStartBtn.disabled = uploading || !state.selectedFile;
+    els.uploadCancelBtn.classList.toggle("hidden", !uploading);
+    els.uploadReselectBtn.classList.toggle("hidden", uploading || !state.selectedFile);
+    els.apkFile.disabled = uploading;
+  }
+
+  els.uploadStartBtn.addEventListener("click", () => {
+    const file = state.selectedFile;
+    if (!file || !state.token || state.activeXhr) return;
+
+    setUploadFeedback("", false);
+    els.uploadProgressBox.classList.remove("hidden");
+    els.uploadBar.style.width = "0%";
+    els.uploadStatus.textContent = "正在传输到电视…";
+    els.uploadMetrics.textContent = "0 B / " + formatBytes(file.size) + " (0%)";
+
+    const xhr = new XMLHttpRequest();
+    state.activeXhr = xhr;
+    setUploadingUi(true);
+
+    const url = "/api/upload?t=" + encodeURIComponent(state.token) + "&name=" + encodeURIComponent(file.name);
+    xhr.open("POST", url, true);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+
+    xhr.upload.onprogress = function (e) {
+      const total = e.lengthComputable && e.total > 0 ? e.total : file.size;
+      const pct = total > 0 ? Math.min(100, Math.round((e.loaded / total) * 100)) : 0;
+      els.uploadBar.style.width = pct + "%";
+      els.uploadMetrics.textContent = formatBytes(e.loaded) + " / " + formatBytes(total) + " (" + pct + "%)";
+    };
+
+    xhr.onload = function () {
+      state.activeXhr = null;
+      setUploadingUi(false);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        els.uploadBar.style.width = "100%";
+        els.uploadStatus.textContent = "传输完成";
+        els.uploadMetrics.textContent = formatBytes(file.size) + " / " + formatBytes(file.size) + " (100%)";
+        setUploadFeedback("安装包已送达电视，请在电视屏幕确认安装。", false);
+        showToast("上传完成");
+      } else if (xhr.status === 401) {
+        els.uploadStatus.textContent = "会话已失效";
+        enterPairMode("配对会话已失效，请重新输入电视端配对码");
+      } else {
+        let errText = "上传失败 (HTTP " + xhr.status + ")";
+        try {
+          const parsed = JSON.parse(xhr.responseText);
+          if (parsed && (parsed.message || parsed.error)) errText = parsed.message || parsed.error;
+        } catch (_) {}
+        els.uploadStatus.textContent = "上传失败";
+        setUploadFeedback(errText, true);
+      }
+    };
+
+    xhr.onerror = function () {
+      state.activeXhr = null;
+      setUploadingUi(false);
+      els.uploadStatus.textContent = "网络中断";
+      setUploadFeedback("传输中断，请确认手机和电视均保持在同一局域网", true);
+    };
+
+    xhr.onabort = function () {
+      state.activeXhr = null;
+      setUploadingUi(false);
+      els.uploadStatus.textContent = "已取消";
+      setUploadFeedback("已取消本次上传", false);
+    };
+
+    xhr.send(file);
+  });
+
+  els.uploadCancelBtn.addEventListener("click", () => {
+    if (state.activeXhr) {
+      state.activeXhr.abort();
+    }
+  });
+
+  // Visibility wake-up reconnect
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.token && (!state.ws || state.ws.readyState === WebSocket.CLOSED)) {
+      state.reconnectAttempt = 0;
+      connectWebSocket();
+    }
+  });
+
+  initPairing();
+})();
+</script>
+</body>
+</html>

@@ -3,6 +3,7 @@ package com.github.gbandszxc.lunariafiles.plugins.browser
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
@@ -63,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.github.gbandszxc.lunariafiles.R
+import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileKind
 import com.github.gbandszxc.lunariafiles.data.FileSource
@@ -98,6 +100,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private data class PickerLocation(val sourceKey: String, val path: String)
 
@@ -1089,7 +1092,7 @@ internal fun WebViewPackagePickerDialog(
 }
 
 @Composable
-private fun WebViewCandidateInspectionDialog(
+internal fun WebViewCandidateInspectionDialog(
     inspection: WebViewCandidateInspection,
     currentDiagnostics: WebViewDiagnostics?,
     onDismiss: () -> Unit,
@@ -1262,4 +1265,186 @@ private fun packageInstallerMessage(status: Int): String = when (status) {
     PackageInstaller.STATUS_FAILURE_STORAGE -> "存储空间不足，无法安装"
     PackageInstaller.STATUS_FAILURE_BLOCKED -> "系统阻止了安装，请检查安装权限"
     else -> "安装失败，请检查安装包后重试"
+}
+
+/**
+ * 安装本地临时目录中的 WebView 安装包（`.apk` / `.apks` / `.apkm` / `.xapk`），
+ * 返回 `(是否安装成功, 提示文案)` 供局域网传包升级等入口复用。
+ */
+internal suspend fun installLocalWebViewArchiveFile(
+    context: Context,
+    archiveFile: File,
+): Pair<Boolean, String> {
+    if (!archiveFile.isFile) {
+        return false to "未找到已上传的安装包文件"
+    }
+    val parentDir = archiveFile.parentFile ?: context.cacheDir
+    val localSource = LocalFileSource(parentDir)
+    val item = FileItem(
+        name = archiveFile.name,
+        handle = FileHandle(
+            sourceKey = localSource.key,
+            sourceKind = SourceKind.Local,
+            path = archiveFile.name,
+        ),
+        kind = FileKind.Other,
+        size = archiveFile.length(),
+        modifiedAtMillis = archiveFile.lastModified(),
+    )
+    return try {
+        val status = installAndroidPackage(
+            context = context,
+            source = localSource,
+            item = item,
+            onDownloadProgress = {},
+            confirm = { confirmIntent ->
+                if (context !is Activity) confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(confirmIntent)
+            },
+        )
+        (status == PackageInstaller.STATUS_SUCCESS) to packageInstallerMessage(status)
+    } catch (cancelled: CancellationException) {
+        withContext(NonCancellable) { cleanInterruptedPackageDownload(context) }
+        throw cancelled
+    } catch (error: UnsupportedPackageContents) {
+        false to error.message.orEmpty().ifBlank { "安装包内容不受支持" }
+    } catch (_: Exception) {
+        false to "无法读取安装包或启动系统安装器"
+    }
+}
+
+/**
+ * 对本地临时上传的 WebView 安装包（`.apk` / `.apks` / `.apkm` / `.xapk`）执行解析校验，
+ * 并通过复用兼容性检查弹窗与未知应用安装权限流程完成安装及临时文件清理。
+ */
+@Composable
+internal fun WebViewUploadedArchiveHost(
+    uploadedFile: File?,
+    currentDiagnostics: WebViewDiagnostics?,
+    onNotify: (String) -> Unit,
+    onInstalled: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (uploadedFile == null) return
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var inspecting by remember(uploadedFile) { mutableStateOf(true) }
+    var inspectionResult by remember(uploadedFile) { mutableStateOf<WebViewCandidateInspection?>(null) }
+    var resolvedDiagnostics by remember(uploadedFile) { mutableStateOf(currentDiagnostics) }
+    var installing by remember(uploadedFile) { mutableStateOf(false) }
+
+    fun dismissAndDelete() {
+        runCatching { uploadedFile.delete() }
+        onDismiss()
+    }
+
+    fun startInstall() {
+        if (installing) return
+        installing = true
+        scope.launch {
+            try {
+                val (success, message) = installLocalWebViewArchiveFile(context, uploadedFile)
+                onNotify(message)
+                if (success) onInstalled()
+            } finally {
+                installing = false
+                dismissAndDelete()
+            }
+        }
+    }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        if (context.packageManager.canRequestPackageInstalls()) {
+            startInstall()
+        } else {
+            onNotify("请允许 ${context.getString(R.string.app_name)} 安装未知应用后重试")
+        }
+    }
+
+    fun requestInstall() {
+        if (installing) return
+        if (context.packageManager.canRequestPackageInstalls()) {
+            startInstall()
+        } else {
+            try {
+                installPermissionLauncher.launch(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()),
+                )
+            } catch (_: ActivityNotFoundException) {
+                onNotify("此设备无法打开安装权限设置")
+            } catch (_: SecurityException) {
+                onNotify("此设备限制了安装权限设置页访问")
+            }
+        }
+    }
+
+    LaunchedEffect(uploadedFile) {
+        inspecting = true
+        val (inspected, diag) = try {
+            withContext(Dispatchers.IO) {
+                val result = inspectWebViewArchiveFile(context, uploadedFile)
+                val latestDiag = currentDiagnostics ?: inspectWebView(context)
+                result to latestDiag
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null to currentDiagnostics
+        }
+        if (inspected == null) {
+            onNotify("无法解析上传的安装包文件")
+            dismissAndDelete()
+            return@LaunchedEffect
+        }
+        resolvedDiagnostics = diag
+        inspectionResult = inspected
+        inspecting = false
+    }
+
+    if (inspecting || installing) {
+        TvDialog(
+            visible = true,
+            onDismissRequest = { if (!installing) dismissAndDelete() },
+            title = if (installing) "正在准备系统安装器…" else "正在校验上传的安装包…",
+            icon = TvIcons.Archive,
+            dismissible = !installing,
+            content = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+                ) {
+                    TvSpinner()
+                    Text(
+                        text = uploadedFile.name,
+                        color = TvColors.TextSecondary,
+                        style = TvType.body,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            },
+            actions = {
+                if (!installing) {
+                    TvActionButton(
+                        icon = TvIcons.X,
+                        label = "取消",
+                        onClick = ::dismissAndDelete,
+                        labelMode = TvLabelMode.Always,
+                    )
+                }
+            },
+        )
+        return
+    }
+
+    val inspected = inspectionResult ?: return
+    WebViewCandidateInspectionDialog(
+        inspection = inspected,
+        currentDiagnostics = resolvedDiagnostics,
+        onDismiss = ::dismissAndDelete,
+        onConfirmInstall = ::requestInstall,
+    )
 }

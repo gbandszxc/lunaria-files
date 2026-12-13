@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,6 +55,11 @@ import com.github.gbandszxc.lunariafiles.ScreenshotDirectoryDialog
 import com.github.gbandszxc.lunariafiles.SettingsGroup
 import com.github.gbandszxc.lunariafiles.SettingsGroupDivider
 import com.github.gbandszxc.lunariafiles.SettingsRow
+import com.github.gbandszxc.lunariafiles.browser.companion.CompanionCommand
+import com.github.gbandszxc.lunariafiles.browser.companion.CompanionMode
+import com.github.gbandszxc.lunariafiles.browser.companion.CompanionServerSnapshot
+import com.github.gbandszxc.lunariafiles.browser.companion.LanCompanionServer
+import com.github.gbandszxc.lunariafiles.browser.companion.PhoneCompanionDialog
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavMode
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserPluginOptions
@@ -77,7 +83,9 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvPillShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSizes
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
+import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -113,6 +121,10 @@ internal fun BrowserPluginSettingsScreen(
     var choosingDownloadDir by remember { mutableStateOf(false) }
     var showDiagnosticsDetail by remember { mutableStateOf(false) }
     var showPackagePicker by remember { mutableStateOf(false) }
+    var showCompanionUpload by remember { mutableStateOf(false) }
+    var companionSelectedIp by remember { mutableStateOf<String?>(null) }
+    var companionSnapshot by remember { mutableStateOf(CompanionServerSnapshot()) }
+    var pendingCompanionUploadFile by remember { mutableStateOf<File?>(null) }
     var confirmClearData by remember { mutableStateOf(false) }
 
     val navModeFocus = remember { FocusRequester() }
@@ -122,6 +134,7 @@ internal fun BrowserPluginSettingsScreen(
     val downloadDirFocus = remember { FocusRequester() }
     val diagnosticsFocus = remember { FocusRequester() }
     val packagePickerFocus = remember { FocusRequester() }
+    val companionUploadFocus = remember { FocusRequester() }
     val clearDataFocus = remember { FocusRequester() }
     var returnTo by remember { mutableStateOf<FocusRequester?>(null) }
 
@@ -145,7 +158,42 @@ internal fun BrowserPluginSettingsScreen(
 
     val anyDialogOpen = choosingNavMode || choosingUserAgent || choosingZoom ||
         choosingSearchEngine || choosingDownloadDir || showDiagnosticsDetail ||
-        showPackagePicker || confirmClearData
+        showPackagePicker || showCompanionUpload || pendingCompanionUploadFile != null || confirmClearData
+
+    DisposableEffect(showCompanionUpload) {
+        if (!showCompanionUpload) {
+            companionSnapshot = CompanionServerSnapshot()
+            return@DisposableEffect onDispose {}
+        }
+        val uploadDir = File(context.cacheDir, "companion-uploads").apply { mkdirs() }
+        val server = LanCompanionServer(
+            uploadDir = uploadDir,
+            companionHtmlProvider = {
+                context.assets.open("browser_companion/index.html").use { it.readBytes() }
+            },
+            modeProvider = { CompanionMode.WebViewUploadOnly },
+        )
+        val collectJob = scope.launch {
+            launch { server.snapshot.collect { companionSnapshot = it } }
+            launch {
+                server.commands.collect { cmd ->
+                    if (cmd is CompanionCommand.UploadedPackage) {
+                        pendingCompanionUploadFile?.delete()
+                        pendingCompanionUploadFile = cmd.file
+                        showCompanionUpload = false
+                    }
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            server.start()
+        }
+        onDispose {
+            collectJob.cancel()
+            server.stop()
+            companionSnapshot = CompanionServerSnapshot()
+        }
+    }
 
     LaunchedEffect(anyDialogOpen) {
         if (!anyDialogOpen) {
@@ -326,6 +374,18 @@ internal fun BrowserPluginSettingsScreen(
         )
         SettingsGroupDivider()
         SettingsRow(
+            icon = TvIcons.QrCode,
+            title = "手机扫码传包升级",
+            description = "开启纯局域网扫码上传通道，用手机浏览器将 .apk / .apks / .apkm / .xapk 发送至电视校验安装。",
+            modifier = modifier.focusRequester(companionUploadFocus),
+            detail = "扫码传包",
+            onClick = {
+                returnTo = companionUploadFocus
+                showCompanionUpload = true
+            },
+        )
+        SettingsGroupDivider()
+        SettingsRow(
             icon = TvIcons.ArrowLeftRight,
             title = "切换系统 WebView 实现",
             description = switchSettingsNotice ?: "打开 Android 系统开发者选项中的 WebView 实现选择页。",
@@ -480,6 +540,24 @@ internal fun BrowserPluginSettingsScreen(
             onClose = { showPackagePicker = false },
         )
     }
+
+    PhoneCompanionDialog(
+        visible = showCompanionUpload,
+        snapshot = companionSnapshot,
+        mode = CompanionMode.WebViewUploadOnly,
+        selectedIp = companionSelectedIp,
+        onSelectIp = { companionSelectedIp = it },
+        onDisconnect = { showCompanionUpload = false },
+        onHideAndKeepAlive = { showCompanionUpload = false },
+    )
+
+    WebViewUploadedArchiveHost(
+        uploadedFile = pendingCompanionUploadFile,
+        currentDiagnostics = diagnostics,
+        onNotify = hint::show,
+        onInstalled = { diagRefreshToken += 1 },
+        onDismiss = { pendingCompanionUploadFile = null },
+    )
 
     if (confirmClearData) {
         val cancelFocus = remember { FocusRequester() }

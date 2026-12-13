@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -62,6 +63,12 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.github.gbandszxc.lunariafiles.MainActivity
 import com.github.gbandszxc.lunariafiles.R
+import com.github.gbandszxc.lunariafiles.browser.companion.CompanionCommand
+import com.github.gbandszxc.lunariafiles.browser.companion.CompanionMode
+import com.github.gbandszxc.lunariafiles.browser.companion.CompanionServerSnapshot
+import com.github.gbandszxc.lunariafiles.browser.companion.CompanionTvState
+import com.github.gbandszxc.lunariafiles.browser.companion.LanCompanionServer
+import com.github.gbandszxc.lunariafiles.browser.companion.PhoneCompanionDialog
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavMode
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserPluginOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserUserAgent
@@ -71,6 +78,10 @@ import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutSettingsRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.WebBrowserRepository
 import com.github.gbandszxc.lunariafiles.data.persistence.WebSitePreferenceEntity
+import com.github.gbandszxc.lunariafiles.plugins.browser.WebViewDiagnostics
+import com.github.gbandszxc.lunariafiles.plugins.browser.WebViewUploadedArchiveHost
+import com.github.gbandszxc.lunariafiles.plugins.browser.inspectWebView
+import java.io.File
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
 import com.github.gbandszxc.lunariafiles.ui.components.TvHintHost
@@ -89,6 +100,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -165,6 +177,16 @@ class BrowserActivity : ComponentActivity() {
     private var siteSettingsDialogOpen by mutableStateOf(false)
     private var linkContextTarget by mutableStateOf<WebInteractiveTarget?>(null)
     private var blockedPopupNotice by mutableStateOf<BlockedPopupNotice?>(null)
+    private var companionDialogOpen by mutableStateOf(false)
+    private var companionSelectedIp by mutableStateOf<String?>(null)
+    private var companionSnapshot by mutableStateOf(CompanionServerSnapshot())
+    private var pendingUploadedWebViewFile by mutableStateOf<File?>(null)
+    private var currentWebViewDiagnostics by mutableStateOf<WebViewDiagnostics?>(null)
+
+    private var companionServer: LanCompanionServer? = null
+    private var companionCollectJob: Job? = null
+    @Volatile
+    private var latestCompanionEditableFocused: Boolean = false
 
     private val extensionHooks: BrowserExtensionHooks = object : BrowserExtensionHooks {
         override val sniffedVideoCounts: StateFlow<Map<String, Int>> = sniffedVideoCountsFlow.asStateFlow()
@@ -230,7 +252,9 @@ class BrowserActivity : ComponentActivity() {
             )
 
         override fun onOpenCompanion(tab: BrowserTabState) {
-            hintMessages.tryEmit("手机扫码协作将在后续阶段接入")
+            toolsDialogOpen = false
+            ensureCompanionStarted()
+            companionDialogOpen = true
         }
 
         override fun onOpenBookmarksManager() {
@@ -478,6 +502,28 @@ class BrowserActivity : ComponentActivity() {
                         LaunchedEffect(activeTabId, activeTab.url) {
                             cursorController.clearTarget()
                             blockedPopupNotice = null
+                            latestCompanionEditableFocused = false
+                        }
+                        LaunchedEffect(
+                            activeTabId,
+                            activeTab.url,
+                            activeTab.title,
+                            activeTab.isHome,
+                            companionSnapshot.connectedClients,
+                            cursorController.snappedTarget,
+                        ) {
+                            if (companionSnapshot.connectedClients > 0) {
+                                pushCompanionState()
+                                if (!activeTab.isHome && activeWebView != null) {
+                                    refreshCompanionEditableState(activeWebView)
+                                }
+                            }
+                        }
+                        LaunchedEffect(cursorController.pressed) {
+                            if (!cursorController.pressed && companionSnapshot.connectedClients > 0) {
+                                delay(140L)
+                                refreshCompanionEditableState(tabManager.activeWebView)
+                            }
                         }
                         LaunchedEffect(blockedPopupNotice, controlsVisible) {
                             if (blockedPopupNotice != null && !controlsVisible) {
@@ -511,6 +557,8 @@ class BrowserActivity : ComponentActivity() {
 
                         BackHandler {
                             when {
+                                pendingUploadedWebViewFile != null -> Unit
+                                companionDialogOpen -> dismissCompanionDialog()
                                 linkContextTarget != null -> linkContextTarget = null
                                 siteSettingsDialogOpen -> siteSettingsDialogOpen = false
                                 historyDialogOpen -> historyDialogOpen = false
@@ -867,6 +915,32 @@ class BrowserActivity : ComponentActivity() {
                                 onCopied = { hint.show("已复制链接地址") },
                             )
 
+                            PhoneCompanionDialog(
+                                visible = companionDialogOpen,
+                                snapshot = companionSnapshot,
+                                mode = CompanionMode.Full,
+                                selectedIp = companionSelectedIp,
+                                onSelectIp = { companionSelectedIp = it },
+                                onDisconnect = {
+                                    companionDialogOpen = false
+                                    stopCompanionServer()
+                                    hint.show("已断开手机扫码连接")
+                                },
+                                onHideAndKeepAlive = { dismissCompanionDialog() },
+                            )
+
+                            WebViewUploadedArchiveHost(
+                                uploadedFile = pendingUploadedWebViewFile,
+                                currentDiagnostics = currentWebViewDiagnostics,
+                                onNotify = { msg -> hint.show(msg) },
+                                onInstalled = {
+                                    lifecycleScope.launch(Dispatchers.IO) {
+                                        currentWebViewDiagnostics = inspectWebView(applicationContext)
+                                    }
+                                },
+                                onDismiss = { pendingUploadedWebViewFile = null },
+                            )
+
                             TvHintHost(
                                 state = hint,
                                 modifier = Modifier
@@ -900,6 +974,7 @@ class BrowserActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopCompanionServer()
         runCatching { unregisterReceiver(clearDataReceiver) }
         if (::tabManager.isInitialized) tabManager.destroyAll()
         super.onDestroy()
@@ -943,7 +1018,241 @@ class BrowserActivity : ComponentActivity() {
             bookmarksDialogOpen ||
             historyDialogOpen ||
             siteSettingsDialogOpen ||
+            companionDialogOpen ||
+            pendingUploadedWebViewFile != null ||
             linkContextTarget != null
+
+    private fun companionUploadDirectory(): File =
+        File(cacheDir, "companion-uploads").apply { mkdirs() }
+
+    private fun ensureCompanionStarted() {
+        val existing = companionServer
+        if (existing != null && companionSnapshot.running) return
+        val uploadDir = companionUploadDirectory()
+        val server = existing ?: LanCompanionServer(
+            uploadDir = uploadDir,
+            companionHtmlProvider = {
+                applicationContext.assets.open("browser_companion/index.html").use { it.readBytes() }
+            },
+            modeProvider = { CompanionMode.Full },
+            tvStateProvider = { currentCompanionTvState() },
+        ).also { created ->
+            companionServer = created
+            companionCollectJob?.cancel()
+            companionCollectJob = lifecycleScope.launch {
+                launch {
+                    created.snapshot.collect { snap ->
+                        companionSnapshot = snap
+                    }
+                }
+                launch {
+                    created.commands.collect { command ->
+                        handleCompanionCommand(command)
+                    }
+                }
+            }
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            server.start()
+        }
+    }
+
+    private fun dismissCompanionDialog() {
+        companionDialogOpen = false
+        if (companionSnapshot.connectedClients <= 0) {
+            stopCompanionServer()
+        }
+    }
+
+    private fun stopCompanionServer() {
+        companionCollectJob?.cancel()
+        companionCollectJob = null
+        companionServer?.stop()
+        companionServer = null
+        companionSnapshot = CompanionServerSnapshot()
+        latestCompanionEditableFocused = false
+        val keepFile = pendingUploadedWebViewFile
+        companionUploadDirectory().listFiles()?.forEach { file ->
+            if (keepFile == null || file.absolutePath != keepFile.absolutePath) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
+    private fun currentCompanionTvState(
+        editableFocused: Boolean = latestCompanionEditableFocused,
+    ): CompanionTvState {
+        if (!::tabManager.isInitialized) return CompanionTvState(mode = CompanionMode.Full)
+        val active = tabManager.currentActiveTab()
+        return CompanionTvState(
+            mode = CompanionMode.Full,
+            title = if (active.isHome) "新标签页" else active.title,
+            url = if (active.isHome || active.isLocalHtml) "" else active.url,
+            editableFocused = editableFocused,
+            editableLabel = if (editableFocused) {
+                cursorController.snappedTarget?.label?.takeIf { it.isNotBlank() }.orEmpty()
+            } else {
+                ""
+            },
+        )
+    }
+
+    private fun pushCompanionState(editableFocused: Boolean = latestCompanionEditableFocused) {
+        val server = companionServer ?: return
+        if (companionSnapshot.connectedClients <= 0) return
+        server.broadcastTvState(currentCompanionTvState(editableFocused))
+    }
+
+    private fun refreshCompanionEditableState(webView: WebView?) {
+        val targetView = webView ?: return
+        WebNavigationProbe.queryActiveEditableState(targetView) { focused ->
+            latestCompanionEditableFocused = focused
+            pushCompanionState(editableFocused = focused)
+        }
+    }
+
+    private fun handleCompanionCommand(command: CompanionCommand) {
+        if (!::tabManager.isInitialized) return
+        when (command) {
+            is CompanionCommand.OpenUrl -> {
+                val targetUrl = WebBrowserRepository.buildNavigateTarget(
+                    command.url,
+                    latestPluginOptions.searchEngine,
+                )
+                tabManager.openUrl(targetUrl, newTab = command.newTab)
+                controlsVisible = false
+                companionDialogOpen = false
+                hintMessages.tryEmit("已按手机端推送打开网页")
+            }
+
+            is CompanionCommand.InputText -> {
+                val active = tabManager.currentActiveTab()
+                val targetView = tabManager.activeWebView
+                if (active.isHome || targetView == null) {
+                    val targetUrl = WebBrowserRepository.buildNavigateTarget(
+                        command.text,
+                        latestPluginOptions.searchEngine,
+                    )
+                    tabManager.openUrl(targetUrl, newTab = false)
+                    controlsVisible = false
+                    companionDialogOpen = false
+                    hintMessages.tryEmit("已将手机文本作为搜索/网址打开")
+                } else {
+                    WebNavigationProbe.injectTextIntoActiveElement(
+                        webView = targetView,
+                        text = command.text,
+                        submit = command.submit,
+                    ) { injected ->
+                        if (injected) {
+                            latestCompanionEditableFocused = true
+                            pushCompanionState(editableFocused = true)
+                            hintMessages.tryEmit("已将手机文本填入当前输入框")
+                        } else {
+                            hintMessages.tryEmit("当前网页未聚焦可输入文本框，请先点击输入框")
+                        }
+                    }
+                }
+            }
+
+            is CompanionCommand.TouchpadMove -> {
+                val active = tabManager.currentActiveTab()
+                val targetView = tabManager.activeWebView
+                if (!active.isHome && targetView != null) {
+                    if (controlsVisible) controlsVisible = false
+                    if (companionDialogOpen) companionDialogOpen = false
+                    if (latestEffectiveNavMode != BrowserNavMode.MagneticCursor) {
+                        tabManager.updateTabOverrides(
+                            tabId = active.id,
+                            navModeOverride = BrowserNavMode.MagneticCursor,
+                        )
+                        latestEffectiveNavMode = BrowserNavMode.MagneticCursor
+                    }
+                    cursorController.moveByDelta(command.dx * 2.2f, command.dy * 2.2f, targetView)
+                }
+            }
+
+            CompanionCommand.TouchpadClick -> {
+                val active = tabManager.currentActiveTab()
+                val targetView = tabManager.activeWebView
+                if (!active.isHome && !controlsVisible && !hasOpenModalDialog() && targetView != null) {
+                    cursorController.clickAtCursor(targetView)
+                    window.decorView.postDelayed({ refreshCompanionEditableState(targetView) }, 160L)
+                } else {
+                    synthesizeKeyPress(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+                }
+            }
+
+            is CompanionCommand.TouchpadScroll -> {
+                val active = tabManager.currentActiveTab()
+                val targetView = tabManager.activeWebView
+                if (!active.isHome && targetView != null) {
+                    cursorController.scrollWebView(targetView, command.dx * 2f, command.dy * 2f)
+                }
+            }
+
+            is CompanionCommand.RemoteKey -> handleCompanionRemoteKey(command.key)
+
+            is CompanionCommand.UploadedPackage -> {
+                pendingUploadedWebViewFile?.let { previous ->
+                    if (previous.absolutePath != command.file.absolutePath) {
+                        runCatching { previous.delete() }
+                    }
+                }
+                pendingUploadedWebViewFile = command.file
+                companionDialogOpen = false
+                lifecycleScope.launch(Dispatchers.IO) {
+                    currentWebViewDiagnostics = inspectWebView(applicationContext)
+                }
+            }
+        }
+    }
+
+    private fun handleCompanionRemoteKey(key: String) {
+        when (key.lowercase()) {
+            "up" -> synthesizeKeyPress(AndroidKeyEvent.KEYCODE_DPAD_UP)
+            "down" -> synthesizeKeyPress(AndroidKeyEvent.KEYCODE_DPAD_DOWN)
+            "left" -> synthesizeKeyPress(AndroidKeyEvent.KEYCODE_DPAD_LEFT)
+            "right" -> synthesizeKeyPress(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
+            "ok" -> {
+                synthesizeKeyPress(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
+                window.decorView.postDelayed({ refreshCompanionEditableState(tabManager.activeWebView) }, 160L)
+            }
+            "back" -> onBackPressedDispatcher.onBackPressed()
+            "menu" -> {
+                if (!hasOpenModalDialog() && tabManager.customFullscreenView.value == null) {
+                    if (!controlsVisible) tabManager.updateActiveTabThumbnail()
+                    controlsVisible = !controlsVisible
+                } else {
+                    synthesizeKeyPress(AndroidKeyEvent.KEYCODE_MENU)
+                }
+            }
+            "home" -> {
+                if (!hasOpenModalDialog() && tabManager.customFullscreenView.value == null) {
+                    tabManager.goHome()
+                    controlsVisible = false
+                }
+            }
+            "reload" -> {
+                if (!tabManager.currentActiveTab().isHome) tabManager.reload()
+            }
+            "prev_tab", "next_tab" -> {
+                val allTabs = tabManager.tabs.value
+                if (allTabs.size > 1) {
+                    val currentIndex = allTabs.indexOfFirst { it.id == tabManager.activeTabId.value }.coerceAtLeast(0)
+                    val delta = if (key.lowercase() == "prev_tab") -1 else 1
+                    val nextIndex = (currentIndex + delta + allTabs.size) % allTabs.size
+                    tabManager.selectTab(allTabs[nextIndex].id)
+                    controlsVisible = false
+                }
+            }
+        }
+    }
+
+    private fun synthesizeKeyPress(keyCode: Int) {
+        val now = SystemClock.uptimeMillis()
+        dispatchKeyEvent(AndroidKeyEvent(now, now, AndroidKeyEvent.ACTION_DOWN, keyCode, 0))
+        dispatchKeyEvent(AndroidKeyEvent(now, now + 10L, AndroidKeyEvent.ACTION_UP, keyCode, 0))
+    }
 
     private fun handleBrowserIntent(intent: Intent?, isNewIntent: Boolean) {
         if (intent == null) return
