@@ -988,6 +988,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    fun setBrowserTopBarEntryEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            webBrowserRepo.setOption(WebBrowserRepository.KEY_SHOW_TOP_BAR_ENTRY, enabled.toString())
+        }
+    }
+
     fun openHtmlInBrowser(item: FileItem) {
         navigationJob?.cancel()
         val source = sources[item.handle.sourceKey] ?: return showError("文件源不存在")

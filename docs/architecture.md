@@ -111,7 +111,7 @@ Application (LunariaApplication：:browser 独立 WebView 数据目录后缀 "br
 
 ### 内置网页浏览器（:browser）
 
-内置网页浏览器插件（`builtin.browser`）默认停用；启用后默认收纳于主页「扩展」应用坞（`HomeExtensionDockDialog`）并在打开 `.html / .htm / .xhtml` 文件时按需触发，顶栏「浏览器」独立图标与 TV 桌面 `.LunariaBrowserLauncher` `<activity-alias>` 仍保持默认关闭，可在插件设置内手动开启显式入口。
+内置网页浏览器插件（`builtin.browser`）默认停用；启用后默认收纳于主页「扩展」应用坞（`HomeExtensionDockDialog`）并在打开 `.html / .htm / .xhtml` 文件时按需触发，顶栏「浏览器」独立图标与 TV 桌面 `.LunariaBrowserLauncher` `<activity-alias>` 仍保持默认关闭。用户可在插件设置或「扩展应用」浮层右侧直接切换「固定顶栏 / 已固定」（双向写入 Room `plugin_options.show_top_bar_entry` 实时同步）；当唯一已启用的主页扩展为固定态浏览器且无外部主页插件时，顶栏自动去重隐藏 `[扩展]` 按钮。
 
 - **多进程沙盒与硬件加速**：`LunariaApplication` 为 `:browser` 进程调用 `WebView.setDataDirectorySuffix("browser")` 隔离 Chromium 存储目录与崩溃面；主进程严禁初始化 WebView。`BrowserTabManager` 根据设备 `memoryClass` 维持 1~2 个活跃硬件加速 WebView（`LAYER_TYPE_HARDWARE`）的 LRU 池，休眠标签自动保存缩略图与滚动/后退状态 Bundle 并销毁释放内存。
 - **本地/NAS HTML 代理沙盒**：主进程按需启动 `LocalHtmlProxyServer`（绑定 `127.0.0.1` 随机端口与 128-bit 会话令牌，严格校验规范路径防止目录穿越），将单页 HTML 及其同目录/子目录下的相对 CSS、JS、图片与媒体资源以只读 HTTP 回环流暴露给 `:browser` 进程，避免暴露 `SmbFileSource` 与 Keystore 凭据。

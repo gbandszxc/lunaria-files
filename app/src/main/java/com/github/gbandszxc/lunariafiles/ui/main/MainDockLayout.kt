@@ -43,6 +43,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -267,6 +268,7 @@ internal fun MainDockLayout(
     onCreateFolder: (() -> Unit)? = null,
     onOpenWebBrowser: (() -> Unit)? = null,
     onOpenBrowserFromDock: (() -> Unit)? = onOpenWebBrowser,
+    onToggleBrowserTopBarEntry: ((Boolean) -> Unit)? = null,
     onOpenPluginSettings: (() -> Unit)? = null,
     currentPath: String = "",
     content: @Composable (MainFocusNavigation) -> Unit,
@@ -281,11 +283,22 @@ internal fun MainDockLayout(
             val target = pendingDockReturnFocus ?: return@LaunchedEffect
             pendingDockReturnFocus = null
             withFrameNanos { }
-            runCatching { target.requestFocus() }
+            // 当切换固定状态导致「扩展」或「浏览器」之一自动显隐时，把焦点交给替代入口。
+            val resolvedTarget = when {
+                target in navigation.activeTopBarRequesters -> target
+                navigation.extensions in navigation.activeTopBarRequesters -> navigation.extensions
+                navigation.browser in navigation.activeTopBarRequesters -> navigation.browser
+                navigation.topMore in navigation.activeTopBarRequesters -> navigation.topMore
+                else -> navigation.selectedSource
+            }
+            runCatching { resolvedTarget.requestFocus() }
         }
     }
     val externalHomePlugins = externalEnabledPlugins(PluginSurface.Home)
-    val hasHomeExtensions = onOpenBrowserFromDock != null || externalHomePlugins.isNotEmpty()
+    val hasAnyHomeExtension = onOpenBrowserFromDock != null || externalHomePlugins.isNotEmpty()
+    val hasUnpinnedBrowser = onOpenBrowserFromDock != null && onOpenWebBrowser == null
+    // 若唯一已启用的主页扩展（网页浏览器）已固定在顶栏，自动隐藏重复的「扩展」按钮。
+    val showExtensionDockButton = hasUnpinnedBrowser || externalHomePlugins.isNotEmpty()
     val directoryTools = remember(
         showNetworkHub,
         browserViewMode,
@@ -349,7 +362,7 @@ internal fun MainDockLayout(
             recycleSelected = recycleSelected,
             onRecycle = onRecycle,
             onOpenWebBrowser = onOpenWebBrowser,
-            hasHomeExtensions = hasHomeExtensions,
+            hasHomeExtensions = showExtensionDockButton,
             onOpenExtensionDock = { caller ->
                 dockReturnFocus = caller
                 showExtensionDock = true
@@ -390,6 +403,7 @@ internal fun MainDockLayout(
             externalPlugins = externalHomePlugins,
             hasPinnedBrowserEntry = onOpenWebBrowser != null,
             onOpenBrowser = onOpenBrowserFromDock,
+            onToggleBrowserTopBarEntry = onToggleBrowserTopBarEntry,
             onOpenPluginSettings = onOpenPluginSettings,
             onDismiss = { restoreFocus ->
                 pendingDockReturnFocus = if (restoreFocus) dockReturnFocus else null
@@ -470,13 +484,13 @@ internal fun MainDockLayout(
                     },
                 )
             }
-            if (hasHomeExtensions) {
+            if (hasAnyHomeExtension) {
                 TvMenuItem(
                     icon = TvIcons.Blocks,
                     label = "扩展应用",
                     onClick = {
                         showQuickActions = false
-                        dockReturnFocus = null
+                        dockReturnFocus = if (navigation.topBarFocused) navigation.topBarTarget else null
                         showExtensionDock = true
                     },
                 )
@@ -827,11 +841,15 @@ private data class HomeExtensionCardItem(
     val subtitle: String,
     val icon: ImageVector,
     val accent: Boolean,
+    val pinned: Boolean? = null,
+    val onTogglePin: (() -> Unit)? = null,
     val onClick: () -> Unit,
 )
 
 /**
- * 主页「扩展应用」光学液态玻璃浮层：统一收纳内置扩展（如网页浏览器）与外部 Home 插件，避免顶栏无止境膨胀。
+ * 主页「扩展应用」光学液态玻璃浮层：
+ * - 统一收纳内置扩展（如网页浏览器）与外部 Home 插件，避免顶栏无止境膨胀；
+ * - 支持参考 Chrome 扩展页在右侧直接切换「固定顶栏 / 已固定」，与插件独立设置开关双向实时同步。
  */
 @Composable
 private fun HomeExtensionDockDialog(
@@ -839,6 +857,7 @@ private fun HomeExtensionDockDialog(
     externalPlugins: List<PluginDescriptor>,
     hasPinnedBrowserEntry: Boolean,
     onOpenBrowser: (() -> Unit)?,
+    onToggleBrowserTopBarEntry: ((Boolean) -> Unit)?,
     onOpenPluginSettings: (() -> Unit)?,
     onDismiss: (restoreFocus: Boolean) -> Unit,
 ) {
@@ -846,55 +865,57 @@ private fun HomeExtensionDockDialog(
     var launchFailed by remember { mutableStateOf(false) }
     val pluginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
 
-    val cards = remember(currentPath, externalPlugins, hasPinnedBrowserEntry, onOpenBrowser) {
-        buildList {
-            if (onOpenBrowser != null) {
-                add(
-                    HomeExtensionCardItem(
-                        id = "builtin.browser",
-                        title = "网页浏览器",
-                        subtitle = if (hasPinnedBrowserEntry) "内置扩展 · 顶栏已固定" else "内置扩展 · 网页与 HTML 渲染",
-                        icon = TvIcons.Globe,
-                        accent = true,
-                        onClick = {
+    val cards = buildList {
+        if (onOpenBrowser != null) {
+            add(
+                HomeExtensionCardItem(
+                    id = "builtin.browser",
+                    title = "网页浏览器",
+                    subtitle = if (hasPinnedBrowserEntry) "内置扩展 · 已固定在顶栏" else "内置扩展 · 收纳于扩展应用坞",
+                    icon = TvIcons.Globe,
+                    accent = true,
+                    pinned = hasPinnedBrowserEntry,
+                    onTogglePin = onToggleBrowserTopBarEntry?.let { toggle ->
+                        { toggle(!hasPinnedBrowserEntry) }
+                    },
+                    onClick = {
+                        onDismiss(false)
+                        onOpenBrowser()
+                    },
+                ),
+            )
+        }
+        externalPlugins.forEach { plugin ->
+            add(
+                HomeExtensionCardItem(
+                    id = plugin.id,
+                    title = plugin.name,
+                    subtitle = "外部扩展",
+                    icon = TvIcons.Link,
+                    accent = false,
+                    onClick = {
+                        val launched = launchPlugin(
+                            context = context,
+                            plugin = plugin,
+                            surface = PluginSurface.Home.name.lowercase(),
+                            name = "",
+                            path = currentPath,
+                        ) { intent -> pluginLauncher.launch(intent) }
+                        if (launched) {
+                            launchFailed = false
                             onDismiss(false)
-                            onOpenBrowser()
-                        },
-                    ),
-                )
-            }
-            externalPlugins.forEach { plugin ->
-                add(
-                    HomeExtensionCardItem(
-                        id = plugin.id,
-                        title = plugin.name,
-                        subtitle = "外部扩展",
-                        icon = TvIcons.Link,
-                        accent = false,
-                        onClick = {
-                            val launched = launchPlugin(
-                                context = context,
-                                plugin = plugin,
-                                surface = PluginSurface.Home.name.lowercase(),
-                                name = "",
-                                path = currentPath,
-                            ) { intent -> pluginLauncher.launch(intent) }
-                            if (launched) {
-                                launchFailed = false
-                                onDismiss(false)
-                            } else {
-                                launchFailed = true
-                            }
-                        },
-                    ),
-                )
-            }
+                        } else {
+                            launchFailed = true
+                        }
+                    },
+                ),
+            )
         }
     }
 
     val firstCardFocus = remember { FocusRequester() }
     val closeFocus = remember { FocusRequester() }
-    LaunchedEffect(cards.size) {
+    LaunchedEffect(Unit) {
         repeat(4) {
             withFrameNanos { }
             val target = if (cards.isNotEmpty()) firstCardFocus else closeFocus
@@ -907,7 +928,7 @@ private fun HomeExtensionDockDialog(
         onDismissRequest = { onDismiss(true) },
         title = "扩展应用",
         icon = TvIcons.Blocks,
-        width = 520.dp,
+        width = 500.dp,
         modifier = Modifier.testTag("home-extension-dock"),
         content = {
             if (cards.isEmpty()) {
@@ -917,7 +938,6 @@ private fun HomeExtensionDockDialog(
                     style = TvType.body,
                 )
             } else {
-                val rows = cards.chunked(2)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -925,22 +945,45 @@ private fun HomeExtensionDockDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
                 ) {
-                    rows.forEachIndexed { rowIndex, rowCards ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
-                        ) {
-                            rowCards.forEachIndexed { colIndex, card ->
-                                val itemFocus = firstCardFocus.takeIf { rowIndex == 0 && colIndex == 0 }
+                    cards.forEachIndexed { index, card ->
+                        key(card.id) {
+                            val cardFocus = if (index == 0) firstCardFocus else remember { FocusRequester() }
+                            val pinFocus = remember { FocusRequester() }
+                            val pinned = card.pinned
+                            val onTogglePin = card.onTogglePin
+                            val hasPinToggle = pinned != null && onTogglePin != null
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                            ) {
                                 ExtensionDockCard(
                                     card = card,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .then(if (itemFocus != null) Modifier.focusRequester(itemFocus) else Modifier),
+                                        .focusRequester(cardFocus)
+                                        .focusProperties {
+                                            left = FocusRequester.Cancel
+                                            if (hasPinToggle) right = pinFocus
+                                        },
                                 )
-                            }
-                            if (rowCards.size == 1) {
-                                Spacer(Modifier.weight(1f))
+                                if (hasPinToggle) {
+                                    TvActionButton(
+                                        icon = TvIcons.Pin,
+                                        label = if (pinned) "已固定" else "固定顶栏",
+                                        contentDescription = if (pinned) "取消固定${card.title}到顶栏" else "固定${card.title}到顶栏",
+                                        tone = if (pinned) TvActionTone.Primary else TvActionTone.Neutral,
+                                        selected = pinned,
+                                        labelMode = TvLabelMode.Always,
+                                        onClick = onTogglePin,
+                                        modifier = Modifier
+                                            .focusRequester(pinFocus)
+                                            .focusProperties {
+                                                left = cardFocus
+                                                right = FocusRequester.Cancel
+                                            },
+                                    )
+                                }
                             }
                         }
                     }
@@ -1006,7 +1049,7 @@ private fun ExtensionDockCard(
 
     Row(
         modifier = modifier
-            .height(84.dp)
+            .height(76.dp)
             .tvLuminousFocus(
                 shape = TvControlShape,
                 focused = focused,

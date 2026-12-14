@@ -220,7 +220,7 @@ internal fun BrowserPluginSettingsScreen(
         SettingsRow(
             icon = TvIcons.Globe,
             title = "主页顶栏显示独立入口",
-            description = "开启后在文件主页顶栏固定「浏览器」快捷图标；关闭时仍可通过「扩展」应用坞或打开 HTML 文件进入。",
+            description = "开启后在文件主页顶栏固定「浏览器」快捷图标；关闭时收纳于「扩展」应用坞（与扩展应用页的顶栏固定开关实时同步）。",
             modifier = modifier,
             checked = opts.showTopBarEntry,
             onClick = {

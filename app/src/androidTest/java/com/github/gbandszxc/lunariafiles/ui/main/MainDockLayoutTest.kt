@@ -928,6 +928,52 @@ class MainDockLayoutTest {
         }
     }
 
+    @Test
+    fun extensionDockAutoDeduplicatesWhenOnlyPinnedBrowserAndSyncsPinToggle() {
+        var browserPinned by mutableStateOf(false)
+        setBrowserContent(
+            initialViewMode = BrowserViewMode.Grid,
+            canNavigateUp = false,
+            onOpenWebBrowserProvider = { ({}).takeIf { browserPinned } },
+            onOpenBrowserFromDock = {},
+            onToggleBrowserTopBarEntry = { browserPinned = it },
+            externalHomePlugins = emptyList(),
+        )
+
+        // 未固定到顶栏时：顶栏展示「扩展」，不展示「浏览器」。
+        val extButton = composeRule.onNodeWithContentDescription("扩展")
+        extButton.assertExists()
+        composeRule.onNodeWithContentDescription("浏览器").assertDoesNotExist()
+
+        extButton.performSemanticsAction(SemanticsActions.RequestFocus) { it() }.assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithTag("home-extension-dock").assertExists()
+        composeRule.onNodeWithText("内置扩展 · 收纳于扩展应用坞").assertExists()
+
+        // 按右键聚焦「固定顶栏」，确认后同步更新状态且焦点留在按钮本身。
+        val pinToggle = composeRule.onNodeWithContentDescription("固定网页浏览器到顶栏")
+        pinToggle.assertExists()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        pinToggle.assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+
+        composeRule.runOnIdle { assertTrue(browserPinned) }
+        composeRule.onNodeWithText("内置扩展 · 已固定在顶栏").assertExists()
+        composeRule.onNodeWithContentDescription("取消固定网页浏览器到顶栏").assertIsFocused()
+
+        // 关闭浮层后：仅浏览器且已固定时，「扩展」自动去重隐藏，焦点平滑移至「浏览器」。
+        pressKey(KeyEvent.KEYCODE_BACK)
+        composeRule.onNodeWithTag("home-extension-dock").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("扩展").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("浏览器").assertIsFocused()
+
+        // 插件设置页同步关闭固定开关后：顶栏立刻收回「浏览器」并恢复「扩展」。
+        composeRule.runOnIdle { browserPinned = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("浏览器").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("扩展").assertExists()
+    }
+
     private fun setBrowserContent(
         initialViewMode: BrowserViewMode = BrowserViewMode.Grid,
         path: String = "folder",
@@ -955,7 +1001,9 @@ class MainDockLayoutTest {
         onClipboard: (() -> Unit)? = null,
         recycleEnabled: Boolean = false,
         onOpenWebBrowser: (() -> Unit)? = null,
+        onOpenWebBrowserProvider: () -> (() -> Unit)? = { onOpenWebBrowser },
         onOpenBrowserFromDock: (() -> Unit)? = onOpenWebBrowser,
+        onToggleBrowserTopBarEntry: ((Boolean) -> Unit)? = null,
         onOpenPluginSettings: (() -> Unit)? = null,
         externalHomePlugins: List<PluginDescriptor> = emptyList(),
     ) {
@@ -1012,8 +1060,9 @@ class MainDockLayoutTest {
                         onClipboard = onClipboard,
                         onRecycle = ({}).takeIf { recycleEnabled },
                         onCreateFolder = activeCreateFolder,
-                        onOpenWebBrowser = onOpenWebBrowser,
+                        onOpenWebBrowser = onOpenWebBrowserProvider(),
                         onOpenBrowserFromDock = onOpenBrowserFromDock,
+                        onToggleBrowserTopBarEntry = onToggleBrowserTopBarEntry,
                         onOpenPluginSettings = onOpenPluginSettings,
                         browserSearchQuery = searchQuery,
                         onSystemBack = onSystemBack,

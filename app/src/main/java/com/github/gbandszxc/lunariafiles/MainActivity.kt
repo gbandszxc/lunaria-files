@@ -274,6 +274,8 @@ class MainActivity : ComponentActivity() {
                                         .takeIf { state.browserPluginEnabled && state.browserTopBarEntryEnabled },
                                     onOpenBrowserFromDock = { launchWebBrowserHome() }
                                         .takeIf { state.browserPluginEnabled },
+                                    onToggleBrowserTopBarEntry = viewModel::setBrowserTopBarEntryEnabled
+                                        .takeIf { state.browserPluginEnabled },
                                     onOpenPluginSettings = {
                                         startActivity(
                                             Intent(this@MainActivity, SettingsActivity::class.java)
