@@ -1,10 +1,8 @@
 package com.github.gbandszxc.lunariafiles.ui.main
 
-import com.github.gbandszxc.lunariafiles.plugins.PluginActions
-import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
-import com.github.gbandszxc.lunariafiles.plugins.externalEnabledPlugins
-
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -14,6 +12,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,22 +21,29 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,8 +65,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -70,15 +80,20 @@ import androidx.compose.ui.unit.dp
 import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.displayTarget
 import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutAction
+import com.github.gbandszxc.lunariafiles.plugins.PluginDescriptor
+import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
+import com.github.gbandszxc.lunariafiles.plugins.externalEnabledPlugins
+import com.github.gbandszxc.lunariafiles.plugins.launchPlugin
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
-import com.github.gbandszxc.lunariafiles.ui.components.rememberTvTextEditor
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
+import com.github.gbandszxc.lunariafiles.ui.components.TvDialog
 import com.github.gbandszxc.lunariafiles.ui.components.TvLabelMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenu
 import com.github.gbandszxc.lunariafiles.ui.components.TvMenuItem
 import com.github.gbandszxc.lunariafiles.ui.components.TvSegmentedOption
 import com.github.gbandszxc.lunariafiles.ui.components.TvSegmentedPill
 import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
+import com.github.gbandszxc.lunariafiles.ui.components.rememberTvTextEditor
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
@@ -91,6 +106,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvPanelShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvPillShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSizes
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
+import com.github.gbandszxc.lunariafiles.ui.theme.TvThumbShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvType
 import com.github.gbandszxc.lunariafiles.ui.theme.tvBackdrop
 import com.github.gbandszxc.lunariafiles.ui.theme.tvLiquidGlass
@@ -99,9 +115,24 @@ import com.github.gbandszxc.lunariafiles.viewmodel.BrowserSort
 import com.github.gbandszxc.lunariafiles.viewmodel.BrowserSortField
 import com.github.gbandszxc.lunariafiles.viewmodel.BrowserViewMode
 import com.github.gbandszxc.lunariafiles.viewmodel.SortDirection
+import kotlin.math.abs
 
 private val ConnectionRowHeight = 52.dp
-private val SearchExpandedWidth = 220.dp
+
+@Immutable
+internal data class BrowserDirectoryToolsState(
+    val viewMode: BrowserViewMode,
+    val sort: BrowserSort,
+    val searchQuery: String,
+    val clipboardCount: Int,
+    val onToggleView: () -> Unit,
+    val onRefresh: () -> Unit,
+    val onSortChange: (BrowserSort) -> Unit,
+    val onSearchQueryChange: (String) -> Unit,
+    val onClipboard: (() -> Unit)?,
+)
+
+internal val LocalBrowserDirectoryTools = compositionLocalOf<BrowserDirectoryToolsState?> { null }
 
 private enum class MainFocusRegion { TopBar, PathBar, Content }
 
@@ -119,6 +150,9 @@ internal class MainFocusNavigation {
     val music = FocusRequester()
     val history = FocusRequester()
     val browser = FocusRequester()
+    val extensions = FocusRequester()
+    val topMore = FocusRequester()
+    val pathMore = FocusRequester()
     val settings = FocusRequester()
     val back = FocusRequester()
     val path = FocusRequester()
@@ -129,12 +163,18 @@ internal class MainFocusNavigation {
     var recycleSelected by mutableStateOf(false)
     var canNavigateUp by mutableStateOf(false)
     var contentAvailable by mutableStateOf(false)
+    var activeTopBarRequesters by mutableStateOf<Set<FocusRequester>>(emptySet())
     private var transitionRegion by mutableStateOf<MainFocusRegion?>(null)
     private var lastRegion by mutableStateOf<MainFocusRegion?>(null)
     private var lastTopBar by mutableStateOf(localSource)
+    var lastPathBarTarget by mutableStateOf(path)
+        private set
 
     val topBarFocused: Boolean
         get() = lastRegion == MainFocusRegion.TopBar
+
+    val pathBarFocused: Boolean
+        get() = lastRegion == MainFocusRegion.PathBar
 
     val contentFocused: Boolean
         get() = lastRegion == MainFocusRegion.Content
@@ -153,7 +193,7 @@ internal class MainFocusNavigation {
         }
 
     val topBarTarget: FocusRequester
-        get() = lastTopBar
+        get() = if (lastTopBar in activeTopBarRequesters) lastTopBar else selectedSource
 
     val contentTarget: FocusRequester
         get() = if (contentAvailable) content else FocusRequester.Cancel
@@ -166,8 +206,9 @@ internal class MainFocusNavigation {
         lastTopBar = target
     }
 
-    fun focusPathBar() {
+    fun focusPathBar(target: FocusRequester = path) {
         lastRegion = MainFocusRegion.PathBar
+        lastPathBarTarget = target
     }
 
     fun focusContent() {
@@ -194,8 +235,8 @@ internal class MainFocusNavigation {
 /**
  * 主页面顶部悬浮液态玻璃岛架构：
  * - 取消左侧竖条 Dock，100% 释放横向内容宽度；
- * - 顶层单行排布：左侧分段液态玻璃胶囊 `[本机 | 网络]`，右侧紧凑工具与全局入口；
- * - 主舞台承载浏览页（含无框面包屑路径条与全宽内容区）或网络中心。
+ * - 第一行纯全局导航：左侧分段胶囊 `[本机 | 网络 | (回收站)]`，右侧常驻全局入口、扩展应用坞与设置（带防变形宽度预算）；
+ * - 第二行紧凑目录工具栏由 [LocalBrowserDirectoryTools] 驱动：路径面包屑右侧集成分类排序、视图、刷新、按需剪切板与搜索框。
  */
 @Composable
 internal fun MainDockLayout(
@@ -225,11 +266,55 @@ internal fun MainDockLayout(
     onClipboard: (() -> Unit)? = null,
     onCreateFolder: (() -> Unit)? = null,
     onOpenWebBrowser: (() -> Unit)? = null,
+    onOpenBrowserFromDock: (() -> Unit)? = onOpenWebBrowser,
+    onOpenPluginSettings: (() -> Unit)? = null,
     currentPath: String = "",
     content: @Composable (MainFocusNavigation) -> Unit,
 ) {
     val navigation = remember { MainFocusNavigation() }
     var showQuickActions by remember { mutableStateOf(false) }
+    var showExtensionDock by remember { mutableStateOf(false) }
+    var dockReturnFocus by remember { mutableStateOf<FocusRequester?>(null) }
+    var pendingDockReturnFocus by remember { mutableStateOf<FocusRequester?>(null) }
+    LaunchedEffect(showExtensionDock) {
+        if (!showExtensionDock) {
+            val target = pendingDockReturnFocus ?: return@LaunchedEffect
+            pendingDockReturnFocus = null
+            withFrameNanos { }
+            runCatching { target.requestFocus() }
+        }
+    }
+    val externalHomePlugins = externalEnabledPlugins(PluginSurface.Home)
+    val hasHomeExtensions = onOpenBrowserFromDock != null || externalHomePlugins.isNotEmpty()
+    val directoryTools = remember(
+        showNetworkHub,
+        browserViewMode,
+        browserSort,
+        browserSearchQuery,
+        clipboardCount,
+        onToggleView,
+        onRefresh,
+        onSortChange,
+        onSearchQueryChange,
+        onClipboard,
+    ) {
+        if (!showNetworkHub && browserViewMode != null) {
+            BrowserDirectoryToolsState(
+                viewMode = browserViewMode,
+                sort = browserSort,
+                searchQuery = browserSearchQuery,
+                clipboardCount = clipboardCount,
+                onToggleView = onToggleView,
+                onRefresh = onRefresh,
+                onSortChange = onSortChange,
+                onSearchQueryChange = onSearchQueryChange,
+                onClipboard = onClipboard,
+            )
+        } else {
+            null
+        }
+    }
+
     BackHandler { onSystemBack(navigation.contentFocused) }
     SideEffect {
         navigation.networkSelected = networkSelected
@@ -250,28 +335,25 @@ internal fun MainDockLayout(
         verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
         TopNavigationIsland(
-            currentPath = currentPath,
             networkSelected = networkSelected,
             showNetworkHub = showNetworkHub,
-            browserViewMode = browserViewMode,
-            browserSort = browserSort,
-            browserSearchQuery = browserSearchQuery,
+            browserMode = !showNetworkHub && browserViewMode != null,
             navigation = navigation,
+            externalHomePlugins = externalHomePlugins,
             onLocal = onLocal,
             onNetwork = onNetwork,
-            onToggleView = onToggleView,
-            onRefresh = onRefresh,
-            onSortChange = onSortChange,
-            onSearchQueryChange = onSearchQueryChange,
             onConnections = onConnections,
             onMusic = onMusic,
             onHistory = onHistory,
             onSettings = onSettings,
             recycleSelected = recycleSelected,
             onRecycle = onRecycle,
-            clipboardCount = clipboardCount,
-            onClipboard = onClipboard,
             onOpenWebBrowser = onOpenWebBrowser,
+            hasHomeExtensions = hasHomeExtensions,
+            onOpenExtensionDock = { caller ->
+                dockReturnFocus = caller
+                showExtensionDock = true
+            },
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // 目录切换会重建浏览器，用独立的焦点节点接住路径栏或内容区焦点。
@@ -285,20 +367,36 @@ internal fun MainDockLayout(
                     .onFocusChanged { if (!it.isFocused) navigation.releaseTransitionFocus() }
                     .focusable(),
             )
-            if (showNetworkHub) {
-                NetworkHub(
-                    connections = connections,
-                    navigation = navigation,
-                    onOpenSmb = { id ->
-                        navigation.preserveContentFocus()
-                        onOpenSmb(id)
-                    },
-                    onConnections = onConnections,
-                )
-            } else {
-                content(navigation)
+            CompositionLocalProvider(LocalBrowserDirectoryTools provides directoryTools) {
+                if (showNetworkHub) {
+                    NetworkHub(
+                        connections = connections,
+                        navigation = navigation,
+                        onOpenSmb = { id ->
+                            navigation.preserveContentFocus()
+                            onOpenSmb(id)
+                        },
+                        onConnections = onConnections,
+                    )
+                } else {
+                    content(navigation)
+                }
             }
         }
+    }
+    if (showExtensionDock) {
+        HomeExtensionDockDialog(
+            currentPath = currentPath,
+            externalPlugins = externalHomePlugins,
+            hasPinnedBrowserEntry = onOpenWebBrowser != null,
+            onOpenBrowser = onOpenBrowserFromDock,
+            onOpenPluginSettings = onOpenPluginSettings,
+            onDismiss = { restoreFocus ->
+                pendingDockReturnFocus = if (restoreFocus) dockReturnFocus else null
+                dockReturnFocus = null
+                showExtensionDock = false
+            },
+        )
     }
     if (showQuickActions) {
         val firstActionFocus = remember { FocusRequester() }
@@ -336,6 +434,16 @@ internal fun MainDockLayout(
                     },
                 )
             }
+            if (!showNetworkHub && !recycleSelected && clipboardCount > 0 && onClipboard != null) {
+                TvMenuItem(
+                    icon = TvIcons.Clipboard,
+                    label = "剪切板 ($clipboardCount)",
+                    onClick = {
+                        showQuickActions = false
+                        onClipboard()
+                    },
+                )
+            }
             TvMenuItem(
                 icon = TvIcons.AudioLibrary,
                 label = "音乐",
@@ -352,13 +460,24 @@ internal fun MainDockLayout(
                     onHistory()
                 },
             )
-            if (onOpenWebBrowser != null) {
+            if (onOpenBrowserFromDock != null) {
                 TvMenuItem(
                     icon = TvIcons.Globe,
                     label = "网页浏览器",
                     onClick = {
                         showQuickActions = false
-                        onOpenWebBrowser()
+                        onOpenBrowserFromDock()
+                    },
+                )
+            }
+            if (hasHomeExtensions) {
+                TvMenuItem(
+                    icon = TvIcons.Blocks,
+                    label = "扩展应用",
+                    onClick = {
+                        showQuickActions = false
+                        dockReturnFocus = null
+                        showExtensionDock = true
                     },
                 )
             }
@@ -376,274 +495,863 @@ internal fun MainDockLayout(
 
 @Composable
 private fun TopNavigationIsland(
-    currentPath: String,
     networkSelected: Boolean,
     showNetworkHub: Boolean,
-    browserViewMode: BrowserViewMode?,
-    browserSort: BrowserSort,
-    browserSearchQuery: String,
+    browserMode: Boolean,
     navigation: MainFocusNavigation,
+    externalHomePlugins: List<PluginDescriptor>,
     onLocal: () -> Unit,
     onNetwork: () -> Unit,
-    onToggleView: () -> Unit,
-    onRefresh: () -> Unit,
-    onSortChange: (BrowserSort) -> Unit,
-    onSearchQueryChange: (String) -> Unit,
     onConnections: () -> Unit,
     onMusic: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
     recycleSelected: Boolean,
     onRecycle: (() -> Unit)?,
-    clipboardCount: Int,
-    onClipboard: (() -> Unit)?,
     onOpenWebBrowser: (() -> Unit)?,
+    hasHomeExtensions: Boolean,
+    onOpenExtensionDock: (FocusRequester) -> Unit,
 ) {
-    val browserMode = !showNetworkHub && browserViewMode != null
-    val plugins = externalEnabledPlugins(PluginSurface.Home)
-    val pluginFocus = remember { FocusRequester() }
+    val density = LocalDensity.current
+    var sourcePillWidthDp by remember(onRecycle != null) {
+        mutableFloatStateOf(if (onRecycle != null) 268f else 180f)
+    }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var restoreMoreFocus by remember { mutableStateOf(false) }
+    val firstOverflowFocus = remember { FocusRequester() }
+
+    LaunchedEffect(showOverflowMenu, restoreMoreFocus) {
+        when {
+            showOverflowMenu -> {
+                repeat(4) {
+                    withFrameNanos { }
+                    if (firstOverflowFocus.requestFocus()) return@LaunchedEffect
+                }
+            }
+            restoreMoreFocus -> {
+                runCatching { navigation.topMore.requestFocus() }
+                restoreMoreFocus = false
+            }
+        }
+    }
+
     val downToPathOrContent = when {
         browserMode -> navigation.path
         recycleSelected -> navigation.back
         else -> navigation.contentTarget
     }
-    val afterSources = when {
-        browserMode -> navigation.view
-        onClipboard != null -> navigation.clipboard
-        else -> navigation.connections
-    }
-    val lastSource = if (onRecycle != null) navigation.recycleSource else navigation.networkSource
-    val afterSearch = if (onClipboard != null) navigation.clipboard else navigation.connections
 
-    Row(
+    val rightCandidates = buildList {
+        add(TopBarActionId.Connections)
+        add(TopBarActionId.Music)
+        add(TopBarActionId.History)
+        if (onOpenWebBrowser != null) add(TopBarActionId.Browser)
+        if (hasHomeExtensions) add(TopBarActionId.Extensions)
+    }
+
+    fun requesterFor(action: TopBarActionId): FocusRequester = when (action) {
+        TopBarActionId.Connections -> navigation.connections
+        TopBarActionId.Music -> navigation.music
+        TopBarActionId.History -> navigation.history
+        TopBarActionId.Browser -> navigation.browser
+        TopBarActionId.Extensions -> navigation.extensions
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(TvSizes.toolbar)
-            .focusGroup(),
+            .height(TvSizes.toolbar),
+    ) {
+        val availableRightWidthDp = (maxWidth.value - sourcePillWidthDp - 12f).coerceAtLeast(40f)
+        val plan = planTopBarLayout(
+            availableRightWidthDp = availableRightWidthDp,
+            actions = rightCandidates,
+        )
+        val sourceRequesters = buildList {
+            add(navigation.localSource)
+            add(navigation.networkSource)
+            if (onRecycle != null) add(navigation.recycleSource)
+        }
+        val rightRequesters = buildList {
+            plan.visibleActions.forEach { add(requesterFor(it)) }
+            if (plan.overflowActions.isNotEmpty()) add(navigation.topMore)
+            add(navigation.settings)
+        }
+        val orderedRequesters = sourceRequesters + rightRequesters
+        SideEffect {
+            navigation.activeTopBarRequesters = orderedRequesters.toSet()
+        }
+
+        fun leftOf(target: FocusRequester): FocusRequester {
+            val idx = orderedRequesters.indexOf(target)
+            return if (idx > 0) orderedRequesters[idx - 1] else FocusRequester.Cancel
+        }
+
+        fun rightOf(target: FocusRequester): FocusRequester {
+            val idx = orderedRequesters.indexOf(target)
+            return if (idx in 0 until orderedRequesters.lastIndex) orderedRequesters[idx + 1] else FocusRequester.Cancel
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+        ) {
+            TvSegmentedPill(
+                modifier = Modifier
+                    .testTag("source-bar")
+                    .onSizeChanged { size ->
+                        val widthDp = with(density) { size.width.toDp().value }
+                        if (widthDp > 0f && abs(widthDp - sourcePillWidthDp) > 0.5f) {
+                            sourcePillWidthDp = widthDp
+                        }
+                    },
+                options = buildList {
+                    add(
+                        TvSegmentedOption(
+                            label = "本机",
+                            icon = TvIcons.HardDrive,
+                            selected = !networkSelected && !recycleSelected,
+                            onClick = onLocal,
+                            modifier = Modifier
+                                .focusRequester(navigation.localSource)
+                                .focusProperties {
+                                    up = FocusRequester.Cancel
+                                    down = downToPathOrContent
+                                    left = FocusRequester.Cancel
+                                    right = rightOf(navigation.localSource)
+                                }
+                                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.localSource) },
+                        ),
+                    )
+                    add(
+                        TvSegmentedOption(
+                            label = "网络",
+                            icon = TvIcons.Server,
+                            selected = networkSelected,
+                            onClick = onNetwork,
+                            modifier = Modifier
+                                .focusRequester(navigation.networkSource)
+                                .focusProperties {
+                                    up = FocusRequester.Cancel
+                                    down = downToPathOrContent
+                                    left = navigation.localSource
+                                    right = rightOf(navigation.networkSource)
+                                }
+                                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.networkSource) },
+                        ),
+                    )
+                    if (onRecycle != null) {
+                        add(
+                            TvSegmentedOption(
+                                label = "回收站",
+                                icon = TvIcons.Trash2,
+                                selected = recycleSelected,
+                                onClick = onRecycle,
+                                modifier = Modifier
+                                    .focusRequester(navigation.recycleSource)
+                                    .focusProperties {
+                                        up = FocusRequester.Cancel
+                                        down = downToPathOrContent
+                                        left = navigation.networkSource
+                                        right = rightOf(navigation.recycleSource)
+                                    }
+                                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.recycleSource) },
+                            ),
+                        )
+                    }
+                },
+            )
+
+            Spacer(Modifier.weight(1f))
+
+            val expandMode = if (plan.allowFocusLabels) TvLabelMode.OnFocus else TvLabelMode.Never
+            plan.visibleActions.forEach { action ->
+                val requester = requesterFor(action)
+                val navModifier = Modifier
+                    .focusRequester(requester)
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        down = downToPathOrContent
+                        left = leftOf(requester)
+                        right = rightOf(requester)
+                    }
+                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(requester) }
+                when (action) {
+                    TopBarActionId.Connections -> TvActionButton(
+                        icon = TvIcons.Server,
+                        label = "连接管理",
+                        labelMode = expandMode,
+                        onClick = onConnections,
+                        modifier = navModifier,
+                    )
+                    TopBarActionId.Music -> TvActionButton(
+                        icon = TvIcons.AudioLibrary,
+                        label = "音乐",
+                        labelMode = TvLabelMode.Never,
+                        onClick = onMusic,
+                        modifier = navModifier,
+                    )
+                    TopBarActionId.History -> TvActionButton(
+                        icon = TvIcons.History,
+                        label = "历史",
+                        labelMode = TvLabelMode.Never,
+                        onClick = onHistory,
+                        modifier = navModifier,
+                    )
+                    TopBarActionId.Browser -> if (onOpenWebBrowser != null) {
+                        TvActionButton(
+                            icon = TvIcons.Globe,
+                            label = "浏览器",
+                            labelMode = expandMode,
+                            onClick = onOpenWebBrowser,
+                            modifier = navModifier,
+                        )
+                    }
+                    TopBarActionId.Extensions -> TvActionButton(
+                        icon = TvIcons.Blocks,
+                        label = "扩展",
+                        labelMode = expandMode,
+                        onClick = { onOpenExtensionDock(navigation.extensions) },
+                        modifier = navModifier,
+                    )
+                }
+            }
+
+            if (plan.overflowActions.isNotEmpty()) {
+                TvActionButton(
+                    icon = TvIcons.MoreHorizontal,
+                    label = "更多",
+                    labelMode = TvLabelMode.Never,
+                    contentDescription = "更多",
+                    onClick = { showOverflowMenu = true },
+                    modifier = Modifier
+                        .focusRequester(navigation.topMore)
+                        .focusProperties {
+                            up = FocusRequester.Cancel
+                            down = downToPathOrContent
+                            left = leftOf(navigation.topMore)
+                            right = rightOf(navigation.topMore)
+                        }
+                        .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.topMore) },
+                )
+            }
+
+            TvActionButton(
+                icon = TvIcons.Settings,
+                label = "设置",
+                labelMode = TvLabelMode.Never,
+                onClick = onSettings,
+                modifier = Modifier
+                    .focusRequester(navigation.settings)
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        down = downToPathOrContent
+                        left = leftOf(navigation.settings)
+                        right = FocusRequester.Cancel
+                    }
+                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.settings) },
+            )
+        }
+
+        if (showOverflowMenu && plan.overflowActions.isNotEmpty()) {
+            TvMenu(
+                expanded = true,
+                onDismissRequest = {
+                    showOverflowMenu = false
+                    restoreMoreFocus = true
+                },
+            ) {
+                plan.overflowActions.forEachIndexed { index, action ->
+                    val itemFocus = firstOverflowFocus.takeIf { index == 0 }
+                    when (action) {
+                        TopBarActionId.Connections -> TvMenuItem(
+                            icon = TvIcons.Server,
+                            label = "连接管理",
+                            focusRequester = itemFocus,
+                            onClick = {
+                                showOverflowMenu = false
+                                onConnections()
+                            },
+                        )
+                        TopBarActionId.Music -> TvMenuItem(
+                            icon = TvIcons.AudioLibrary,
+                            label = "音乐",
+                            focusRequester = itemFocus,
+                            onClick = {
+                                showOverflowMenu = false
+                                onMusic()
+                            },
+                        )
+                        TopBarActionId.History -> TvMenuItem(
+                            icon = TvIcons.History,
+                            label = "打开历史",
+                            focusRequester = itemFocus,
+                            onClick = {
+                                showOverflowMenu = false
+                                onHistory()
+                            },
+                        )
+                        TopBarActionId.Browser -> if (onOpenWebBrowser != null) {
+                            TvMenuItem(
+                                icon = TvIcons.Globe,
+                                label = "网页浏览器",
+                                focusRequester = itemFocus,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenWebBrowser()
+                                },
+                            )
+                        }
+                        TopBarActionId.Extensions -> TvMenuItem(
+                            icon = TvIcons.Blocks,
+                            label = "扩展应用",
+                            focusRequester = itemFocus,
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenExtensionDock(navigation.topMore)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class HomeExtensionCardItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val accent: Boolean,
+    val onClick: () -> Unit,
+)
+
+/**
+ * 主页「扩展应用」光学液态玻璃浮层：统一收纳内置扩展（如网页浏览器）与外部 Home 插件，避免顶栏无止境膨胀。
+ */
+@Composable
+private fun HomeExtensionDockDialog(
+    currentPath: String,
+    externalPlugins: List<PluginDescriptor>,
+    hasPinnedBrowserEntry: Boolean,
+    onOpenBrowser: (() -> Unit)?,
+    onOpenPluginSettings: (() -> Unit)?,
+    onDismiss: (restoreFocus: Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    var launchFailed by remember { mutableStateOf(false) }
+    val pluginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+
+    val cards = remember(currentPath, externalPlugins, hasPinnedBrowserEntry, onOpenBrowser) {
+        buildList {
+            if (onOpenBrowser != null) {
+                add(
+                    HomeExtensionCardItem(
+                        id = "builtin.browser",
+                        title = "网页浏览器",
+                        subtitle = if (hasPinnedBrowserEntry) "内置扩展 · 顶栏已固定" else "内置扩展 · 网页与 HTML 渲染",
+                        icon = TvIcons.Globe,
+                        accent = true,
+                        onClick = {
+                            onDismiss(false)
+                            onOpenBrowser()
+                        },
+                    ),
+                )
+            }
+            externalPlugins.forEach { plugin ->
+                add(
+                    HomeExtensionCardItem(
+                        id = plugin.id,
+                        title = plugin.name,
+                        subtitle = "外部扩展",
+                        icon = TvIcons.Link,
+                        accent = false,
+                        onClick = {
+                            val launched = launchPlugin(
+                                context = context,
+                                plugin = plugin,
+                                surface = PluginSurface.Home.name.lowercase(),
+                                name = "",
+                                path = currentPath,
+                            ) { intent -> pluginLauncher.launch(intent) }
+                            if (launched) {
+                                launchFailed = false
+                                onDismiss(false)
+                            } else {
+                                launchFailed = true
+                            }
+                        },
+                    ),
+                )
+            }
+        }
+    }
+
+    val firstCardFocus = remember { FocusRequester() }
+    val closeFocus = remember { FocusRequester() }
+    LaunchedEffect(cards.size) {
+        repeat(4) {
+            withFrameNanos { }
+            val target = if (cards.isNotEmpty()) firstCardFocus else closeFocus
+            if (target.requestFocus()) return@LaunchedEffect
+        }
+    }
+
+    TvDialog(
+        visible = true,
+        onDismissRequest = { onDismiss(true) },
+        title = "扩展应用",
+        icon = TvIcons.Blocks,
+        width = 520.dp,
+        modifier = Modifier.testTag("home-extension-dock"),
+        content = {
+            if (cards.isEmpty()) {
+                Text(
+                    text = "暂无已启用的主页扩展。",
+                    color = TvColors.TextSecondary,
+                    style = TvType.body,
+                )
+            } else {
+                val rows = cards.chunked(2)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                ) {
+                    rows.forEachIndexed { rowIndex, rowCards ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+                        ) {
+                            rowCards.forEachIndexed { colIndex, card ->
+                                val itemFocus = firstCardFocus.takeIf { rowIndex == 0 && colIndex == 0 }
+                                ExtensionDockCard(
+                                    card = card,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .then(if (itemFocus != null) Modifier.focusRequester(itemFocus) else Modifier),
+                                )
+                            }
+                            if (rowCards.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+            if (launchFailed) {
+                Text(
+                    text = "无法打开扩展，请在「设置 → 插件」中检查安装状态。",
+                    color = TvColors.Error,
+                    style = TvType.caption,
+                    modifier = Modifier.padding(top = TvSpacing.sm),
+                )
+            }
+        },
+        actions = {
+            if (onOpenPluginSettings != null) {
+                TvActionButton(
+                    icon = TvIcons.Settings,
+                    label = "插件管理",
+                    labelMode = TvLabelMode.Always,
+                    onClick = {
+                        onDismiss(false)
+                        onOpenPluginSettings()
+                    },
+                )
+            }
+            TvActionButton(
+                icon = null,
+                label = "关闭",
+                labelMode = TvLabelMode.Always,
+                onClick = { onDismiss(true) },
+                modifier = Modifier.focusRequester(closeFocus),
+            )
+        },
+    )
+}
+
+@Composable
+private fun ExtensionDockCard(
+    card: HomeExtensionCardItem,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val motionEnabled = LocalTvMotionEnabled.current
+    val iconBg by animateColorAsState(
+        targetValue = when {
+            focused -> TvColors.OnFocus.copy(alpha = 0.12f)
+            card.accent -> TvColors.AccentSoft
+            else -> TvColors.GlassSelected
+        },
+        animationSpec = TvMotion.colorSpec(motionEnabled),
+        label = "ext-card-icon-bg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = when {
+            focused -> TvColors.OnFocus
+            card.accent -> TvColors.Accent
+            else -> TvColors.TextPrimary
+        },
+        animationSpec = TvMotion.colorSpec(motionEnabled),
+        label = "ext-card-icon-tint",
+    )
+
+    Row(
+        modifier = modifier
+            .height(84.dp)
+            .tvLuminousFocus(
+                shape = TvControlShape,
+                focused = focused,
+                style = TvFocusStyle.LuminousPill,
+                idleTint = TvColors.GlassItem,
+                scaleOnFocus = 1.02f,
+            )
+            .clip(TvControlShape)
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .tvClickable(role = Role.Button, onClick = card.onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "${card.title}，${card.subtitle}"
+            }
+            .padding(horizontal = TvSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.md),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(TvThumbShape)
+                .background(iconBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = card.icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(TvSizes.iconLarge),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = card.title,
+                color = if (focused) TvColors.OnFocus else TvColors.TextPrimary,
+                style = TvType.rowTitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = card.subtitle,
+                color = if (focused) TvColors.OnFocusMuted else TvColors.TextSecondary,
+                style = TvType.caption,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * 目录工具集群（位于第二行路径栏右侧，32dp 紧凑尺寸）：
+ * `[搜索] [排序] [切换视图] [刷新] ([剪切板 N]) ([···])`。
+ * 搜索栏展开时仅向左挤占面包屑弹性留白，右侧按钮全程定宽不移位。
+ */
+@Composable
+internal fun BrowserDirectoryActionCluster(
+    tools: BrowserDirectoryToolsState,
+    plan: DirectoryToolbarLayoutPlan,
+    navigation: MainFocusNavigation,
+    leftOfCluster: FocusRequester,
+) {
+    var showOverflow by remember { mutableStateOf(false) }
+    var restoreMoreFocus by remember { mutableStateOf(false) }
+    var overflowSortOpen by remember { mutableStateOf(false) }
+    val firstOverflowFocus = remember { FocusRequester() }
+    val selectedOverflowSortFocus = remember { FocusRequester() }
+    var wasClipboardFocused by remember { mutableStateOf(false) }
+    var pendingClipboardFocusRestore by remember { mutableStateOf(false) }
+    var previousClipboardVisible by remember { mutableStateOf(false) }
+
+    val clipboardVisible = DirectoryActionId.Clipboard in plan.visibleActions &&
+        tools.onClipboard != null &&
+        tools.clipboardCount > 0
+
+    if (previousClipboardVisible && !clipboardVisible) {
+        if (wasClipboardFocused || (navigation.pathBarFocused && navigation.lastPathBarTarget == navigation.clipboard)) {
+            pendingClipboardFocusRestore = true
+        }
+        wasClipboardFocused = false
+    }
+    previousClipboardVisible = clipboardVisible
+
+    LaunchedEffect(pendingClipboardFocusRestore) {
+        if (!pendingClipboardFocusRestore) return@LaunchedEffect
+        pendingClipboardFocusRestore = false
+        val target = if (DirectoryActionId.Refresh in plan.visibleActions) navigation.refresh else navigation.path
+        if (!target.requestFocus()) {
+            withFrameNanos { }
+            if (!target.requestFocus()) navigation.path.requestFocus()
+        }
+    }
+    LaunchedEffect(showOverflow, restoreMoreFocus) {
+        when {
+            showOverflow -> {
+                repeat(4) {
+                    withFrameNanos { }
+                    if (firstOverflowFocus.requestFocus()) return@LaunchedEffect
+                }
+            }
+            restoreMoreFocus -> {
+                runCatching { navigation.pathMore.requestFocus() }
+                restoreMoreFocus = false
+            }
+        }
+    }
+    LaunchedEffect(overflowSortOpen) {
+        if (!overflowSortOpen) return@LaunchedEffect
+        repeat(5) {
+            withFrameNanos { }
+            if (selectedOverflowSortFocus.requestFocus()) return@LaunchedEffect
+        }
+    }
+
+    fun requesterFor(id: DirectoryActionId): FocusRequester = when (id) {
+        DirectoryActionId.Sort -> navigation.sort
+        DirectoryActionId.View -> navigation.view
+        DirectoryActionId.Refresh -> navigation.refresh
+        DirectoryActionId.Clipboard -> navigation.clipboard
+    }
+
+    val orderedRequesters = buildList {
+        add(navigation.search)
+        plan.visibleActions.forEach { action ->
+            if (action != DirectoryActionId.Clipboard || clipboardVisible) {
+                add(requesterFor(action))
+            }
+        }
+        if (plan.overflowActions.isNotEmpty()) add(navigation.pathMore)
+    }
+
+    fun leftOf(target: FocusRequester): FocusRequester {
+        val idx = orderedRequesters.indexOf(target)
+        return if (idx > 0) orderedRequesters[idx - 1] else leftOfCluster
+    }
+
+    fun rightOf(target: FocusRequester): FocusRequester {
+        val idx = orderedRequesters.indexOf(target)
+        return if (idx in 0 until orderedRequesters.lastIndex) orderedRequesters[idx + 1] else FocusRequester.Cancel
+    }
+
+    Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
     ) {
-        TvSegmentedPill(
-            modifier = Modifier.testTag("source-bar"),
-            options = buildList {
-                add(
-                TvSegmentedOption(
-                    label = "本机",
-                    icon = TvIcons.HardDrive,
-                    selected = !networkSelected && !recycleSelected,
-                    onClick = onLocal,
-                    modifier = Modifier
-                        .focusRequester(navigation.localSource)
-                        .focusProperties {
-                            up = FocusRequester.Cancel
-                            down = downToPathOrContent
-                            left = FocusRequester.Cancel
-                            right = navigation.networkSource
-                        }
-                        .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.localSource) },
-                ),
+        DirectorySearchField(
+            query = tools.searchQuery,
+            expandedWidth = plan.searchExpandedWidthDp.dp,
+            navigation = navigation,
+            leftFocus = leftOfCluster,
+            rightFocus = rightOf(navigation.search),
+            onQueryChange = tools.onSearchQueryChange,
+        )
+
+        plan.visibleActions.forEach { action ->
+            val requester = requesterFor(action)
+            when (action) {
+                DirectoryActionId.Sort -> DirectorySortMenuButton(
+                    sort = tools.sort,
+                    navigation = navigation,
+                    leftFocus = leftOf(navigation.sort),
+                    rightFocus = rightOf(navigation.sort),
+                    onSortChange = tools.onSortChange,
                 )
-                add(
-                TvSegmentedOption(
-                    label = "网络",
-                    icon = TvIcons.Server,
-                    selected = networkSelected,
-                    onClick = onNetwork,
+                DirectoryActionId.View -> {
+                    val viewLabel = if (tools.viewMode == BrowserViewMode.Grid) "切换为列表视图" else "切换为网格视图"
+                    val viewIcon = if (tools.viewMode == BrowserViewMode.Grid) TvIcons.List else TvIcons.Grid
+                    TvActionButton(
+                        icon = viewIcon,
+                        label = viewLabel,
+                        labelMode = TvLabelMode.Never,
+                        compact = true,
+                        onClick = {
+                            tools.onToggleView()
+                            navigation.view.requestFocus()
+                        },
+                        modifier = Modifier
+                            .focusRequester(navigation.view)
+                            .focusProperties {
+                                up = navigation.topBarTarget
+                                down = navigation.contentTarget
+                                left = leftOf(navigation.view)
+                                right = rightOf(navigation.view)
+                            }
+                            .onFocusChanged { if (it.isFocused) navigation.focusPathBar(navigation.view) },
+                    )
+                }
+                DirectoryActionId.Refresh -> TvActionButton(
+                    icon = TvIcons.RefreshCw,
+                    label = "刷新",
+                    labelMode = TvLabelMode.Never,
+                    compact = true,
+                    onClick = {
+                        tools.onRefresh()
+                        navigation.refresh.requestFocus()
+                    },
                     modifier = Modifier
-                        .focusRequester(navigation.networkSource)
+                        .focusRequester(navigation.refresh)
                         .focusProperties {
-                            up = FocusRequester.Cancel
-                            down = downToPathOrContent
-                            left = navigation.localSource
-                            right = if (onRecycle != null) navigation.recycleSource else afterSources
+                            up = navigation.topBarTarget
+                            down = navigation.contentTarget
+                            left = leftOf(navigation.refresh)
+                            right = rightOf(navigation.refresh)
                         }
-                        .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.networkSource) },
-                ),
+                        .onFocusChanged { if (it.isFocused) navigation.focusPathBar(navigation.refresh) },
                 )
-                if (onRecycle != null) add(TvSegmentedOption(
-                    label = "回收站",
-                    icon = TvIcons.Trash2,
-                    selected = recycleSelected,
-                    onClick = onRecycle,
-                    modifier = Modifier
-                        .focusRequester(navigation.recycleSource)
-                        .focusProperties {
-                            up = FocusRequester.Cancel
-                            down = downToPathOrContent
-                            left = navigation.networkSource
-                            right = afterSources
-                        }
-                        .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.recycleSource) },
-                ))
+                DirectoryActionId.Clipboard -> if (clipboardVisible) {
+                    TvActionButton(
+                        icon = TvIcons.Clipboard,
+                        label = "${tools.clipboardCount}",
+                        contentDescription = "剪切板，${tools.clipboardCount} 项",
+                        tone = TvActionTone.Primary,
+                        labelMode = TvLabelMode.Always,
+                        compact = true,
+                        onClick = tools.onClipboard,
+                        modifier = Modifier
+                            .focusRequester(navigation.clipboard)
+                            .focusProperties {
+                                up = navigation.topBarTarget
+                                down = navigation.contentTarget
+                                left = leftOf(navigation.clipboard)
+                                right = rightOf(navigation.clipboard)
+                            }
+                            .onFocusChanged { state ->
+                                wasClipboardFocused = state.isFocused
+                                if (state.isFocused) navigation.focusPathBar(navigation.clipboard)
+                            },
+                    )
+                }
+            }
+        }
+
+        if (plan.overflowActions.isNotEmpty()) {
+            TvActionButton(
+                icon = TvIcons.MoreHorizontal,
+                label = "更多目录操作",
+                labelMode = TvLabelMode.Never,
+                contentDescription = "更多目录操作",
+                compact = true,
+                onClick = { showOverflow = true },
+                modifier = Modifier
+                    .focusRequester(navigation.pathMore)
+                    .focusProperties {
+                        up = navigation.topBarTarget
+                        down = navigation.contentTarget
+                        left = leftOf(navigation.pathMore)
+                        right = FocusRequester.Cancel
+                    }
+                    .onFocusChanged { if (it.isFocused) navigation.focusPathBar(navigation.pathMore) },
+            )
+        }
+    }
+
+    if (showOverflow && plan.overflowActions.isNotEmpty()) {
+        TvMenu(
+            expanded = true,
+            onDismissRequest = {
+                showOverflow = false
+                restoreMoreFocus = true
             },
-        )
-
-        Spacer(Modifier.weight(1f))
-
-        if (browserMode) {
-            val viewLabel = if (browserViewMode == BrowserViewMode.Grid) "切换为列表视图" else "切换为网格视图"
-            val viewIcon = if (browserViewMode == BrowserViewMode.Grid) TvIcons.List else TvIcons.Grid
-            TvActionButton(
-                icon = viewIcon,
-                label = viewLabel,
-                labelMode = TvLabelMode.Never,
-                onClick = {
-                    onToggleView()
-                    navigation.view.requestFocus()
-                },
-                modifier = Modifier
-                    .focusRequester(navigation.view)
-                    .focusProperties {
-                        up = FocusRequester.Cancel
-                        down = navigation.path
-                        left = lastSource
-                        right = navigation.refresh
+        ) {
+            plan.overflowActions.forEachIndexed { index, action ->
+                val itemFocus = firstOverflowFocus.takeIf { index == 0 }
+                when (action) {
+                    DirectoryActionId.Sort -> TvMenuItem(
+                        icon = TvIcons.ArrowUpDown,
+                        label = "排序：${tools.sort.fieldLabel()} ${tools.sort.directionArrow()}",
+                        focusRequester = itemFocus,
+                        onClick = {
+                            showOverflow = false
+                            overflowSortOpen = true
+                        },
+                    )
+                    DirectoryActionId.View -> TvMenuItem(
+                        icon = if (tools.viewMode == BrowserViewMode.Grid) TvIcons.List else TvIcons.Grid,
+                        label = if (tools.viewMode == BrowserViewMode.Grid) "切换为列表视图" else "切换为网格视图",
+                        focusRequester = itemFocus,
+                        onClick = {
+                            showOverflow = false
+                            tools.onToggleView()
+                            restoreMoreFocus = true
+                        },
+                    )
+                    DirectoryActionId.Refresh -> TvMenuItem(
+                        icon = TvIcons.RefreshCw,
+                        label = "刷新",
+                        focusRequester = itemFocus,
+                        onClick = {
+                            showOverflow = false
+                            tools.onRefresh()
+                            restoreMoreFocus = true
+                        },
+                    )
+                    DirectoryActionId.Clipboard -> if (tools.onClipboard != null && tools.clipboardCount > 0) {
+                        TvMenuItem(
+                            icon = TvIcons.Clipboard,
+                            label = "剪切板 (${tools.clipboardCount})",
+                            focusRequester = itemFocus,
+                            onClick = {
+                                showOverflow = false
+                                tools.onClipboard.invoke()
+                            },
+                        )
                     }
-                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.view) },
-            )
-            TvActionButton(
-                icon = TvIcons.RefreshCw,
-                label = "刷新",
-                labelMode = TvLabelMode.Never,
-                onClick = {
-                    onRefresh()
-                    navigation.refresh.requestFocus()
-                },
-                modifier = Modifier
-                    .focusRequester(navigation.refresh)
-                    .focusProperties {
-                        up = FocusRequester.Cancel
-                        down = navigation.path
-                        left = navigation.view
-                        right = navigation.sort
-                    }
-                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.refresh) },
-            )
-            TopSortMenuButton(
-                sort = browserSort,
-                navigation = navigation,
-                onSortChange = onSortChange,
-            )
-            TopSearchField(
-                query = browserSearchQuery,
-                navigation = navigation,
-                rightFocus = afterSearch,
-                onQueryChange = onSearchQueryChange,
-            )
-            Box(
-                Modifier
-                    .width(1.dp)
-                    .height(18.dp)
-                    .background(TvColors.Divider),
-            )
+                }
+            }
         }
+    }
 
-        if (onClipboard != null) {
-            TvActionButton(
-                icon = TvIcons.Clipboard,
-                label = "剪切板",
-                contentDescription = if (clipboardCount == 0) "剪切板为空" else "剪切板，$clipboardCount 项",
-                enabled = clipboardCount > 0,
-                labelMode = TvLabelMode.Never,
-                onClick = onClipboard,
-                modifier = Modifier
-                    .focusRequester(navigation.clipboard)
-                    .focusProperties {
-                        up = FocusRequester.Cancel
-                        down = downToPathOrContent
-                        left = if (browserMode) navigation.search else lastSource
-                        right = navigation.connections
-                    }
-                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.clipboard) },
-            )
+    if (overflowSortOpen) {
+        TvMenu(
+            expanded = true,
+            onDismissRequest = {
+                overflowSortOpen = false
+                restoreMoreFocus = true
+            },
+        ) {
+            sortOptions.forEach { option ->
+                TvMenuItem(
+                    icon = option.fieldIcon(),
+                    label = option.fieldLabel(),
+                    selected = option == tools.sort,
+                    trailing = option.directionArrow(),
+                    onClick = {
+                        tools.onSortChange(option)
+                        overflowSortOpen = false
+                        restoreMoreFocus = true
+                    },
+                    focusRequester = selectedOverflowSortFocus.takeIf { option == tools.sort },
+                )
+            }
         }
-
-        TvActionButton(
-            icon = TvIcons.Server,
-            label = "连接管理",
-            labelMode = TvLabelMode.OnFocus,
-            onClick = onConnections,
-            modifier = Modifier
-                .focusRequester(navigation.connections)
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = downToPathOrContent
-                    left = if (onClipboard != null) navigation.clipboard else if (browserMode) navigation.search else lastSource
-                    right = navigation.music
-                }
-                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.connections) },
-        )
-        TvActionButton(
-            icon = TvIcons.AudioLibrary,
-            label = "音乐",
-            onClick = onMusic,
-            modifier = Modifier
-                .focusRequester(navigation.music)
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = downToPathOrContent
-                    left = navigation.connections
-                    right = navigation.history
-                }
-                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.music) },
-        )
-        TvActionButton(
-            icon = TvIcons.History,
-            label = "历史",
-            onClick = onHistory,
-            modifier = Modifier
-                .focusRequester(navigation.history)
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = downToPathOrContent
-                    left = navigation.music
-                    right = if (onOpenWebBrowser != null) navigation.browser else navigation.settings
-                }
-                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.history) },
-        )
-        if (onOpenWebBrowser != null) {
-            TvActionButton(
-                icon = TvIcons.Globe,
-                label = "浏览器",
-                labelMode = TvLabelMode.OnFocus,
-                onClick = onOpenWebBrowser,
-                modifier = Modifier
-                    .focusRequester(navigation.browser)
-                    .focusProperties {
-                        up = FocusRequester.Cancel
-                        down = downToPathOrContent
-                        left = navigation.history
-                        right = navigation.settings
-                    }
-                    .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.browser) },
-            )
-        }
-        TvActionButton(
-            icon = TvIcons.Settings,
-            label = "设置",
-            onClick = onSettings,
-            modifier = Modifier
-                .focusRequester(navigation.settings)
-                .focusProperties {
-                    up = FocusRequester.Cancel
-                    down = downToPathOrContent
-                    left = if (onOpenWebBrowser != null) navigation.browser else navigation.history
-                    right = if (plugins.isEmpty()) FocusRequester.Cancel else pluginFocus
-                }
-                .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.settings) },
-        )
-        PluginActions(plugins, PluginSurface.Home, path = currentPath,
-            modifier = Modifier.focusRequester(pluginFocus).focusProperties {
-                left = navigation.settings
-                down = downToPathOrContent
-            }.onFocusChanged { if (it.isFocused) navigation.focusTopBar(pluginFocus) })
     }
 }
 
 @Composable
-private fun TopSortMenuButton(
+private fun DirectorySortMenuButton(
     sort: BrowserSort,
     navigation: MainFocusNavigation,
+    leftFocus: FocusRequester,
+    rightFocus: FocusRequester,
     onSortChange: (BrowserSort) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -667,16 +1375,17 @@ private fun TopSortMenuButton(
         label = "排序：${sort.fieldLabel()} ${sort.directionArrow()}",
         onClick = { expanded = true },
         labelMode = TvLabelMode.Never,
+        compact = true,
         contentDescription = "排序",
         modifier = Modifier
             .focusRequester(navigation.sort)
             .focusProperties {
-                up = FocusRequester.Cancel
-                down = navigation.path
-                left = navigation.refresh
-                right = navigation.search
+                up = navigation.topBarTarget
+                down = navigation.contentTarget
+                left = leftFocus
+                right = rightFocus
             }
-            .onFocusChanged { if (it.isFocused) navigation.focusTopBar(navigation.sort) },
+            .onFocusChanged { if (it.isFocused) navigation.focusPathBar(navigation.sort) },
     )
     TvMenu(
         expanded = expanded,
@@ -703,9 +1412,11 @@ private fun TopSortMenuButton(
 }
 
 @Composable
-private fun TopSearchField(
+private fun DirectorySearchField(
     query: String,
+    expandedWidth: Dp,
     navigation: MainFocusNavigation,
+    leftFocus: FocusRequester,
     rightFocus: FocusRequester,
     onQueryChange: (String) -> Unit,
 ) {
@@ -716,13 +1427,13 @@ private fun TopSearchField(
     val keyboard = LocalSoftwareKeyboardController.current
     val expanded = focused || query.isNotEmpty()
     val width by animateDpAsState(
-        targetValue = if (expanded) SearchExpandedWidth else TvSizes.action,
+        targetValue = if (expanded) expandedWidth else TvSizes.pathBar,
         animationSpec = when {
             !motionEnabled -> tween(durationMillis = 0)
             expanded -> TvMotion.expand()
             else -> TvMotion.collapse()
         },
-        label = "top-search-width",
+        label = "directory-search-width",
     )
 
     BackHandler(enabled = query.isNotEmpty()) {
@@ -731,15 +1442,15 @@ private fun TopSearchField(
     }
 
     val iconStart by animateDpAsState(
-        targetValue = if (expanded) 4.dp else 3.dp,
+        targetValue = if (expanded) 3.dp else 0.dp,
         animationSpec = TvMotion.colorSpec(motionEnabled),
-        label = "top-search-icon-start",
+        label = "directory-search-icon-start",
     )
 
     Box(
         Modifier
             .width(width)
-            .height(TvSizes.action)
+            .height(TvSizes.pathBar)
             .tvLuminousFocus(
                 shape = TvPillShape,
                 focused = focused,
@@ -748,7 +1459,7 @@ private fun TopSearchField(
                 idleRimColor = TvColors.OutlineVariant,
                 idleRimWidth = 0.75.dp,
                 scaleOnFocus = 1.02f,
-                focusFrameWidth = 1.75.dp,
+                focusFrameWidth = 1.5.dp,
             )
             .clip(TvPillShape)
             .pointerInput(navigation) {
@@ -757,7 +1468,7 @@ private fun TopSearchField(
                     editor.requestKeyboard(keyboard)
                 }
             }
-            .padding(horizontal = TvSpacing.sm),
+            .padding(horizontal = 7.dp),
     ) {
         BasicTextField(
             state = queryValue,
@@ -768,17 +1479,17 @@ private fun TopSearchField(
             },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = if (expanded) 26.dp else 0.dp)
+                .padding(start = if (expanded) 27.dp else 0.dp)
                 .focusRequester(navigation.search)
                 .focusProperties {
-                    up = FocusRequester.Cancel
+                    up = navigation.topBarTarget
                     down = navigation.contentOrPathTarget
-                    left = navigation.sort
+                    left = leftFocus
                     right = rightFocus
                 }
                 .onFocusChanged {
                     editor.onFocusChanged(it.isFocused)
-                    if (it.isFocused) navigation.focusTopBar(navigation.search)
+                    if (it.isFocused) navigation.focusPathBar(navigation.search)
                 }
                 .onPreviewKeyEvent { event ->
                     if (editor.handleConfirm(event, keyboard)) return@onPreviewKeyEvent true
@@ -786,7 +1497,7 @@ private fun TopSearchField(
                     when (event.key) {
                         Key.DirectionLeft ->
                             if (queryValue.selection.min <= 0) {
-                                navigation.sort.requestFocus()
+                                leftFocus.requestFocus()
                                 true
                             } else {
                                 false
@@ -798,7 +1509,10 @@ private fun TopSearchField(
                             } else {
                                 false
                             }
-                        Key.DirectionUp -> true
+                        Key.DirectionUp -> {
+                            navigation.topBarTarget.requestFocus()
+                            true
+                        }
                         Key.DirectionDown -> {
                             navigation.contentOrPathTarget.requestFocus()
                             true

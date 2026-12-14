@@ -111,7 +111,7 @@ Application (LunariaApplication：:browser 独立 WebView 数据目录后缀 "br
 
 ### 内置网页浏览器（:browser）
 
-内置网页浏览器插件（`builtin.browser`）默认停用，启用后主页顶栏「浏览器」入口与 TV 桌面 `.LunariaBrowserLauncher` `<activity-alias>` 仍保持默认关闭，仅在浏览或阅读 `.html / .htm / .xhtml` 文件时按需触发，亦可在插件设置内手动开启独立入口。
+内置网页浏览器插件（`builtin.browser`）默认停用；启用后默认收纳于主页「扩展」应用坞（`HomeExtensionDockDialog`）并在打开 `.html / .htm / .xhtml` 文件时按需触发，顶栏「浏览器」独立图标与 TV 桌面 `.LunariaBrowserLauncher` `<activity-alias>` 仍保持默认关闭，可在插件设置内手动开启显式入口。
 
 - **多进程沙盒与硬件加速**：`LunariaApplication` 为 `:browser` 进程调用 `WebView.setDataDirectorySuffix("browser")` 隔离 Chromium 存储目录与崩溃面；主进程严禁初始化 WebView。`BrowserTabManager` 根据设备 `memoryClass` 维持 1~2 个活跃硬件加速 WebView（`LAYER_TYPE_HARDWARE`）的 LRU 池，休眠标签自动保存缩略图与滚动/后退状态 Bundle 并销毁释放内存。
 - **本地/NAS HTML 代理沙盒**：主进程按需启动 `LocalHtmlProxyServer`（绑定 `127.0.0.1` 随机端口与 128-bit 会话令牌，严格校验规范路径防止目录穿越），将单页 HTML 及其同目录/子目录下的相对 CSS、JS、图片与媒体资源以只读 HTTP 回环流暴露给 `:browser` 进程，避免暴露 `SmbFileSource` 与 Keystore 凭据。
@@ -370,7 +370,7 @@ app/src/main/java/com/github/gbandszxc/lunariafiles/
 
 ## 已实现功能
 
-- 顶部悬浮导航岛：本机与网络来源切换；浏览工具与设置/连接管理入口统一置于顶栏；网络页展示已保存的 SMB 连接。
+- 顶部悬浮导航岛与目录工具栏职责分层：第一行仅保留来源分段胶囊与连接、音乐、历史、浏览器、扩展应用坞、设置等全局入口；第二行路径栏右侧集成搜索、排序、视图切换、刷新与按需显现的剪切板胶囊，并经 `TopBarLayoutBudget` 动态预算防止极端缩放变形。网络页展示已保存的 SMB 连接。
 - 本地文件：从 Android 主要共享存储根目录开始浏览，不能导航到该目录之外。
 - SMB：新增、编辑和删除连接，使用加密密码访问共享目录。
 - 统一文件源接口：`FileSource`、`LocalFileSource`、`SmbFileSource`、`FileItem`、`FileHandle`。

@@ -33,6 +33,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.gbandszxc.lunariafiles.data.FileHandle
 import com.github.gbandszxc.lunariafiles.data.FileItem
@@ -41,6 +42,9 @@ import com.github.gbandszxc.lunariafiles.data.SmbConnectionInfo
 import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.effectiveFontScale
 import com.github.gbandszxc.lunariafiles.domain.Formatters
+import com.github.gbandszxc.lunariafiles.plugins.LocalEnabledPluginsOverride
+import com.github.gbandszxc.lunariafiles.plugins.PluginDescriptor
+import com.github.gbandszxc.lunariafiles.plugins.PluginSurface
 import com.github.gbandszxc.lunariafiles.ui.browser.BrowserScreen
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
 import com.github.gbandszxc.lunariafiles.viewmodel.BrowserPreviewMetadataState
@@ -225,14 +229,6 @@ class MainDockLayoutTest {
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("网络").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("切换为列表视图").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("排序").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.onNodeWithContentDescription("搜索当前目录").assertIsFocused()
-        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("连接管理").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("音乐").assertIsFocused()
@@ -240,8 +236,18 @@ class MainDockLayoutTest {
         composeRule.onNodeWithContentDescription("历史").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.onNodeWithContentDescription("设置").assertIsFocused()
+
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("搜索当前目录").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("排序").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("切换为列表视图").assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
+
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
     }
@@ -261,8 +267,6 @@ class MainDockLayoutTest {
         pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.onNodeWithContentDescription("切换为网格视图").assertIsFocused()
 
-        pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.onNodeWithContentDescription("编辑路径").assertIsFocused()
         pressKey(KeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNode(hasText("folder-0") and hasClickAction()).assertIsFocused()
     }
@@ -813,6 +817,117 @@ class MainDockLayoutTest {
         composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
     }
 
+    @Test
+    fun clipboardAppearsOnlyWhenNonEmptyAndRestoresFocusWhenCleared() {
+        var clipboardCount by mutableIntStateOf(0)
+        var clipboardOpens = 0
+        setBrowserContent(
+            initialViewMode = BrowserViewMode.Grid,
+            canNavigateUp = false,
+            clipboardCountProvider = { clipboardCount },
+            onClipboard = { clipboardOpens++ },
+        )
+
+        composeRule.onNodeWithContentDescription("剪切板，", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("剪切板为空").assertDoesNotExist()
+
+        composeRule.runOnIdle { clipboardCount = 2 }
+
+        val clipboardNode = composeRule.onNodeWithContentDescription("剪切板，2 项")
+        clipboardNode.assertExists()
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(1, clipboardOpens) }
+
+        composeRule.runOnIdle { clipboardCount = 0 }
+        composeRule.waitForIdle()
+        clipboardNode.assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("刷新").assertIsFocused()
+    }
+
+    @Test
+    fun homeExtensionDockDisplaysBrowserAndExternalPlugins() {
+        var browserOpens = 0
+        var pluginSettingsOpens = 0
+        val extPlugin = PluginDescriptor(
+            id = "com.example.ext/.HomeActivity",
+            name = "外置桌面扩展",
+            surfaces = setOf(PluginSurface.Home),
+            hasSettings = false,
+        )
+        setBrowserContent(
+            initialViewMode = BrowserViewMode.Grid,
+            canNavigateUp = false,
+            onOpenWebBrowser = null,
+            onOpenBrowserFromDock = { browserOpens++ },
+            onOpenPluginSettings = { pluginSettingsOpens++ },
+            externalHomePlugins = listOf(extPlugin),
+        )
+
+        val extButton = composeRule.onNodeWithContentDescription("扩展")
+        extButton.assertExists()
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+
+        composeRule.onNodeWithTag("home-extension-dock").assertExists()
+        composeRule.onNodeWithText("网页浏览器").assertExists()
+        composeRule.onNodeWithText("外置桌面扩展").assertExists()
+        composeRule.onNodeWithContentDescription("插件管理").assertExists()
+
+        // 默认聚焦首张扩展卡「网页浏览器」，按确认直接唤起并关闭应用坞。
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(1, browserOpens) }
+        composeRule.onNodeWithTag("home-extension-dock").assertDoesNotExist()
+
+        // 重新打开后进入「插件管理」。
+        extButton.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+        pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.onNodeWithTag("home-extension-dock").assertExists()
+        composeRule.onNodeWithContentDescription("插件管理").performClick()
+        composeRule.runOnIdle { assertEquals(1, pluginSettingsOpens) }
+    }
+
+    @Test
+    fun topAndDirectoryButtonsNeverDeformAtMaxScaleWithExpandedSearch() {
+        val extPlugin = PluginDescriptor(
+            id = "com.example.ext/.HomeActivity",
+            name = "外置桌面扩展",
+            surfaces = setOf(PluginSurface.Home),
+            hasSettings = false,
+        )
+        setBrowserContent(
+            initialViewMode = BrowserViewMode.Grid,
+            canNavigateUp = true,
+            searchQuery = "测试",
+            displayScale = 1.2f,
+            clipboardCountProvider = { 3 },
+            onClipboard = {},
+            recycleEnabled = true,
+            onOpenWebBrowser = {},
+            onOpenBrowserFromDock = {},
+            externalHomePlugins = listOf(extPlugin),
+        )
+
+        // 让会展字的全局入口取得焦点，测试极端条件下所有按钮仍不被挤变形且不越界。
+        composeRule.onNodeWithContentDescription("连接管理")
+            .performSemanticsAction(SemanticsActions.RequestFocus) { it() }
+            .assertIsFocused()
+
+        val rootBounds = composeRule.onNodeWithTag("main-layout").getUnclippedBoundsInRoot()
+        val searchBounds = composeRule.onNodeWithContentDescription("搜索当前目录").getUnclippedBoundsInRoot()
+        assertTrue("展开的搜索栏宽度应充足", (searchBounds.right - searchBounds.left) >= 100.dp)
+
+        listOf("连接管理", "音乐", "历史", "浏览器", "扩展", "设置", "排序", "切换为列表视图", "刷新").forEach { desc ->
+            val bounds = composeRule.onNodeWithContentDescription(desc).getUnclippedBoundsInRoot()
+            val width = bounds.right - bounds.left
+            val height = bounds.bottom - bounds.top
+            assertTrue("$desc 不得被横向压扁变形 (w=$width, h=$height)", width >= height - 1.dp)
+            assertTrue("$desc 不得超出页面右边界", bounds.right <= rootBounds.right + 0.5.dp)
+        }
+    }
+
     private fun setBrowserContent(
         initialViewMode: BrowserViewMode = BrowserViewMode.Grid,
         path: String = "folder",
@@ -836,6 +951,13 @@ class MainDockLayoutTest {
         focusAnchorPathProvider: () -> String? = { null },
         browserEntryNonceProvider: () -> Int = { 0 },
         forceFocusContentProvider: () -> Boolean = { false },
+        clipboardCountProvider: () -> Int = { 0 },
+        onClipboard: (() -> Unit)? = null,
+        recycleEnabled: Boolean = false,
+        onOpenWebBrowser: (() -> Unit)? = null,
+        onOpenBrowserFromDock: (() -> Unit)? = onOpenWebBrowser,
+        onOpenPluginSettings: (() -> Unit)? = null,
+        externalHomePlugins: List<PluginDescriptor> = emptyList(),
     ) {
         composeRule.setContent {
             var viewMode by remember { mutableStateOf(initialViewMode) }
@@ -855,11 +977,18 @@ class MainDockLayoutTest {
                 val activeCreateFolder = if (allowCreateFolder()) onCreateFolder else null
                 val scale = displayScaleProvider().coerceIn(0.8f, 1.2f)
                 val density = LocalDensity.current
+                val pluginOverride: ((PluginSurface) -> List<PluginDescriptor>)? =
+                    if (externalHomePlugins.isNotEmpty()) {
+                        { surface -> if (surface == PluginSurface.Home) externalHomePlugins else emptyList() }
+                    } else {
+                        null
+                    }
                 CompositionLocalProvider(
                     LocalDensity provides Density(
                         density = density.density * scale,
                         fontScale = effectiveFontScale(scale) / scale,
                     ),
+                    LocalEnabledPluginsOverride provides pluginOverride,
                 ) {
                     MainDockLayout(
                         networkSelected = networkSelected,
@@ -879,9 +1008,13 @@ class MainDockLayoutTest {
                         },
                         onRefresh = { contentGeneration++ },
                         onBack = { contentGeneration++ },
-                        clipboardCount = 0,
-                        onClipboard = null,
+                        clipboardCount = clipboardCountProvider(),
+                        onClipboard = onClipboard,
+                        onRecycle = ({}).takeIf { recycleEnabled },
                         onCreateFolder = activeCreateFolder,
+                        onOpenWebBrowser = onOpenWebBrowser,
+                        onOpenBrowserFromDock = onOpenBrowserFromDock,
+                        onOpenPluginSettings = onOpenPluginSettings,
                         browserSearchQuery = searchQuery,
                         onSystemBack = onSystemBack,
                     ) { focusNavigation ->

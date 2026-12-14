@@ -219,8 +219,8 @@ internal fun BrowserPluginSettingsScreen(
         SettingsGroupDivider()
         SettingsRow(
             icon = TvIcons.Globe,
-            title = "主页顶栏显示入口",
-            description = "在文件主页顶栏右侧显示「浏览器」快捷入口。",
+            title = "主页顶栏显示独立入口",
+            description = "开启后在文件主页顶栏固定「浏览器」快捷图标；关闭时仍可通过「扩展」应用坞或打开 HTML 文件进入。",
             modifier = modifier,
             checked = opts.showTopBarEntry,
             onClick = {

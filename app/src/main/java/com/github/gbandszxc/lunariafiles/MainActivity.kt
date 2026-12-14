@@ -272,6 +272,14 @@ class MainActivity : ComponentActivity() {
                                     onCreateFolder = createFolderAction,
                                     onOpenWebBrowser = { launchWebBrowserHome() }
                                         .takeIf { state.browserPluginEnabled && state.browserTopBarEntryEnabled },
+                                    onOpenBrowserFromDock = { launchWebBrowserHome() }
+                                        .takeIf { state.browserPluginEnabled },
+                                    onOpenPluginSettings = {
+                                        startActivity(
+                                            Intent(this@MainActivity, SettingsActivity::class.java)
+                                                .putExtra(SettingsActivity.EXTRA_INITIAL_SECTION, SettingsActivity.SECTION_PLUGINS),
+                                        )
+                                    },
                                 ) { focusNavigation ->
                                     if (screen is Screen.Browser) {
                                         // 目录/来源切换时重建浏览器面板：列表滚动状态以锚点初始值重建，

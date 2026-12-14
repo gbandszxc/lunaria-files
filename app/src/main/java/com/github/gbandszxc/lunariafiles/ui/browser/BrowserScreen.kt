@@ -113,7 +113,12 @@ import com.github.gbandszxc.lunariafiles.ui.components.TvSkeleton
 import com.github.gbandszxc.lunariafiles.ui.components.TvSpinner
 import com.github.gbandszxc.lunariafiles.ui.components.onShortcutKey
 import com.github.gbandszxc.lunariafiles.ui.components.tvClickable
+import com.github.gbandszxc.lunariafiles.ui.main.BrowserDirectoryActionCluster
+import com.github.gbandszxc.lunariafiles.ui.main.BrowserDirectoryToolsState
+import com.github.gbandszxc.lunariafiles.ui.main.DirectoryActionId
+import com.github.gbandszxc.lunariafiles.ui.main.LocalBrowserDirectoryTools
 import com.github.gbandszxc.lunariafiles.ui.main.MainFocusNavigation
+import com.github.gbandszxc.lunariafiles.ui.main.planDirectoryToolbarLayout
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalAppShortcuts
 import com.github.gbandszxc.lunariafiles.ui.theme.LocalTvMotionEnabled
 import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
@@ -235,9 +240,9 @@ internal fun BrowserScreen(
     val contentAvailable = !state.loading && state.error == null && defaultContentKey != null
     // 顶栏切换来源或路径栏返回上级时，等用户按向下键再进入内容区。
     val autoFocusOnEntry = remember(forceFocusContent) {
-        forceFocusContent || (!navigation.topBarFocused && !navigation.restoringPathBackFocus)
+        forceFocusContent || (!navigation.topBarFocused && !navigation.pathBarFocused && !navigation.restoringPathBackFocus)
     }
-    val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && autoFocusOnEntry && (forceFocusContent || !navigation.topBarFocused)
+    val shouldAutoFocusContent = contentAvailable && !initialFocusConsumed && autoFocusOnEntry && (forceFocusContent || (!navigation.topBarFocused && !navigation.pathBarFocused))
     val emptyDirectoryHint = when {
         canNavigateUp && onCreateFolder != null -> "按菜单键新建文件夹，或返回上一级 / 刷新目录。"
         canNavigateUp -> "返回上一级，或点击右上角刷新目录。"
@@ -647,6 +652,7 @@ private fun BrowserPathBar(
         itemCount != null -> "$itemCount 项"
         else -> null
     }
+    val directoryTools = LocalBrowserDirectoryTools.current
     BrowserToolbar(
         navigation = navigation,
         countText = countText,
@@ -654,8 +660,15 @@ private fun BrowserPathBar(
         onBack = onNavigateUp,
         backEnabled = canNavigateUp,
         rightOfBack = navigation.path,
+        directoryTools = directoryTools,
     ) { modifier ->
-        BreadcrumbPathField(path, navigation, onOpenPath, modifier)
+        BreadcrumbPathField(
+            path = path,
+            navigation = navigation,
+            rightFocus = if (directoryTools != null) navigation.search else FocusRequester.Cancel,
+            onOpenPath = onOpenPath,
+            modifier = modifier,
+        )
     }
 }
 
@@ -667,43 +680,83 @@ internal fun BrowserToolbar(
     onBack: () -> Unit,
     backEnabled: Boolean = true,
     rightOfBack: FocusRequester = FocusRequester.Cancel,
+    directoryTools: BrowserDirectoryToolsState? = null,
     pathContent: @Composable (Modifier) -> Unit,
 ) {
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height(TvSizes.pathBar)
-            .testTag("browser-toolbar")
-            .focusGroup(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+            .testTag("browser-toolbar"),
     ) {
-        TvActionButton(
-            icon = TvIcons.ArrowLeft,
-            label = backLabel,
-            onClick = onBack,
-            enabled = backEnabled,
-            compact = true,
-            labelMode = TvLabelMode.Never,
-            modifier = Modifier
-                .focusRequester(navigation.back)
-                .focusProperties {
-                    up = navigation.topBarTarget
-                    down = navigation.contentTarget
-                    left = FocusRequester.Cancel
-                    right = rightOfBack
+        val directoryPlan = directoryTools?.let { tools ->
+            val candidates = buildList {
+                add(DirectoryActionId.Sort)
+                add(DirectoryActionId.View)
+                add(DirectoryActionId.Refresh)
+                if (tools.onClipboard != null && tools.clipboardCount > 0) {
+                    add(DirectoryActionId.Clipboard)
                 }
-                .onFocusChanged { if (it.isFocused) navigation.focusPathBar() },
-        )
-        pathContent(Modifier.weight(1f))
-        if (countText != null) {
-            Text(
-                text = countText,
-                color = TvColors.TextMuted,
-                style = TvType.meta,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = TvSpacing.sm),
+            }
+            planDirectoryToolbarLayout(
+                totalWidthDp = maxWidth.value,
+                actions = candidates,
             )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+        ) {
+            TvActionButton(
+                icon = TvIcons.ArrowLeft,
+                label = backLabel,
+                onClick = onBack,
+                enabled = backEnabled,
+                compact = true,
+                labelMode = TvLabelMode.Never,
+                modifier = Modifier
+                    .focusRequester(navigation.back)
+                    .focusProperties {
+                        up = navigation.topBarTarget
+                        down = navigation.contentTarget
+                        left = FocusRequester.Cancel
+                        right = rightOfBack
+                    }
+                    .onFocusChanged { if (it.isFocused) navigation.focusPathBar(navigation.back) },
+            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                pathContent(Modifier.weight(1f))
+                if (countText != null) {
+                    Text(
+                        text = countText,
+                        color = TvColors.TextMuted,
+                        style = TvType.meta,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = TvSpacing.sm),
+                    )
+                }
+            }
+            if (directoryTools != null && directoryPlan != null) {
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(14.dp)
+                        .background(TvColors.Divider),
+                )
+                BrowserDirectoryActionCluster(
+                    tools = directoryTools,
+                    plan = directoryPlan,
+                    navigation = navigation,
+                    leftOfCluster = navigation.path,
+                )
+            }
         }
     }
 }
@@ -712,6 +765,7 @@ internal fun BrowserToolbar(
 private fun BreadcrumbPathField(
     path: String,
     navigation: MainFocusNavigation,
+    rightFocus: FocusRequester = FocusRequester.Cancel,
     onOpenPath: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -769,11 +823,11 @@ private fun BreadcrumbPathField(
                 up = navigation.topBarTarget
                 down = navigation.contentTarget
                 left = navigation.back
-                right = FocusRequester.Cancel
+                right = rightFocus
             }
             .onFocusChanged {
                 focused = it.isFocused
-                if (it.isFocused) navigation.focusPathBar()
+                if (it.isFocused) navigation.focusPathBar(navigation.path)
             }
             .focusable()
             .tvClickable(

@@ -144,6 +144,11 @@ private enum class SettingsSection(val title: String) {
 }
 
 class SettingsActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_INITIAL_SECTION = "initial_section"
+        const val SECTION_PLUGINS = "plugins"
+    }
+
     private val displaySettings by lazy { DisplaySettingsRepository(applicationContext) }
     private val playbackSettings by lazy { PlaybackSettingsRepository(applicationContext) }
     private val textSettings by lazy { TextSettingsRepository(applicationContext) }
@@ -167,7 +172,13 @@ class SettingsActivity : ComponentActivity() {
                 TvDisplayScale(fontScale = fontScale) {
                     val displayScale = checkNotNull(fontScale).coerceIn(0.8f, 1.2f)
                     BackHandler { finish() }
+                    val initialSection = if (intent.getStringExtra(EXTRA_INITIAL_SECTION) == SECTION_PLUGINS) {
+                        SettingsSection.Plugins
+                    } else {
+                        SettingsSection.Display
+                    }
                     SettingsScreen(
+                        initialSection = initialSection,
                         fontScale = displayScale,
                         onFontScale = { value -> lifecycleScope.launch { displaySettings.setFontScale(value) } },
                         seekStepSeconds = seekStepSeconds,
@@ -209,6 +220,7 @@ class SettingsActivity : ComponentActivity() {
 
 @Composable
 private fun SettingsScreen(
+    initialSection: SettingsSection = SettingsSection.Display,
     fontScale: Float,
     onFontScale: (Float) -> Unit,
     seekStepSeconds: Int,
@@ -242,7 +254,7 @@ private fun SettingsScreen(
     clearHistory: suspend () -> Unit,
     onClose: () -> Unit,
 ) {
-    var section by remember { mutableStateOf(SettingsSection.Display) }
+    var section by remember(initialSection) { mutableStateOf(initialSection) }
     val displayMenuFocus = remember { FocusRequester() }
     val playbackMenuFocus = remember { FocusRequester() }
     val textMenuFocus = remember { FocusRequester() }
@@ -298,7 +310,7 @@ private fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val checkUpdate = rememberUpdateCheck(hint)
 
-    LaunchedEffect(Unit) { displayMenuFocus.requestFocus() }
+    LaunchedEffect(Unit) { sectionMenuFocus.requestFocus() }
 
     Box(Modifier.fillMaxSize().onTvMenuKey { sectionMenuFocus.requestFocus() }.tvBackdrop()) {
         Row(

@@ -803,4 +803,21 @@ object TvIcons {
             stroke("M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"),
         )
     }
+
+    val Blocks: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.Blocks",
+            stroke("M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"),
+            stroke("M15 2h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"),
+        )
+    }
+
+    val MoreHorizontal: ImageVector by lazy {
+        tvIcon(
+            "TvIcon.MoreHorizontal",
+            filled("M5 12m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0"),
+            filled("M12 12m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0"),
+            filled("M19 12m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0"),
+        )
+    }
 }
