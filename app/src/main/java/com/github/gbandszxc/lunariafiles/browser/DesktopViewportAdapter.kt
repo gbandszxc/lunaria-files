@@ -170,36 +170,72 @@ internal object DesktopViewportAdapter {
                     allowOverflow: ${spec.allowAutoFitOverflow}
                 };
                 $JS_VIEWPORT_CORE_HELPERS
+                function scheduleFitOverflow(delayMs) {
+                    if (window.__lunariaVpFitTimer) {
+                        clearTimeout(window.__lunariaVpFitTimer);
+                        window.__lunariaVpFitTimer = 0;
+                    }
+                    if (!delayMs) {
+                        fitOverflowIfNeeded();
+                    } else {
+                        window.__lunariaVpFitTimer = setTimeout(function() {
+                            window.__lunariaVpFitTimer = 0;
+                            fitOverflowIfNeeded();
+                        }, delayMs);
+                    }
+                }
                 window.__lunariaApplyDesktopViewport = function(checkOverflow) {
                     var cfg = window.__lunariaVpTarget;
                     if (!cfg || !isHtmlDoc() || isFs()) return;
                     if (checkOverflow) {
-                        fitOverflowIfNeeded();
+                        scheduleFitOverflow(0);
                     } else {
                         applyMeta(cfg.content);
                     }
                 };
                 applyMeta(window.__lunariaVpTarget.content);
                 if (typeof MutationObserver !== 'undefined' && document.documentElement) {
-                    var obs = new MutationObserver(function(mutations) {
-                        if (isFs()) return;
-                        for (var i = 0; i < mutations.length; i++) {
-                            var added = mutations[i].addedNodes;
-                            for (var k = 0; k < added.length; k++) {
-                                var n = added[k];
-                                if (!n || n.nodeType !== 1) continue;
-                                var tag = (n.tagName || '').toUpperCase();
-                                if (tag === 'HEAD' || tag === 'META' || (n.querySelector && n.querySelector('meta[name="viewport"]'))) {
-                                    var cfg = window.__lunariaVpTarget;
-                                    if (cfg) applyMeta(cfg.content);
-                                    return;
+                    var headObs = null;
+                    var docObs = null;
+                    var attachHeadObserver = function(headEl) {
+                        if (!headEl || headObs) return;
+                        headObs = new MutationObserver(function(mutations) {
+                            if (isFs()) return;
+                            for (var i = 0; i < mutations.length; i++) {
+                                var added = mutations[i].addedNodes;
+                                for (var k = 0; k < added.length; k++) {
+                                    var n = added[k];
+                                    if (!n || n.nodeType !== 1) continue;
+                                    if ((n.tagName || '').toUpperCase() === 'META' &&
+                                        (n.getAttribute('name') || '').toLowerCase() === 'viewport') {
+                                        var cfg = window.__lunariaVpTarget;
+                                        if (cfg) applyMeta(cfg.content);
+                                        return;
+                                    }
                                 }
                             }
-                        }
-                    });
-                    obs.observe(document.documentElement, { childList: true, subtree: true });
+                        });
+                        headObs.observe(headEl, { childList: true });
+                    };
+                    if (document.head) {
+                        attachHeadObserver(document.head);
+                    } else {
+                        docObs = new MutationObserver(function() {
+                            if (document.head) {
+                                try { docObs.disconnect(); } catch (_) {}
+                                docObs = null;
+                                var cfg = window.__lunariaVpTarget;
+                                if (cfg && !isFs()) applyMeta(cfg.content);
+                                attachHeadObserver(document.head);
+                            }
+                        });
+                        docObs.observe(document.documentElement, { childList: true });
+                    }
                     window.addEventListener('load', function() {
-                        setTimeout(function() { try { obs.disconnect(); } catch (_) {} }, 2500);
+                        setTimeout(function() {
+                            try { if (docObs) docObs.disconnect(); } catch (_) {}
+                            try { if (headObs) headObs.disconnect(); } catch (_) {}
+                        }, 2500);
                     }, { once: true });
                 }
                 document.addEventListener('DOMContentLoaded', function() {
@@ -207,8 +243,8 @@ internal object DesktopViewportAdapter {
                     if (cfg) applyMeta(cfg.content);
                 });
                 window.addEventListener('load', function() {
-                    fitOverflowIfNeeded();
-                    setTimeout(fitOverflowIfNeeded, 450);
+                    scheduleFitOverflow(0);
+                    scheduleFitOverflow(450);
                 });
             })();
         """.trimIndent()

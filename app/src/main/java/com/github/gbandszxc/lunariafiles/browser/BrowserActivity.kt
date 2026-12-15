@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEventType
@@ -138,6 +139,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -705,7 +707,7 @@ class BrowserActivity : ComponentActivity() {
 
                         val tabs by tabManager.tabs.collectAsState()
                         val activeTabId by tabManager.activeTabId.collectAsState()
-                        val activeWebView by tabManager.activeWebViewFlow.collectAsState()
+                        val stageState by tabManager.stageState.collectAsState()
                         val customFullscreenView by tabManager.customFullscreenView.collectAsState()
                         val sniffedCounts by extensionHooks.sniffedVideoCounts.collectAsState()
 
@@ -755,19 +757,25 @@ class BrowserActivity : ComponentActivity() {
                             activeTab.title,
                             activeTab.isHome,
                             companionSnapshot.connectedClients,
-                            cursorController.snappedTarget,
                         ) {
                             if (companionSnapshot.connectedClients > 0) {
-                                pushCompanionState()
-                                if (!activeTab.isHome && activeWebView != null) {
-                                    refreshCompanionEditableState(activeWebView)
+                                snapshotFlow { cursorController.snappedTarget }.collect {
+                                    pushCompanionState()
+                                    val view = tabManager.activeWebView
+                                    if (!activeTab.isHome && view != null) {
+                                        refreshCompanionEditableState(view)
+                                    }
                                 }
                             }
                         }
-                        LaunchedEffect(cursorController.pressed) {
-                            if (!cursorController.pressed && companionSnapshot.connectedClients > 0) {
-                                delay(140L)
-                                refreshCompanionEditableState(tabManager.activeWebView)
+                        LaunchedEffect(companionSnapshot.connectedClients) {
+                            if (companionSnapshot.connectedClients > 0) {
+                                snapshotFlow { cursorController.pressed }.collect { isPressed ->
+                                    if (!isPressed) {
+                                        delay(140L)
+                                        refreshCompanionEditableState(tabManager.activeWebView)
+                                    }
+                                }
                             }
                         }
                         LaunchedEffect(blockedPopupNotice, controlsVisible) {
@@ -822,7 +830,6 @@ class BrowserActivity : ComponentActivity() {
                             isVideoFullscreen,
                             fullscreenInputMode,
                             fullscreenCursorAwake,
-                            cursorController.isMoving,
                             fullscreenQuickBarVisible,
                             hasModalDialog,
                             fullscreenCursorActivityTick,
@@ -830,17 +837,20 @@ class BrowserActivity : ComponentActivity() {
                             if (isVideoFullscreen &&
                                 fullscreenInputMode == FullscreenInputMode.Cursor &&
                                 fullscreenCursorAwake &&
-                                !cursorController.isMoving &&
                                 !fullscreenQuickBarVisible &&
                                 !hasModalDialog
                             ) {
-                                delay(FULLSCREEN_CURSOR_IDLE_HIDE_MS)
-                                sleepFullscreenCursor()
-                                cursorController.clearTarget()
-                                cursorController.dismissHover(
-                                    targetView = tabManager.customFullscreenView.value,
-                                    webView = tabManager.activeWebView,
-                                )
+                                snapshotFlow { cursorController.isMoving }.collectLatest { moving ->
+                                    if (!moving) {
+                                        delay(FULLSCREEN_CURSOR_IDLE_HIDE_MS)
+                                        sleepFullscreenCursor()
+                                        cursorController.clearTarget()
+                                        cursorController.dismissHover(
+                                            targetView = tabManager.customFullscreenView.value,
+                                            webView = tabManager.activeWebView,
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -891,9 +901,10 @@ class BrowserActivity : ComponentActivity() {
                                     .fillMaxSize()
                                     .displayCutoutPadding(),
                             ) {
-                            // 底层硬件加速 WebView 舞台
+                            // 底层硬件加速 WebView 舞台（含新页面上屏前的 Paint-Holding 过渡垫层）
                             WebViewStage(
-                                activeWebView = activeWebView,
+                                activeWebView = stageState.activeWebView,
+                                holdoverWebView = stageState.holdoverWebView,
                                 blockFocus = blockWebViewFocus,
                                 visible = !isVideoFullscreen,
                                 modifier = Modifier.fillMaxSize(),
@@ -909,13 +920,14 @@ class BrowserActivity : ComponentActivity() {
                                     .zIndex(if (isVideoFullscreen) 20f else -1f),
                             )
 
-                            // 主页模式（覆盖在空舞台上方，不渲染 WebView）
-                            if (activeTab.isHome && !isVideoFullscreen) {
+                            // 主页模式（或在首页打开首个网页上屏前的短暂垫层）
+                            if ((activeTab.isHome || stageState.holdoverHomePage) && !isVideoFullscreen) {
                                 BrowserHomePage(
                                     bookmarks = bookmarks,
                                     history = history,
                                     searchEngine = pluginOptions.searchEngine,
                                     controlsVisible = controlsVisible,
+                                    interactive = activeTab.isHome,
                                     onNavigate = { targetUrl ->
                                         tabManager.openUrl(targetUrl, newTab = false)
                                         controlsVisible = false
@@ -936,13 +948,14 @@ class BrowserActivity : ComponentActivity() {
                                     onOpenTools = { toolsDialogOpen = true },
                                     onOpenBookmarksManager = { extensionHooks.onOpenBookmarksManager() },
                                     onOpenHistoryManager = { extensionHooks.onOpenHistoryManager() },
+                                    modifier = Modifier.zIndex(if (activeTab.isHome) 4f else 3f),
                                 )
                             }
 
-                            // 顶部 2dp 网页加载进度条
+                            // 顶部 2dp 网页加载进度条（独立订阅进度流，避免加载期间整棵根视图重组）
                             TopLoadingProgressBar(
-                                visible = !activeTab.isHome && activeTab.isLoading && !isVideoFullscreen,
-                                progress = activeTab.progress,
+                                enabled = !activeTab.isHome && !isVideoFullscreen,
+                                progressFlow = tabManager.activeProgress,
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
                                     .zIndex(8f),
@@ -1009,7 +1022,7 @@ class BrowserActivity : ComponentActivity() {
                             }
 
                             // 阶段 2 光标/辅助交互插槽（置于全屏视频宿主之后与 zIndex(24f)，保证光标始终位于视频之上）
-                            if (!activeTab.isHome) {
+                            if (!activeTab.isHome && !stageState.holdoverHomePage) {
                                 val cursorInputActive = if (isVideoFullscreen) {
                                     fullscreenInputMode == FullscreenInputMode.Cursor &&
                                         !fullscreenQuickBarVisible &&
@@ -2143,6 +2156,7 @@ class BrowserActivity : ComponentActivity() {
 @Composable
 private fun WebViewStage(
     activeWebView: WebView?,
+    holdoverWebView: WebView?,
     blockFocus: Boolean,
     visible: Boolean = true,
     modifier: Modifier = Modifier,
@@ -2163,17 +2177,25 @@ private fun WebViewStage(
                 ViewGroup.FOCUS_AFTER_DESCENDANTS
             }
 
-            if (activeWebView == null) {
+            val effectiveHoldover = holdoverWebView?.takeIf { it !== activeWebView }
+            if (activeWebView == null && effectiveHoldover == null) {
                 if (container.childCount > 0) container.removeAllViews()
                 return@AndroidView
             }
 
-            val currentChild = if (container.childCount == 1) container.getChildAt(0) else null
-            if (currentChild !== activeWebView) {
-                container.removeAllViews()
+            for (i in container.childCount - 1 downTo 0) {
+                val child = container.getChildAt(i)
+                if (child !== activeWebView && child !== effectiveHoldover) {
+                    container.removeViewAt(i)
+                }
+            }
+
+            if (activeWebView != null && activeWebView.parent !== container) {
                 (activeWebView.parent as? ViewGroup)?.removeView(activeWebView)
+                val insertIndex = if (effectiveHoldover != null && effectiveHoldover.parent === container) 0 else -1
                 container.addView(
                     activeWebView,
+                    insertIndex,
                     FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -2181,15 +2203,35 @@ private fun WebViewStage(
                 )
             }
 
-            val targetVisibility = if (visible) View.VISIBLE else View.INVISIBLE
-            if (activeWebView.visibility != targetVisibility) {
-                activeWebView.visibility = targetVisibility
+            if (effectiveHoldover != null) {
+                if (effectiveHoldover.parent !== container) {
+                    (effectiveHoldover.parent as? ViewGroup)?.removeView(effectiveHoldover)
+                    container.addView(
+                        effectiveHoldover,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        ),
+                    )
+                } else if (activeWebView != null && container.getChildAt(container.childCount - 1) !== effectiveHoldover) {
+                    effectiveHoldover.bringToFront()
+                }
             }
 
-            if (blockFocus) {
-                activeWebView.clearFocus()
-            } else if (!activeWebView.hasFocus()) {
-                activeWebView.requestFocus()
+            val targetVisibility = if (visible) View.VISIBLE else View.INVISIBLE
+            if (activeWebView != null && activeWebView.visibility != targetVisibility) {
+                activeWebView.visibility = targetVisibility
+            }
+            if (effectiveHoldover != null && effectiveHoldover.visibility != targetVisibility) {
+                effectiveHoldover.visibility = targetVisibility
+            }
+
+            if (activeWebView != null) {
+                if (blockFocus) {
+                    activeWebView.clearFocus()
+                } else if (!activeWebView.hasFocus()) {
+                    activeWebView.requestFocus()
+                }
             }
         },
         modifier = modifier,
@@ -2198,13 +2240,15 @@ private fun WebViewStage(
 
 @Composable
 private fun TopLoadingProgressBar(
-    visible: Boolean,
-    progress: Int,
+    enabled: Boolean,
+    progressFlow: StateFlow<BrowserProgressState>,
     modifier: Modifier = Modifier,
 ) {
+    val progressState by progressFlow.collectAsState()
+    val visible = enabled && progressState.isLoading
     val motionEnabled = LocalTvMotionEnabled.current
     val animatedFraction by animateFloatAsState(
-        targetValue = (progress / 100f).coerceIn(0.05f, 1f),
+        targetValue = (progressState.progress / 100f).coerceIn(0.05f, 1f),
         animationSpec = TvMotion.colorSpec(motionEnabled, durationMs = 160),
         label = "browser-load-progress",
     )

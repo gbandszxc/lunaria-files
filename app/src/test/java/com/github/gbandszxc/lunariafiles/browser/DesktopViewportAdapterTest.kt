@@ -124,6 +124,8 @@ class DesktopViewportAdapterTest {
         assertTrue(docStart.contains("fullscreenElement"))
         assertTrue(docStart.contains("document.contentType"))
         assertTrue(docStart.contains("width=1280, initial-scale=0.75"))
+        assertFalse(docStart.contains("subtree: true"))
+        assertTrue(docStart.contains("attachHeadObserver"))
         assertTrue(runtime.contains("window.top !== window.self"))
         assertTrue(runtime.contains("fullscreenElement"))
         assertTrue(runtime.contains("document.contentType"))

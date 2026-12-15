@@ -1,13 +1,19 @@
 package com.github.gbandszxc.lunariafiles.browser
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.os.Message
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -22,7 +28,6 @@ import android.webkit.WebViewClient
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -30,13 +35,32 @@ import com.github.gbandszxc.lunariafiles.browser.media.WebVideoSniffer
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavMode
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserPluginOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserUserAgent
-import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+
+/**
+ * 浏览器当前活跃标签的高频加载进度状态，与标签列表快照隔离以避免加载期整页重组。
+ */
+@Immutable
+data class BrowserProgressState(
+    val isLoading: Boolean = false,
+    val progress: Int = 0,
+)
+
+/**
+ * 浏览器渲染舞台状态：
+ * 在新标签或新页面首次上屏前保留旧标签 WebView 或主页作为过渡垫层（Paint-Holding），
+ * 消除切页时暴露底色造成的紫色闪屏。
+ */
+data class WebViewStageState(
+    val activeWebView: WebView? = null,
+    val holdoverWebView: WebView? = null,
+    val holdoverHomePage: Boolean = false,
+)
 
 /**
  * 浏览器单标签页不可变 UI 状态与站点/标签级运行时覆盖配置。
@@ -115,10 +139,18 @@ class BrowserTabManager(
     private val _activeTabId = MutableStateFlow(initialHomeTab.id)
     val activeTabId: StateFlow<String> = _activeTabId.asStateFlow()
 
+    private enum class PopupPromoteResult { Defer, Promoted, Blocked }
+
     private val _activeWebView = MutableStateFlow<WebView?>(null)
     val activeWebViewFlow: StateFlow<WebView?> = _activeWebView.asStateFlow()
     val activeWebView: WebView?
         get() = _activeWebView.value
+
+    private val _stageState = MutableStateFlow(WebViewStageState())
+    val stageState: StateFlow<WebViewStageState> = _stageState.asStateFlow()
+
+    private val _activeProgress = MutableStateFlow(BrowserProgressState())
+    val activeProgress: StateFlow<BrowserProgressState> = _activeProgress.asStateFlow()
 
     private val _customFullscreenView = MutableStateFlow<View?>(null)
     val customFullscreenView: StateFlow<View?> = _customFullscreenView.asStateFlow()
@@ -129,10 +161,21 @@ class BrowserTabManager(
     /** 按最近使用顺序保存活跃 WebView；头部是最久未使用的可淘汰实例。 */
     private val liveWebViews = LinkedHashMap<String, WebView>(4, 0.75f, false)
     private val localHtmlFlags = mutableMapOf<String, Boolean>()
+    private val committedTabIds = mutableSetOf<String>()
     private val desktopViewportScripts = mutableMapOf<String, ScriptHandler>()
     private val appliedDesktopSpecs = mutableMapOf<String, DesktopViewportSpec>()
+    private val pendingPopupWebViews = LinkedHashMap<WebView, Runnable>()
     private val systemDefaultUserAgent: String by lazy {
         runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pixelCopyThread: HandlerThread? = null
+    private var pixelCopyHandler: Handler? = null
+    private var pendingHoldoverTabId: String? = null
+    private var pendingHoldoverWebView: WebView? = null
+    private val stageTransitionTimeoutRunnable = Runnable {
+        completeStageTransition(expectedTabId = null)
     }
 
     private var defaultUserAgent: BrowserUserAgent = BrowserUserAgent.Desktop
@@ -144,12 +187,18 @@ class BrowserTabManager(
     /** 新建并切换到主页标签。 */
     fun openHomeTab(): String {
         if (_customFullscreenView.value != null) exitCustomFullscreen()
+        clearPendingHoldover()
         val currentId = _activeTabId.value
+        val currentView = _activeWebView.value
+        if (currentView != null) captureThumbnailAsync(currentId, currentView)
         pauseAndSnapshot(currentId)
         val homeTab = createHomeTabState()
         _tabs.update { it + homeTab }
         _activeTabId.value = homeTab.id
+        _activeProgress.value = BrowserProgressState()
         _activeWebView.value = null
+        _stageState.value = WebViewStageState()
+        updateRendererPriorities(homeTab.id)
         return homeTab.id
     }
 
@@ -175,6 +224,7 @@ class BrowserTabManager(
 
         if (!newTab) {
             val current = currentActiveTab()
+            val previousWasHome = current.isHome
             val updated = current.copy(
                 url = normalizedUrl,
                 title = resolvedTitle,
@@ -191,6 +241,9 @@ class BrowserTabManager(
                 thumbnail = null,
             )
             updateTab(current.id) { updated }
+            syncActiveProgressFromTab(updated)
+            committedTabIds.remove(current.id)
+
             val existingView = liveWebViews[current.id]
             val localAccessChanged = localHtmlFlags[current.id] != isLocalHtml
             val targetView = if (existingView != null && !localAccessChanged) {
@@ -205,14 +258,30 @@ class BrowserTabManager(
                 }
                 ensureWebViewForTab(updated, loadInitialUrl = false)
             }
-            _activeWebView.value = targetView
+            if (previousWasHome) {
+                beginStageTransition(
+                    newTabId = current.id,
+                    newWebView = targetView,
+                    previousWebView = null,
+                    previousTabId = null,
+                    previousWasHome = true,
+                )
+            } else {
+                clearPendingHoldover()
+                _activeWebView.value = targetView
+                _stageState.value = WebViewStageState(activeWebView = targetView)
+            }
+            updateRendererPriorities(current.id)
             targetView.onResume()
             targetView.loadUrl(normalizedUrl)
             return current.id
         }
 
-        val currentId = _activeTabId.value
-        pauseAndSnapshot(currentId)
+        val previousTab = currentActiveTab()
+        val previousWebView = _activeWebView.value
+        if (previousWebView != null && !previousTab.isHome) {
+            captureThumbnailAsync(previousTab.id, previousWebView)
+        }
         val created = BrowserTabState(
             id = UUID.randomUUID().toString(),
             url = normalizedUrl,
@@ -229,8 +298,20 @@ class BrowserTabManager(
         )
         _tabs.update { it + created }
         _activeTabId.value = created.id
-        val webView = ensureWebViewForTab(created, loadInitialUrl = true)
-        _activeWebView.value = webView
+        syncActiveProgressFromTab(created)
+        val webView = ensureWebViewForTab(
+            tab = created,
+            loadInitialUrl = true,
+            preserveTabId = previousTab.id,
+        )
+        beginStageTransition(
+            newTabId = created.id,
+            newWebView = webView,
+            previousWebView = previousWebView,
+            previousTabId = previousTab.id,
+            previousWasHome = previousTab.isHome,
+        )
+        updateRendererPriorities(created.id)
         return created.id
     }
 
@@ -239,17 +320,59 @@ class BrowserTabManager(
         if (_customFullscreenView.value != null) exitCustomFullscreen()
         val target = _tabs.value.firstOrNull { it.id == id } ?: return
         val currentId = _activeTabId.value
-        if (currentId != id) {
-            pauseAndSnapshot(currentId)
-            _activeTabId.value = id
-        }
-        if (target.isHome) {
-            _activeWebView.value = null
+        if (currentId == id) {
+            if (!target.isHome) {
+                val webView = ensureWebViewForTab(target, loadInitialUrl = true)
+                webView.onResume()
+                _activeWebView.value = webView
+                if (_stageState.value.activeWebView !== webView && _stageState.value.holdoverWebView == null) {
+                    _stageState.value = WebViewStageState(activeWebView = webView)
+                }
+            }
             return
         }
-        val webView = ensureWebViewForTab(target, loadInitialUrl = true)
+
+        val previousTab = currentActiveTab()
+        val previousWebView = _activeWebView.value
+        if (previousWebView != null && !previousTab.isHome) {
+            captureThumbnailAsync(previousTab.id, previousWebView)
+        }
+        _activeTabId.value = id
+        syncActiveProgressFromTab(target)
+
+        if (target.isHome) {
+            clearPendingHoldover()
+            pauseAndSnapshot(previousTab.id)
+            _activeWebView.value = null
+            _stageState.value = WebViewStageState()
+            updateRendererPriorities(id)
+            return
+        }
+
+        val alreadyCommitted = liveWebViews[target.id] != null && target.id in committedTabIds
+        val webView = ensureWebViewForTab(
+            tab = target,
+            loadInitialUrl = true,
+            preserveTabId = if (alreadyCommitted) null else previousTab.id,
+        )
         webView.onResume()
-        _activeWebView.value = webView
+        if (alreadyCommitted) {
+            clearPendingHoldover()
+            if (previousWebView != null && previousWebView !== webView) {
+                pauseAndSnapshot(previousTab.id)
+            }
+            _activeWebView.value = webView
+            _stageState.value = WebViewStageState(activeWebView = webView)
+        } else {
+            beginStageTransition(
+                newTabId = target.id,
+                newWebView = webView,
+                previousWebView = previousWebView,
+                previousTabId = previousTab.id,
+                previousWasHome = previousTab.isHome,
+            )
+        }
+        updateRendererPriorities(id)
     }
 
     /** 关闭指定标签并销毁其关联 WebView；若为最后一个标签则退回全新主页标签。 */
@@ -261,6 +384,12 @@ class BrowserTabManager(
         val removedIndex = currentTabs.indexOfFirst { it.id == id }
         if (removedIndex < 0) return
 
+        val wasActive = _activeTabId.value == id
+        if (pendingHoldoverTabId == id || wasActive) {
+            clearPendingHoldover()
+        }
+
+        committedTabIds.remove(id)
         liveWebViews.remove(id)?.let(::destroyWebView)
         localHtmlFlags.remove(id)
         clearDesktopViewportState(id)
@@ -270,21 +399,27 @@ class BrowserTabManager(
             val freshHome = createHomeTabState()
             _tabs.value = listOf(freshHome)
             _activeTabId.value = freshHome.id
+            _activeProgress.value = BrowserProgressState()
             _activeWebView.value = null
+            _stageState.value = WebViewStageState()
             return
         }
 
         _tabs.value = remaining
-        if (_activeTabId.value == id) {
+        if (wasActive) {
             val fallback = remaining[removedIndex.coerceAtMost(remaining.lastIndex)]
             _activeTabId.value = fallback.id
+            syncActiveProgressFromTab(fallback)
             if (fallback.isHome) {
                 _activeWebView.value = null
+                _stageState.value = WebViewStageState()
             } else {
                 val webView = ensureWebViewForTab(fallback, loadInitialUrl = true)
                 webView.onResume()
                 _activeWebView.value = webView
+                _stageState.value = WebViewStageState(activeWebView = webView)
             }
+            updateRendererPriorities(fallback.id)
         }
     }
 
@@ -320,7 +455,9 @@ class BrowserTabManager(
     /** 将当前标签重置为主页，清理其 WebView 后退栈。 */
     fun goHome() {
         if (_customFullscreenView.value != null) exitCustomFullscreen()
+        clearPendingHoldover()
         val current = currentActiveTab()
+        committedTabIds.remove(current.id)
         liveWebViews.remove(current.id)?.let(::destroyWebView)
         localHtmlFlags.remove(current.id)
         clearDesktopViewportState(current.id)
@@ -341,12 +478,16 @@ class BrowserTabManager(
                 thumbnail = null,
             )
         }
+        _activeProgress.value = BrowserProgressState()
         _activeWebView.value = null
+        _stageState.value = WebViewStageState()
     }
 
     fun reload() {
         val active = currentActiveTab()
         if (!active.isHome) {
+            committedTabIds.remove(active.id)
+            syncActiveProgressIfCurrent(active.id, isLoading = true, progress = 10)
             _activeWebView.value?.reload()
         }
     }
@@ -355,6 +496,7 @@ class BrowserTabManager(
         val active = currentActiveTab()
         _activeWebView.value?.stopLoading()
         updateTab(active.id) { it.copy(isLoading = false) }
+        syncActiveProgressIfCurrent(active.id, isLoading = false, progress = 100)
     }
 
     fun goBack() {
@@ -367,12 +509,11 @@ class BrowserTabManager(
         if (view.canGoForward()) view.goForward()
     }
 
-    /** 在打开控制台前刷新当前活跃标签预览图，保证胶卷卡片显示实时截图。 */
+    /** 在打开控制台前异步刷新当前活跃标签预览图，避免主线程软件绘制阻塞 UI。 */
     fun updateActiveTabThumbnail() {
         val activeId = _activeTabId.value
         val webView = liveWebViews[activeId] ?: return
-        val thumb = captureThumbnail(webView) ?: return
-        updateTab(activeId) { it.copy(thumbnail = thumb) }
+        captureThumbnailAsync(activeId, webView)
     }
 
     /** 更新标签级覆盖配置（如 UA、缩放、导航模式或广告拦截）。 */
@@ -444,6 +585,7 @@ class BrowserTabManager(
     }
 
     fun onActivityPause() {
+        clearPendingHoldover()
         _activeWebView.value?.let {
             it.onPause()
             it.pauseTimers()
@@ -470,20 +612,39 @@ class BrowserTabManager(
     /** 销毁所有 WebView 实例，在 Activity 销毁时调用。 */
     fun destroyAll() {
         exitCustomFullscreen()
+        clearPendingHoldover()
+        pendingPopupWebViews.entries.toList().forEach { (popupView, timeoutRunnable) ->
+            mainHandler.removeCallbacks(timeoutRunnable)
+            destroyWebView(popupView)
+        }
+        pendingPopupWebViews.clear()
         desktopViewportScripts.values.forEach { runCatching { it.remove() } }
         desktopViewportScripts.clear()
         appliedDesktopSpecs.clear()
+        committedTabIds.clear()
         liveWebViews.values.toList().forEach(::destroyWebView)
         liveWebViews.clear()
         localHtmlFlags.clear()
+        _activeProgress.value = BrowserProgressState()
         _activeWebView.value = null
+        _stageState.value = WebViewStageState()
+        pixelCopyThread?.quitSafely()
+        pixelCopyThread = null
+        pixelCopyHandler = null
     }
 
-    /** 按规格创建硬件加速 WebView 并写入完整安全/渲染参数。 */
+    /** 按规格创建默认硬件渲染节点 WebView 并写入完整安全/渲染参数。 */
     @SuppressLint("SetJavaScriptEnabled")
     fun createWebViewForTab(tab: BrowserTabState): WebView {
-        val webView = WebView(context)
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        val webView = configureWebViewInstance(WebView(context), tab)
+        installWebViewClients(webView = webView, tabId = tab.id, popupPromotion = null)
+        return webView
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebViewInstance(webView: WebView, tab: BrowserTabState): WebView {
+        // 保持默认的 View.LAYER_TYPE_NONE：Window 已开启硬件加速，WebView 直接通过 GPU RenderNode 合成，
+        // 避免 LAYER_TYPE_HARDWARE 额外分配全屏离屏 FBO 纹理导致的掉帧与显存开销。
         webView.isFocusable = true
         webView.isFocusableInTouchMode = true
         webView.overScrollMode = View.OVER_SCROLL_NEVER
@@ -526,13 +687,28 @@ class BrowserTabManager(
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
         }
+        return webView
+    }
 
-        val tabId = tab.id
+    private fun installWebViewClients(
+        webView: WebView,
+        tabId: String,
+        popupPromotion: ((String?) -> PopupPromoteResult)?,
+    ) {
+        var promoted = popupPromotion == null
+
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 callbacks.shouldInterceptRequest(tabId, view, request)
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.isForMainFrame && popupPromotion != null && !promoted) {
+                    when (popupPromotion(request.url?.toString())) {
+                        PopupPromoteResult.Promoted -> promoted = true
+                        PopupPromoteResult.Defer -> return false
+                        PopupPromoteResult.Blocked -> return true
+                    }
+                }
                 if (callbacks.shouldOverrideUrlLoading(tabId, request)) return true
                 val scheme = request.url.scheme?.lowercase(Locale.ROOT).orEmpty()
                 val allowed = scheme in ALLOWED_WEB_SCHEMES ||
@@ -547,6 +723,16 @@ class BrowserTabManager(
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (popupPromotion != null && !promoted) {
+                    when (popupPromotion(url)) {
+                        PopupPromoteResult.Promoted -> promoted = true
+                        PopupPromoteResult.Defer -> return
+                        PopupPromoteResult.Blocked -> {
+                            view?.stopLoading()
+                            return
+                        }
+                    }
+                }
                 val resolvedUrl = url.orEmpty()
                 updateTab(tabId) { current ->
                     current.copy(
@@ -558,10 +744,12 @@ class BrowserTabManager(
                         canGoForward = view?.canGoForward() ?: current.canGoForward,
                     )
                 }
+                syncActiveProgressIfCurrent(tabId, isLoading = true, progress = 10)
                 if (resolvedUrl.isNotBlank()) callbacks.onPageStarted(tabId, resolvedUrl)
             }
 
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                if (!promoted) return
                 val resolvedUrl = url.orEmpty()
                 updateTab(tabId) { current ->
                     current.copy(
@@ -573,12 +761,28 @@ class BrowserTabManager(
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
-                if (view != null) {
+                if (!promoted) return
+                val cleanUrl = url?.trim().orEmpty()
+                if (cleanUrl != "about:blank") {
+                    committedTabIds.add(tabId)
+                    if (tabId == _activeTabId.value) {
+                        completeStageTransition(expectedTabId = tabId)
+                    }
+                }
+                if (view != null && !desktopViewportScripts.containsKey(tabId)) {
                     applyDesktopViewportRuntime(tabId, view, checkOverflow = false)
                 }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (!promoted) return
+                val cleanUrl = url?.trim().orEmpty()
+                if (cleanUrl != "about:blank") {
+                    committedTabIds.add(tabId)
+                    if (tabId == _activeTabId.value) {
+                        completeStageTransition(expectedTabId = tabId)
+                    }
+                }
                 val pageTitle = view?.title?.takeIf { it.isNotBlank() }
                 val resolvedUrl = url.orEmpty()
                 updateTab(tabId) { current ->
@@ -591,7 +795,8 @@ class BrowserTabManager(
                         canGoForward = view?.canGoForward() ?: current.canGoForward,
                     )
                 }
-                if (view != null) {
+                syncActiveProgressIfCurrent(tabId, isLoading = false, progress = 100)
+                if (view != null && !desktopViewportScripts.containsKey(tabId)) {
                     applyDesktopViewportRuntime(tabId, view, checkOverflow = true)
                     view.postDelayed(
                         {
@@ -611,9 +816,14 @@ class BrowserTabManager(
                 error: WebResourceError?,
             ) {
                 if (request?.isForMainFrame == true) {
+                    if (!promoted) return
+                    if (tabId == _activeTabId.value) {
+                        completeStageTransition(expectedTabId = tabId)
+                    }
                     updateTab(tabId) { current ->
                         current.copy(isLoading = false, progress = 100)
                     }
+                    syncActiveProgressIfCurrent(tabId, isLoading = false, progress = 100)
                     callbacks.onMainFrameError(
                         tabId = tabId,
                         description = error?.description?.toString().orEmpty(),
@@ -627,8 +837,12 @@ class BrowserTabManager(
                 errorResponse: WebResourceResponse?,
             ) {
                 if (request?.isForMainFrame == true) {
+                    if (!promoted) return
                     val status = errorResponse?.statusCode ?: 0
                     if (status >= 400) {
+                        if (tabId == _activeTabId.value) {
+                            completeStageTransition(expectedTabId = tabId)
+                        }
                         callbacks.onMainFrameError(
                             tabId = tabId,
                             description = "HTTP $status ${errorResponse?.reasonPhrase.orEmpty()}".trim(),
@@ -640,18 +854,35 @@ class BrowserTabManager(
 
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                updateTab(tabId) { current ->
-                    current.copy(
-                        progress = newProgress.coerceIn(0, 100),
-                        isLoading = newProgress in 1..99,
-                        canGoBack = view?.canGoBack() ?: current.canGoBack,
-                        canGoForward = view?.canGoForward() ?: current.canGoForward,
+                if (!promoted) return
+                val clamped = newProgress.coerceIn(0, 100)
+                val loading = clamped in 1..99
+                if (tabId == _activeTabId.value) {
+                    _activeProgress.value = BrowserProgressState(isLoading = loading, progress = clamped)
+                }
+                val back = view?.canGoBack()
+                val forward = view?.canGoForward()
+                val currentTab = _tabs.value.firstOrNull { it.id == tabId }
+                if (currentTab != null && (
+                        currentTab.isLoading != loading ||
+                            (back != null && currentTab.canGoBack != back) ||
+                            (forward != null && currentTab.canGoForward != forward)
                     )
+                ) {
+                    updateTab(tabId) { current ->
+                        current.copy(
+                            progress = clamped,
+                            isLoading = loading,
+                            canGoBack = back ?: current.canGoBack,
+                            canGoForward = forward ?: current.canGoForward,
+                        )
+                    }
                 }
                 callbacks.onProgressChanged(tabId, newProgress)
             }
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
+                if (!promoted) return
                 val clean = title?.trim().orEmpty()
                 if (clean.isNotEmpty()) {
                     updateTab(tabId) { it.copy(title = clean) }
@@ -675,36 +906,8 @@ class BrowserTabManager(
                     return false
                 }
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                val probe = WebView(context)
-                var handled = false
-                fun dispatchPopup(popupUrl: String?) {
-                    if (handled) return
-                    val clean = popupUrl?.trim().orEmpty()
-                    if (clean.isBlank() || clean == "about:blank") return
-                    handled = true
-                    if (callbacks.onCreateWindow(tabId, clean, isUserGesture)) {
-                        openUrl(clean, newTab = true)
-                    }
-                    probe.post { destroyWebView(probe) }
-                }
-                probe.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        dispatchPopup(request.url.toString())
-                        return true
-                    }
-
-                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                        dispatchPopup(url)
-                    }
-
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        if (!handled) {
-                            handled = true
-                            probe.post { destroyWebView(probe) }
-                        }
-                    }
-                }
-                transport.webView = probe
+                val popupWebView = createPopupWebView(sourceTabId = tabId, isUserGesture = isUserGesture)
+                transport.webView = popupWebView
                 resultMsg.sendToTarget()
                 return true
             }
@@ -732,10 +935,109 @@ class BrowserTabManager(
         webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
             callbacks.onDownloadStart(url, userAgent, contentDisposition, mimetype, contentLength)
         }
-        return webView
     }
 
-    private fun ensureWebViewForTab(tab: BrowserTabState, loadInitialUrl: Boolean): WebView {
+    private fun createPopupWebView(
+        sourceTabId: String,
+        isUserGesture: Boolean,
+    ): WebView {
+        val popupId = UUID.randomUUID().toString()
+        val sourceTab = _tabs.value.firstOrNull { it.id == sourceTabId }
+        val placeholderTab = BrowserTabState(
+            id = popupId,
+            url = "",
+            title = "",
+            isHome = false,
+            progress = 5,
+            isLoading = true,
+            canGoBack = false,
+            canGoForward = false,
+            navModeOverride = sourceTab?.navModeOverride,
+            userAgentOverride = sourceTab?.userAgentOverride,
+            zoomPercentOverride = sourceTab?.zoomPercentOverride,
+            adBlockOverride = sourceTab?.adBlockOverride,
+        )
+        val popupWebView = configureWebViewInstance(WebView(context), placeholderTab)
+        var promoted = false
+        var cancelled = false
+
+        val timeoutRunnable = Runnable {
+            if (!promoted && !cancelled) {
+                cancelled = true
+                pendingPopupWebViews.remove(popupWebView)
+                destroyWebView(popupWebView)
+            }
+        }
+        pendingPopupWebViews[popupWebView] = timeoutRunnable
+        mainHandler.postDelayed(timeoutRunnable, POPUP_ORPHAN_TIMEOUT_MS)
+
+        fun abortPopup() {
+            if (!cancelled) {
+                cancelled = true
+                pendingPopupWebViews.remove(popupWebView)?.let(mainHandler::removeCallbacks)
+                popupWebView.post { destroyWebView(popupWebView) }
+            }
+        }
+
+        installWebViewClients(popupWebView, popupId) { rawUrl ->
+            if (cancelled) return@installWebViewClients PopupPromoteResult.Blocked
+            if (promoted) return@installWebViewClients PopupPromoteResult.Promoted
+            val clean = rawUrl?.trim().orEmpty()
+            if (clean.isBlank() || clean == "about:blank") {
+                return@installWebViewClients PopupPromoteResult.Defer
+            }
+            val scheme = runCatching { Uri.parse(clean).scheme?.lowercase(Locale.ROOT).orEmpty() }.getOrDefault("")
+            if (scheme !in ALLOWED_WEB_SCHEMES) {
+                callbacks.onExternalSchemeBlocked(clean)
+                abortPopup()
+                return@installWebViewClients PopupPromoteResult.Blocked
+            }
+            if (!callbacks.onCreateWindow(sourceTabId, clean, isUserGesture)) {
+                abortPopup()
+                return@installWebViewClients PopupPromoteResult.Blocked
+            }
+
+            // 直接复用当前已绑定 WebViewTransport 的实例晋升为正式新标签，避免创建双 WebView 导致的加载卡顿与紫色闪屏。
+            promoted = true
+            pendingPopupWebViews.remove(popupWebView)?.let(mainHandler::removeCallbacks)
+
+            val previousTab = currentActiveTab()
+            val previousWebView = _activeWebView.value
+            if (previousWebView != null && !previousTab.isHome) {
+                captureThumbnailAsync(previousTab.id, previousWebView)
+            }
+
+            val created = placeholderTab.copy(
+                url = clean,
+                title = clean,
+                progress = 10,
+                isLoading = true,
+            )
+            evictExcessForIncomingTab(incomingTabId = popupId, preserveTabId = previousTab.id)
+            liveWebViews[popupId] = popupWebView
+            localHtmlFlags[popupId] = false
+            _tabs.update { it + created }
+            _activeTabId.value = popupId
+            syncActiveProgressFromTab(created)
+            applySettingsToWebView(popupWebView, created)
+            beginStageTransition(
+                newTabId = popupId,
+                newWebView = popupWebView,
+                previousWebView = previousWebView,
+                previousTabId = previousTab.id,
+                previousWasHome = previousTab.isHome,
+            )
+            updateRendererPriorities(popupId)
+            PopupPromoteResult.Promoted
+        }
+        return popupWebView
+    }
+
+    private fun ensureWebViewForTab(
+        tab: BrowserTabState,
+        loadInitialUrl: Boolean,
+        preserveTabId: String? = null,
+    ): WebView {
         val existing = liveWebViews[tab.id]
         if (existing != null) {
             touchLru(tab.id, existing)
@@ -743,22 +1045,7 @@ class BrowserTabManager(
             return existing
         }
 
-        while (liveWebViews.size >= maxLiveWebViews) {
-            val eldestId = liveWebViews.keys.firstOrNull { it != tab.id } ?: break
-            val eldestView = liveWebViews.remove(eldestId) ?: break
-            localHtmlFlags.remove(eldestId)
-            clearDesktopViewportState(eldestId)
-            val bundle = Bundle()
-            val thumb = captureThumbnail(eldestView)
-            val saved = runCatching { eldestView.saveState(bundle) != null }.getOrDefault(false)
-            updateTab(eldestId) { prev ->
-                prev.copy(
-                    savedBundle = if (saved) bundle else prev.savedBundle,
-                    thumbnail = thumb ?: prev.thumbnail,
-                )
-            }
-            destroyWebView(eldestView)
-        }
+        evictExcessForIncomingTab(incomingTabId = tab.id, preserveTabId = preserveTabId)
 
         val created = createWebViewForTab(tab)
         liveWebViews[tab.id] = created
@@ -775,17 +1062,195 @@ class BrowserTabManager(
         return created
     }
 
+    private fun evictExcessForIncomingTab(incomingTabId: String, preserveTabId: String?) {
+        while (liveWebViews.size >= maxLiveWebViews) {
+            val eldestId = liveWebViews.keys.firstOrNull { it != incomingTabId && it != preserveTabId } ?: break
+            evictLiveWebView(eldestId)
+        }
+    }
+
+    private fun evictExcessLiveWebViews(activeId: String) {
+        while (liveWebViews.size > maxLiveWebViews) {
+            val eldestId = liveWebViews.keys.firstOrNull { it != activeId } ?: break
+            evictLiveWebView(eldestId)
+        }
+    }
+
+    private fun evictLiveWebView(tabId: String) {
+        val eldestView = liveWebViews.remove(tabId) ?: return
+        localHtmlFlags.remove(tabId)
+        committedTabIds.remove(tabId)
+        clearDesktopViewportState(tabId)
+        val bundle = Bundle()
+        val saved = runCatching { eldestView.saveState(bundle) != null }.getOrDefault(false)
+        updateTab(tabId) { prev ->
+            prev.copy(savedBundle = if (saved) bundle else prev.savedBundle)
+        }
+        destroyWebView(eldestView)
+    }
+
+    private fun beginStageTransition(
+        newTabId: String,
+        newWebView: WebView,
+        previousWebView: WebView?,
+        previousTabId: String?,
+        previousWasHome: Boolean,
+    ) {
+        // 若上一轮过渡尚未完成，先立刻收尾并清理旧垫层，避免同时挂载超过 2 个 WebView。
+        if (pendingHoldoverWebView != null || _stageState.value.holdoverHomePage) {
+            clearPendingHoldover()
+        }
+        if (newTabId in committedTabIds) {
+            _activeWebView.value = newWebView
+            _stageState.value = WebViewStageState(activeWebView = newWebView)
+            return
+        }
+        val useWebHoldover = previousWebView != null && previousWebView !== newWebView
+        val useHomeHoldover = previousWasHome && !useWebHoldover
+        if (!useWebHoldover && !useHomeHoldover) {
+            _activeWebView.value = newWebView
+            _stageState.value = WebViewStageState(activeWebView = newWebView)
+            return
+        }
+        pendingHoldoverTabId = previousTabId
+        pendingHoldoverWebView = if (useWebHoldover) previousWebView else null
+        _activeWebView.value = newWebView
+        _stageState.value = WebViewStageState(
+            activeWebView = newWebView,
+            holdoverWebView = pendingHoldoverWebView,
+            holdoverHomePage = useHomeHoldover,
+        )
+        mainHandler.postDelayed(stageTransitionTimeoutRunnable, STAGE_TRANSITION_TIMEOUT_MS)
+    }
+
+    private fun completeStageTransition(expectedTabId: String?) {
+        if (expectedTabId != null && expectedTabId != _activeTabId.value) return
+        val retiredTabId = pendingHoldoverTabId
+        val retiredView = pendingHoldoverWebView
+        val hadHoldover = retiredView != null || _stageState.value.holdoverHomePage
+        mainHandler.removeCallbacks(stageTransitionTimeoutRunnable)
+        pendingHoldoverTabId = null
+        pendingHoldoverWebView = null
+        val currentActive = _activeWebView.value
+        if (hadHoldover || _stageState.value.activeWebView !== currentActive) {
+            _stageState.value = WebViewStageState(activeWebView = currentActive)
+        }
+        if (retiredTabId != null && retiredView != null && retiredTabId != _activeTabId.value && retiredView !== currentActive) {
+            if (liveWebViews[retiredTabId] === retiredView) {
+                val bundle = Bundle()
+                val saved = runCatching { retiredView.saveState(bundle) != null }.getOrDefault(false)
+                runCatching { retiredView.onPause() }
+                updateTab(retiredTabId) { prev ->
+                    prev.copy(savedBundle = if (saved) bundle else prev.savedBundle)
+                }
+            }
+            evictExcessLiveWebViews(activeId = _activeTabId.value)
+        }
+        updateRendererPriorities(_activeTabId.value)
+    }
+
+    private fun clearPendingHoldover() {
+        completeStageTransition(expectedTabId = null)
+    }
+
     private fun pauseAndSnapshot(tabId: String) {
         val view = liveWebViews[tabId] ?: return
         val bundle = Bundle()
-        val thumb = captureThumbnail(view)
         val saved = runCatching { view.saveState(bundle) != null }.getOrDefault(false)
         runCatching { view.onPause() }
         updateTab(tabId) { current ->
-            current.copy(
-                savedBundle = if (saved) bundle else current.savedBundle,
-                thumbnail = thumb ?: current.thumbnail,
+            current.copy(savedBundle = if (saved) bundle else current.savedBundle)
+        }
+    }
+
+    private fun syncActiveProgressFromTab(tab: BrowserTabState?) {
+        _activeProgress.value = if (tab == null || tab.isHome) {
+            BrowserProgressState()
+        } else {
+            BrowserProgressState(isLoading = tab.isLoading, progress = tab.progress)
+        }
+    }
+
+    private fun syncActiveProgressIfCurrent(tabId: String, isLoading: Boolean, progress: Int) {
+        if (tabId == _activeTabId.value) {
+            _activeProgress.value = BrowserProgressState(
+                isLoading = isLoading,
+                progress = progress.coerceIn(0, 100),
             )
+        }
+    }
+
+    private fun updateRendererPriorities(activeId: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        liveWebViews.forEach { (id, view) ->
+            runCatching {
+                val priority = if (id == activeId) {
+                    WebView.RENDERER_PRIORITY_IMPORTANT
+                } else {
+                    WebView.RENDERER_PRIORITY_BOUND
+                }
+                view.setRendererPriorityPolicy(priority, true)
+            }
+        }
+    }
+
+    private fun ensurePixelCopyHandler(): Handler {
+        pixelCopyHandler?.let { return it }
+        val thread = HandlerThread("lunaria-thumb-copy").apply {
+            isDaemon = true
+            start()
+        }
+        val handler = Handler(thread.looper)
+        pixelCopyThread = thread
+        pixelCopyHandler = handler
+        return handler
+    }
+
+    private fun captureThumbnailAsync(tabId: String, webView: WebView) {
+        val activity = context as? Activity ?: return
+        val window = activity.window ?: return
+        if (!webView.isAttachedToWindow || webView.windowVisibility != View.VISIBLE ||
+            webView.width <= 0 || webView.height <= 0
+        ) {
+            return
+        }
+        val decor = window.decorView
+        if (decor.width <= 0 || decor.height <= 0) return
+
+        val loc = IntArray(2)
+        webView.getLocationInWindow(loc)
+        val srcRect = Rect(loc[0], loc[1], loc[0] + webView.width, loc[1] + webView.height)
+        if (!srcRect.intersect(0, 0, decor.width, decor.height)) return
+        if (srcRect.width() <= 0 || srcRect.height() <= 0) return
+
+        val bitmap = Bitmap.createBitmap(THUMB_WIDTH, THUMB_HEIGHT, Bitmap.Config.ARGB_8888)
+        val handler = ensurePixelCopyHandler()
+        runCatching {
+            PixelCopy.request(
+                window,
+                srcRect,
+                bitmap,
+                { result ->
+                    if (result == PixelCopy.SUCCESS) {
+                        val thumb = bitmap.asImageBitmap()
+                        mainHandler.post {
+                            updateTab(tabId) { current ->
+                                if (current.isHome) {
+                                    bitmap.recycle()
+                                    current
+                                } else {
+                                    current.copy(thumbnail = thumb)
+                                }
+                            }
+                        }
+                    } else {
+                        bitmap.recycle()
+                    }
+                },
+                handler,
+            )
+        }.onFailure {
+            bitmap.recycle()
         }
     }
 
@@ -880,19 +1345,6 @@ class BrowserTabManager(
         BrowserUserAgent.Tv -> systemDefaultUserAgent
     }
 
-    private fun captureThumbnail(webView: WebView): ImageBitmap? = runCatching {
-        if (webView.width <= 0 || webView.height <= 0) return@runCatching null
-        val bitmap = Bitmap.createBitmap(THUMB_WIDTH, THUMB_HEIGHT, Bitmap.Config.RGB_565)
-        val canvas = Canvas(bitmap)
-        canvas.drawColor(TvColors.Background.toArgb())
-        val scaleX = THUMB_WIDTH.toFloat() / webView.width.toFloat()
-        val scaleY = THUMB_HEIGHT.toFloat() / webView.height.toFloat()
-        canvas.scale(scaleX, scaleY)
-        canvas.translate(-webView.scrollX.toFloat(), -webView.scrollY.toFloat())
-        webView.draw(canvas)
-        bitmap.asImageBitmap()
-    }.getOrNull()
-
     private fun destroyWebView(webView: WebView) {
         runCatching {
             (webView.parent as? ViewGroup)?.removeView(webView)
@@ -926,6 +1378,8 @@ class BrowserTabManager(
     companion object {
         private const val THUMB_WIDTH = 256
         private const val THUMB_HEIGHT = 144
+        private const val STAGE_TRANSITION_TIMEOUT_MS = 2_500L
+        private const val POPUP_ORPHAN_TIMEOUT_MS = 8_000L
         private const val DEFAULT_HOME_TITLE = "新标签页"
 
         private const val DESKTOP_USER_AGENT =

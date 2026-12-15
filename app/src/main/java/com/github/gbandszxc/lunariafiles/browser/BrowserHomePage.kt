@@ -95,6 +95,7 @@ fun BrowserHomePage(
     onOpenTools: () -> Unit,
     onOpenBookmarksManager: () -> Unit,
     onOpenHistoryManager: () -> Unit,
+    interactive: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -124,8 +125,8 @@ fun BrowserHomePage(
         else -> null
     }
 
-    LaunchedEffect(controlsVisible) {
-        if (!controlsVisible) {
+    LaunchedEffect(controlsVisible, interactive) {
+        if (interactive && !controlsVisible) {
             runCatching { inputFocus.requestFocus() }
         }
     }
