@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.github.gbandszxc.lunariafiles.browser.media.WebVideoSniffer
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavMode
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserPluginOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserUserAgent
@@ -121,6 +122,7 @@ class BrowserTabManager(
     val customFullscreenView: StateFlow<View?> = _customFullscreenView.asStateFlow()
 
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var fullscreenWebView: WebView? = null
 
     /** 按最近使用顺序保存活跃 WebView；头部是最久未使用的可淘汰实例。 */
     private val liveWebViews = LinkedHashMap<String, WebView>(4, 0.75f, false)
@@ -139,6 +141,7 @@ class BrowserTabManager(
 
     /** 新建并切换到主页标签。 */
     fun openHomeTab(): String {
+        if (_customFullscreenView.value != null) exitCustomFullscreen()
         val currentId = _activeTabId.value
         pauseAndSnapshot(currentId)
         val homeTab = createHomeTabState()
@@ -160,6 +163,7 @@ class BrowserTabManager(
         localFilePath: String? = null,
         localFileName: String? = null,
     ): String {
+        if (_customFullscreenView.value != null) exitCustomFullscreen()
         val normalizedUrl = url.trim()
         if (normalizedUrl.isBlank()) return openHomeTab()
 
@@ -230,6 +234,7 @@ class BrowserTabManager(
 
     /** 切换到指定标签，并在需要时重建或恢复其 WebView。 */
     fun selectTab(id: String) {
+        if (_customFullscreenView.value != null) exitCustomFullscreen()
         val target = _tabs.value.firstOrNull { it.id == id } ?: return
         val currentId = _activeTabId.value
         if (currentId != id) {
@@ -247,6 +252,9 @@ class BrowserTabManager(
 
     /** 关闭指定标签并销毁其关联 WebView；若为最后一个标签则退回全新主页标签。 */
     fun closeTab(id: String) {
+        if (_customFullscreenView.value != null && _activeTabId.value == id) {
+            exitCustomFullscreen()
+        }
         val currentTabs = _tabs.value
         val removedIndex = currentTabs.indexOfFirst { it.id == id }
         if (removedIndex < 0) return
@@ -309,6 +317,7 @@ class BrowserTabManager(
 
     /** 将当前标签重置为主页，清理其 WebView 后退栈。 */
     fun goHome() {
+        if (_customFullscreenView.value != null) exitCustomFullscreen()
         val current = currentActiveTab()
         liveWebViews.remove(current.id)?.let(::destroyWebView)
         localHtmlFlags.remove(current.id)
@@ -414,10 +423,14 @@ class BrowserTabManager(
         val custom = _customFullscreenView.value ?: return false
         _customFullscreenView.value = null
         val callback = customViewCallback
+        val hostWebView = fullscreenWebView ?: _activeWebView.value
         customViewCallback = null
+        fullscreenWebView = null
+        hostWebView?.visibility = View.VISIBLE
         runCatching { callback?.onCustomViewHidden() }
-        (custom.parent as? ViewGroup)?.removeView(custom)
         callbacks.onHideCustomView()
+        (custom.parent as? ViewGroup)?.removeView(custom)
+        hostWebView?.evaluateJavascript(WebVideoSniffer.exitFullscreenJs(), null)
         return true
     }
 
@@ -672,8 +685,9 @@ class BrowserTabManager(
                     return
                 }
                 customViewCallback = callback
-                _customFullscreenView.value = view
+                fullscreenWebView = webView
                 callbacks.onShowCustomView(view, callback)
+                _customFullscreenView.value = view
             }
 
             override fun onHideCustomView() {

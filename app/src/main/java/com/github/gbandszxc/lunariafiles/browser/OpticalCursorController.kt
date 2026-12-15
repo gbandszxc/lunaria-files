@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.View
 import android.webkit.WebView
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -46,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.github.gbandszxc.lunariafiles.browser.media.WebVideoSniffer
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavMode
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionButton
 import com.github.gbandszxc.lunariafiles.ui.components.TvActionTone
@@ -72,13 +74,56 @@ private const val EDGE_SCROLL_MARGIN_DP = 44f
 private const val EDGE_SCROLL_MIN_SPEED_DP = 460f
 private const val EDGE_SCROLL_MAX_SPEED_DP = 920f
 private const val PROBE_DEBOUNCE_NANOS = 50_000_000L
+private const val HOVER_SYNC_THROTTLE_NANOS = 32_000_000L
 private const val JS_SCROLL_FALLBACK_COOLDOWN_NANOS = 90_000_000L
 private const val PRESS_PULSE_MS = 130L
 private const val DIAGONAL_INV_SQRT2 = 0.70710677f
+private const val SMALL_TARGET_MAX_SIZE_DP = 180f
 
 private val CURSOR_BOX_SIZE = 36.dp
 private val CURSOR_RING_RADIUS = 12.dp
 private val TARGET_FRAME_PAD = 3.dp
+
+/**
+ * 计算磁吸光标实际点击落点（纯 Kotlin）：
+ * - 光标已处于目标矩形内时保留精确坐标，避免拖动或点按宽进度条时被拉向中心；
+ * - 位于目标边缘容差内时，小按钮吸附中心，宽元素则钳位到矩形内最近点。
+ */
+internal fun resolveCursorTapPoint(
+    cursorX: Float,
+    cursorY: Float,
+    snappedTarget: WebInteractiveTarget?,
+    marginPx: Float,
+    maxWidth: Float,
+    maxHeight: Float,
+    smallTargetMaxSizePx: Float = 360f,
+): Pair<Float, Float> {
+    val safeMaxW = maxWidth.coerceAtLeast(1f)
+    val safeMaxH = maxHeight.coerceAtLeast(1f)
+    if (snappedTarget == null) {
+        return cursorX.coerceIn(0f, safeMaxW) to cursorY.coerceIn(0f, safeMaxH)
+    }
+    val inside = cursorX in snappedTarget.leftPx..snappedTarget.rightPx &&
+        cursorY in snappedTarget.topPx..snappedTarget.bottomPx
+    if (inside) {
+        return cursorX.coerceIn(0f, safeMaxW) to cursorY.coerceIn(0f, safeMaxH)
+    }
+    val nearTarget = cursorX in (snappedTarget.leftPx - marginPx)..(snappedTarget.rightPx + marginPx) &&
+        cursorY in (snappedTarget.topPx - marginPx)..(snappedTarget.bottomPx + marginPx)
+    if (!nearTarget) {
+        return cursorX.coerceIn(0f, safeMaxW) to cursorY.coerceIn(0f, safeMaxH)
+    }
+    val targetW = (snappedTarget.rightPx - snappedTarget.leftPx).coerceAtLeast(0f)
+    val targetH = (snappedTarget.bottomPx - snappedTarget.topPx).coerceAtLeast(0f)
+    if (targetW <= smallTargetMaxSizePx && targetH <= smallTargetMaxSizePx) {
+        return snappedTarget.centerX.coerceIn(0f, safeMaxW) to snappedTarget.centerY.coerceIn(0f, safeMaxH)
+    }
+    val insetX = minOf(4f, targetW * 0.25f)
+    val insetY = minOf(4f, targetH * 0.25f)
+    val clampedX = cursorX.coerceIn(snappedTarget.leftPx + insetX, snappedTarget.rightPx - insetX)
+    val clampedY = cursorY.coerceIn(snappedTarget.topPx + insetY, snappedTarget.bottomPx - insetY)
+    return clampedX.coerceIn(0f, safeMaxW) to clampedY.coerceIn(0f, safeMaxH)
+}
 
 /**
  * 光学磁吸光标控制器：
@@ -101,6 +146,9 @@ internal class OpticalCursorController {
     var pressed: Boolean by mutableStateOf(false)
         private set
 
+    var isMoving: Boolean by mutableStateOf(false)
+        private set
+
     val heldDirections: MutableSet<Int> = mutableSetOf()
 
     var snappedTarget: WebInteractiveTarget? by mutableStateOf(null)
@@ -111,6 +159,8 @@ internal class OpticalCursorController {
     private var cursorInitialized = false
     private var movedSinceDown = false
     private var lastMoveNanos = 0L
+    private var lastHoverSyncNanos = 0L
+    private var pendingHoverSync = false
     private var lastJsScrollFallbackNanos = 0L
     private var probePending = false
     private var probeGeneration = 0L
@@ -138,6 +188,7 @@ internal class OpticalCursorController {
     fun onDirectionDown(direction: Int) {
         if (direction !in WebNavigationProbe.DIRECTION_UP..WebNavigationProbe.DIRECTION_RIGHT) return
         if (heldDirections.add(direction)) {
+            isMoving = true
             movedSinceDown = false
             wakeSignal.trySend(Unit)
         }
@@ -146,6 +197,7 @@ internal class OpticalCursorController {
     /** 方向键抬起：若期间未赶上首帧则补足单次微调步进，并在停止后排期 DOM 探测。 */
     fun onDirectionUp(direction: Int) {
         if (heldDirections.remove(direction) && heldDirections.isEmpty()) {
+            isMoving = false
             if (!movedSinceDown && viewportWidth > 0f && viewportHeight > 0f) {
                 val stepPx = 18f * density
                 val dx = when (direction) {
@@ -166,6 +218,7 @@ internal class OpticalCursorController {
                 probeGeneration++
             }
             lastMoveNanos = System.nanoTime()
+            pendingHoverSync = true
             probePending = true
             wakeSignal.trySend(Unit)
         }
@@ -174,10 +227,16 @@ internal class OpticalCursorController {
     /** 清理全部按住方向（弹窗、控制栏或模式切换时调用，防止按键粘滞）。 */
     fun clearHeldDirections() {
         heldDirections.clear()
+        isMoving = false
     }
 
     /** 直接由触控板或外部指针增量驱动光标位移，零重组更新位置并在停顿后探测可点目标。 */
-    fun moveByDelta(dxPx: Float, dyPx: Float, webView: WebView?) {
+    fun moveByDelta(
+        dxPx: Float,
+        dyPx: Float,
+        webView: WebView?,
+        inputTargetView: View? = webView,
+    ) {
         if (viewportWidth <= 0f || viewportHeight <= 0f) return
         val nextX = (_cursorX.floatValue + dxPx).coerceIn(0f, viewportWidth)
         val nextY = (_cursorY.floatValue + dyPx).coerceIn(0f, viewportHeight)
@@ -185,8 +244,15 @@ internal class OpticalCursorController {
         _cursorX.floatValue = nextX
         _cursorY.floatValue = nextY
         clearTargetIfFar(nextX, nextY)
+        val nowNanos = System.nanoTime()
+        val hoverTarget = inputTargetView ?: webView
+        if (nowNanos - lastHoverSyncNanos >= HOVER_SYNC_THROTTLE_NANOS) {
+            lastHoverSyncNanos = nowNanos
+            dispatchGenericHover(hoverTarget, SystemClock.uptimeMillis(), MotionEvent.ACTION_HOVER_MOVE, nextX, nextY)
+        }
         if (webView != null) {
-            lastMoveNanos = System.nanoTime()
+            lastMoveNanos = nowNanos
+            pendingHoverSync = true
             probePending = true
             probeGeneration++
             wakeSignal.trySend(Unit)
@@ -198,13 +264,15 @@ internal class OpticalCursorController {
      */
     suspend fun runLoop(
         webViewProvider: () -> WebView?,
+        inputTargetProvider: () -> View? = webViewProvider,
         isMagneticMode: () -> Boolean,
+        onCursorActivity: () -> Unit = {},
     ) {
         var lastFrameNanos = 0L
         var holdDurationSec = 0f
 
         while (coroutineContext.isActive) {
-            if (heldDirections.isEmpty() && !probePending) {
+            if (heldDirections.isEmpty() && !probePending && !pendingHoverSync) {
                 lastFrameNanos = 0L
                 holdDurationSec = 0f
                 wakeSignal.receive()
@@ -216,6 +284,8 @@ internal class OpticalCursorController {
                     holdDurationSec = 0f
                     lastFrameNanos = 0L
                     probePending = false
+                    pendingHoverSync = false
+                    isMoving = false
                     return@withFrameNanos
                 }
 
@@ -225,6 +295,8 @@ internal class OpticalCursorController {
                     ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                 }
                 lastFrameNanos = frameNanos
+
+                val inputTarget = inputTargetProvider() ?: webViewProvider()
 
                 if (heldDirections.isNotEmpty()) {
                     movedSinceDown = true
@@ -248,6 +320,16 @@ internal class OpticalCursorController {
                         _cursorX.floatValue = nextX
                         _cursorY.floatValue = nextY
                         clearTargetIfFar(nextX, nextY)
+                        if (frameNanos - lastHoverSyncNanos >= HOVER_SYNC_THROTTLE_NANOS) {
+                            lastHoverSyncNanos = frameNanos
+                            dispatchGenericHover(
+                                targetView = inputTarget,
+                                eventTime = SystemClock.uptimeMillis(),
+                                action = MotionEvent.ACTION_HOVER_MOVE,
+                                x = nextX,
+                                y = nextY,
+                            )
+                        }
                         handleEdgeAutoScroll(
                             webView = webViewProvider(),
                             vx = vx,
@@ -256,17 +338,31 @@ internal class OpticalCursorController {
                             dt = dt,
                             frameNanos = frameNanos,
                         )
+                        onCursorActivity()
                     }
                     lastMoveNanos = frameNanos
+                    pendingHoverSync = true
                     probePending = true
                     probeGeneration++
                 } else {
                     holdDurationSec = 0f
+                    if (pendingHoverSync) {
+                        pendingHoverSync = false
+                        lastHoverSyncNanos = frameNanos
+                        dispatchGenericHover(
+                            targetView = inputTarget,
+                            eventTime = SystemClock.uptimeMillis(),
+                            action = MotionEvent.ACTION_HOVER_MOVE,
+                            x = _cursorX.floatValue,
+                            y = _cursorY.floatValue,
+                        )
+                        onCursorActivity()
+                    }
                     if (probePending && frameNanos - lastMoveNanos >= PROBE_DEBOUNCE_NANOS) {
                         probePending = false
                         val webView = webViewProvider()
                         if (webView != null) {
-                            probeAtCurrentCursor(webView)
+                            probeAtCurrentCursor(webView, inputTarget)
                         }
                     }
                 }
@@ -274,38 +370,59 @@ internal class OpticalCursorController {
         }
     }
 
-    /** 在当前光标位置（若已吸附且光标仍在目标邻域内则取目标中心）合成触摸点击并触发按压脉冲。 */
-    fun clickAtCursor(webView: WebView?) {
-        if (webView == null) return
+    /** 在当前光标位置（小目标吸中心、宽目标保留准确 X/Y）合成触摸点击并触发按压脉冲。 */
+    fun clickAtCursor(inputTargetView: View?) {
+        if (inputTargetView == null) return
         val marginPx = 28f * density
-        val maxW = viewportWidth.coerceAtLeast(webView.width.toFloat()).coerceAtLeast(1f)
-        val maxH = viewportHeight.coerceAtLeast(webView.height.toFloat()).coerceAtLeast(1f)
-        val nearTarget = snappedTarget?.takeIf { target ->
-            _cursorX.floatValue in (target.leftPx - marginPx)..(target.rightPx + marginPx) &&
-                _cursorY.floatValue in (target.topPx - marginPx)..(target.bottomPx + marginPx)
-        }
-
-        val tapX = (nearTarget?.centerX ?: _cursorX.floatValue).coerceIn(0f, maxW)
-        val tapY = (nearTarget?.centerY ?: _cursorY.floatValue).coerceIn(0f, maxH)
-        dispatchTouchTap(webView, tapX, tapY)
+        val maxW = viewportWidth.coerceAtLeast(inputTargetView.width.toFloat()).coerceAtLeast(1f)
+        val maxH = viewportHeight.coerceAtLeast(inputTargetView.height.toFloat()).coerceAtLeast(1f)
+        val (tapX, tapY) = resolveCursorTapPoint(
+            cursorX = _cursorX.floatValue,
+            cursorY = _cursorY.floatValue,
+            snappedTarget = snappedTarget,
+            marginPx = marginPx,
+            maxWidth = maxW,
+            maxHeight = maxH,
+            smallTargetMaxSizePx = SMALL_TARGET_MAX_SIZE_DP * density,
+        )
+        dispatchTouchTap(inputTargetView, tapX, tapY)
     }
 
     /** 点击空间焦点目标（优先坐标触摸以保留手势激活状态，坐标不可见时回退 JS `.click()`）。 */
-    fun clickTarget(webView: WebView?, target: WebInteractiveTarget?) {
-        if (webView == null) return
+    fun clickTarget(
+        webView: WebView?,
+        target: WebInteractiveTarget?,
+        inputTargetView: View? = webView,
+    ) {
+        val touchView = inputTargetView ?: webView ?: return
         if (target == null) {
             triggerPressPulse()
-            WebNavigationProbe.clickFocusedElement(webView)
+            if (webView != null) WebNavigationProbe.clickFocusedElement(webView)
             return
         }
-        val vw = webView.width.toFloat()
-        val vh = webView.height.toFloat()
+        val vw = touchView.width.toFloat()
+        val vh = touchView.height.toFloat()
         if (vw > 0f && vh > 0f && target.centerX in 0f..vw && target.centerY in 0f..vh) {
-            dispatchTouchTap(webView, target.centerX, target.centerY)
+            dispatchTouchTap(touchView, target.centerX, target.centerY)
         } else {
             triggerPressPulse()
-            WebNavigationProbe.clickFocusedElement(webView)
+            if (webView != null) WebNavigationProbe.clickFocusedElement(webView)
         }
+    }
+
+    /** 释放指针悬停与焦点状态，避免进入全屏或光标隐藏后播放器控制条粘滞不消。 */
+    fun dismissHover(targetView: View?, webView: WebView? = null) {
+        val resolvedTarget = targetView ?: webView
+        if (resolvedTarget != null && resolvedTarget.isAttachedToWindow &&
+            resolvedTarget.width > 0 && resolvedTarget.height > 0
+        ) {
+            val cx = resolvedTarget.width * 0.5f
+            val cy = resolvedTarget.height * 0.5f
+            val now = SystemClock.uptimeMillis()
+            dispatchGenericHover(resolvedTarget, now, MotionEvent.ACTION_HOVER_MOVE, cx, cy)
+            dispatchGenericHover(resolvedTarget, now + 4L, MotionEvent.ACTION_HOVER_EXIT, cx, cy)
+        }
+        webView?.evaluateJavascript(WebVideoSniffer.clearFullscreenHoverJs(), null)
     }
 
     /** 滚动 WebView；优先使用原生 `scrollBy`，无法滚动时自动降级到 JS 容器滚动。 */
@@ -384,11 +501,26 @@ internal class OpticalCursorController {
         }
     }
 
-    private fun probeAtCurrentCursor(webView: WebView) {
+    private fun probeAtCurrentCursor(
+        webView: WebView,
+        inputTargetView: View? = webView,
+    ) {
         val gen = ++probeGeneration
         val x = _cursorX.floatValue
         val y = _cursorY.floatValue
-        WebNavigationProbe.probeInteractiveTargetAt(webView, x, y) { target ->
+        val vw = inputTargetView?.width?.takeIf { it > 0 }
+            ?: viewportWidth.roundToInt().takeIf { it > 0 }
+            ?: webView.width
+        val vh = inputTargetView?.height?.takeIf { it > 0 }
+            ?: viewportHeight.roundToInt().takeIf { it > 0 }
+            ?: webView.height
+        WebNavigationProbe.probeInteractiveTargetAt(
+            webView = webView,
+            viewX = x,
+            viewY = y,
+            viewportWidthPx = vw,
+            viewportHeightPx = vh,
+        ) { target ->
             if (gen != probeGeneration || heldDirections.isNotEmpty()) return@probeInteractiveTargetAt
             snappedTarget = target
             if (target != null && viewportWidth > 0f && viewportHeight > 0f) {
@@ -416,17 +548,41 @@ internal class OpticalCursorController {
         }
     }
 
-    private fun dispatchTouchTap(webView: WebView, x: Float, y: Float) {
+    private fun dispatchGenericHover(
+        targetView: View?,
+        eventTime: Long,
+        action: Int,
+        x: Float,
+        y: Float,
+    ) {
+        if (targetView == null || !targetView.isAttachedToWindow ||
+            targetView.width <= 0 || targetView.height <= 0
+        ) {
+            return
+        }
+        val clampedX = x.coerceIn(0f, (targetView.width - 1).coerceAtLeast(0).toFloat())
+        val clampedY = y.coerceIn(0f, (targetView.height - 1).coerceAtLeast(0).toFloat())
+        val event = MotionEvent.obtain(eventTime, eventTime, action, clampedX, clampedY, 0).apply {
+            source = InputDevice.SOURCE_MOUSE
+        }
+        targetView.dispatchGenericMotionEvent(event)
+        event.recycle()
+    }
+
+    private fun dispatchTouchTap(targetView: View, x: Float, y: Float) {
+        if (!targetView.isAttachedToWindow || targetView.width <= 0 || targetView.height <= 0) return
         triggerPressPulse()
+        val clampedX = x.coerceIn(0f, (targetView.width - 1).coerceAtLeast(0).toFloat())
+        val clampedY = y.coerceIn(0f, (targetView.height - 1).coerceAtLeast(0).toFloat())
         val downTime = SystemClock.uptimeMillis()
-        val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0).apply {
+        val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, clampedX, clampedY, 0).apply {
             source = InputDevice.SOURCE_TOUCHSCREEN
         }
-        val upEvent = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, x, y, 0).apply {
+        val upEvent = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, clampedX, clampedY, 0).apply {
             source = InputDevice.SOURCE_TOUCHSCREEN
         }
-        webView.dispatchTouchEvent(downEvent)
-        webView.dispatchTouchEvent(upEvent)
+        targetView.dispatchTouchEvent(downEvent)
+        targetView.dispatchTouchEvent(upEvent)
         downEvent.recycle()
         upEvent.recycle()
     }
@@ -448,25 +604,39 @@ internal fun OpticalCursorOverlay(
     controller: OpticalCursorController,
     navMode: BrowserNavMode,
     webViewProvider: () -> WebView?,
+    inputTargetProvider: () -> View? = webViewProvider,
+    inputActive: Boolean = true,
     visible: Boolean = true,
+    onCursorActivity: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
     controller.density = density
 
+    val motionEnabled = LocalTvMotionEnabled.current
     val latestWebViewProvider by rememberUpdatedState(webViewProvider)
+    val latestInputTargetProvider by rememberUpdatedState(inputTargetProvider)
     val latestNavMode by rememberUpdatedState(navMode)
-    val latestVisible by rememberUpdatedState(visible)
+    val latestInputActive by rememberUpdatedState(inputActive)
+    val latestOnCursorActivity by rememberUpdatedState(onCursorActivity)
+
+    val overlayAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = TvMotion.colorSpec(motionEnabled, durationMs = if (visible) 140 else 220),
+        label = "optical-cursor-visibility",
+    )
 
     LaunchedEffect(controller) {
         controller.runLoop(
             webViewProvider = { latestWebViewProvider() },
-            isMagneticMode = { latestVisible && latestNavMode == BrowserNavMode.MagneticCursor },
+            inputTargetProvider = { latestInputTargetProvider() },
+            isMagneticMode = { latestInputActive && latestNavMode == BrowserNavMode.MagneticCursor },
+            onCursorActivity = { latestOnCursorActivity() },
         )
     }
 
-    LaunchedEffect(visible, navMode) {
-        if (!visible) {
+    LaunchedEffect(inputActive, navMode) {
+        if (!inputActive) {
             controller.clearHeldDirections()
         }
         if (navMode == BrowserNavMode.ScrollReader) {
@@ -480,9 +650,10 @@ internal fun OpticalCursorOverlay(
             .fillMaxSize()
             .onSizeChanged { size ->
                 controller.updateViewportSize(size.width.toFloat(), size.height.toFloat())
-            },
+            }
+            .graphicsLayer { alpha = overlayAlpha },
     ) {
-        if (!visible) return@Box
+        if (overlayAlpha <= 0.01f) return@Box
 
         val showTargetFrame = navMode == BrowserNavMode.MagneticCursor || navMode == BrowserNavMode.SpatialFocus
         val snapped = if (showTargetFrame) controller.snappedTarget else null

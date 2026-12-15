@@ -153,7 +153,7 @@ internal class WebVideoSniffer(private val maxPerTab: Int = 24) {
     /**
      * 生成操控当前全屏或正在播放的 `<video>` 元素的安全 JS 脚本。
      *
-     * 支持 `action = "seek"`（按 [deltaSec] 调整进度）与 `action = "toggle"`（切换播放/暂停）。
+     * 支持 `action = "seek"`（按 [deltaSec] 调整进度）、`"toggle"`（切换播放/暂停）、`"play"` 与 `"pause"`。
      */
     fun fullscreenVideoControlJs(action: String, deltaSec: Int = 10): String =
         when (action) {
@@ -163,8 +163,18 @@ internal class WebVideoSniffer(private val maxPerTab: Int = 24) {
             "toggle" -> buildFullscreenVideoJs(
                 "if (v.paused) { var p = v.play(); if (p && typeof p.catch === 'function') p.catch(function(){}); } else { v.pause(); } true;",
             )
+            "play" -> buildFullscreenVideoJs(
+                "var p = v.play(); if (p && typeof p.catch === 'function') p.catch(function(){}); true;",
+            )
+            "pause" -> buildFullscreenVideoJs(
+                "v.pause(); true;",
+            )
             else -> "(function(){ return false; })();"
         }
+
+    fun exitFullscreenJs(): String = Companion.exitFullscreenJs()
+
+    fun clearFullscreenHoverJs(): String = Companion.clearFullscreenHoverJs()
 
     private fun buildCandidate(
         normalizedUrl: String,
@@ -296,7 +306,10 @@ internal class WebVideoSniffer(private val maxPerTab: Int = 24) {
             "(function(){try{" +
                 "var fs=document.fullscreenElement||document.webkitFullscreenElement;" +
                 "var v=null;" +
-                "if(fs){v=(fs.tagName&&fs.tagName.toLowerCase()==='video')?fs:fs.querySelector('video');}" +
+                "if(fs){" +
+                "v=(fs.tagName&&fs.tagName.toLowerCase()==='video')?fs:(fs.querySelector?fs.querySelector('video'):null);" +
+                "if(!v&&fs.shadowRoot&&fs.shadowRoot.querySelector){v=fs.shadowRoot.querySelector('video');}" +
+                "}" +
                 "if(!v){" +
                 "var list=document.querySelectorAll('video');" +
                 "for(var i=0;i<list.length;i++){if(!list[i].paused&&!list[i].ended){v=list[i];break;}}" +
@@ -304,6 +317,31 @@ internal class WebVideoSniffer(private val maxPerTab: Int = 24) {
                 "}" +
                 "if(!v)return false;" +
                 body +
+                "}catch(_){return false;}})();"
+
+        fun exitFullscreenJs(): String =
+            "(function(){try{" +
+                "if(document.fullscreenElement&&document.exitFullscreen){document.exitFullscreen();return true;}" +
+                "if(document.webkitFullscreenElement&&document.webkitExitFullscreen){document.webkitExitFullscreen();return true;}" +
+                "}catch(_){}return false;})();"
+
+        fun clearFullscreenHoverJs(): String =
+            "(function(){try{" +
+                "var ae=document.activeElement;" +
+                "if(ae&&ae!==document.body&&ae!==document.documentElement){" +
+                "var tag=(ae.tagName||'').toLowerCase();" +
+                "if(tag!=='input'&&tag!=='textarea'&&!ae.isContentEditable&&typeof ae.blur==='function'){ae.blur();}" +
+                "}" +
+                "var fs=document.fullscreenElement||document.webkitFullscreenElement;" +
+                "if(fs){" +
+                "var targets=fs.querySelectorAll(':hover');" +
+                "for(var i=targets.length-1;i>=0;i--){" +
+                "try{targets[i].dispatchEvent(new MouseEvent('mouseout',{bubbles:true}));}catch(_){}" +
+                "try{targets[i].dispatchEvent(new MouseEvent('mouseleave',{bubbles:false}));}catch(_){}" +
+                "}" +
+                "try{fs.dispatchEvent(new MouseEvent('mouseleave',{bubbles:false}));}catch(_){}" +
+                "}" +
+                "return true;" +
                 "}catch(_){return false;}})();"
 
         /** 按 [url] 或常见 MIME 推断视频流类别。 */

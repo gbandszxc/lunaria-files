@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -27,6 +28,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,7 +47,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -53,6 +58,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -117,6 +123,7 @@ import com.github.gbandszxc.lunariafiles.ui.theme.TvColors
 import com.github.gbandszxc.lunariafiles.ui.theme.TvDisplayScale
 import com.github.gbandszxc.lunariafiles.ui.theme.TvIcons
 import com.github.gbandszxc.lunariafiles.ui.theme.TvMotion
+import com.github.gbandszxc.lunariafiles.ui.theme.TvPanelShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvPillShape
 import com.github.gbandszxc.lunariafiles.ui.theme.TvSpacing
 import com.github.gbandszxc.lunariafiles.ui.theme.TvTheme
@@ -135,6 +142,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONTokener
+
+private enum class FullscreenInputMode {
+    Cursor,
+    Playback,
+}
+
+private const val FULLSCREEN_CURSOR_IDLE_HIDE_MS = 3_000L
 
 /**
  * 供阶段 2（光学光标/广告拦截/书签历史弹窗）、阶段 3（局域网手机协作）与阶段 4（视频嗅探/净化阅读/下载）
@@ -165,7 +179,11 @@ internal interface BrowserExtensionHooks {
     fun WebLayerOverlay(
         activeTab: BrowserTabState,
         effectiveNavMode: BrowserNavMode,
-        controlsVisible: Boolean,
+        inputTargetProvider: () -> View?,
+        inputActive: Boolean,
+        visible: Boolean,
+        onCursorActivity: () -> Unit,
+        modifier: Modifier,
     ) {}
 }
 
@@ -201,6 +219,17 @@ class BrowserActivity : ComponentActivity() {
     private lateinit var browserKeyRouter: BrowserKeyRouter
 
     private var controlsVisible by mutableStateOf(false)
+    private var fullscreenQuickBarVisible by mutableStateOf(false)
+    private var fullscreenInputMode by mutableStateOf(FullscreenInputMode.Cursor)
+    private var fullscreenCursorAwake by mutableStateOf(false)
+    private var fullscreenCursorActivityTick by mutableIntStateOf(0)
+    @Volatile
+    private var latestFullscreenQuickBarVisible: Boolean = false
+    @Volatile
+    private var latestFullscreenInputMode: FullscreenInputMode = FullscreenInputMode.Cursor
+    @Volatile
+    private var latestFullscreenCursorAwake: Boolean = false
+    private var fullscreenConfirmWasAwake: Boolean = false
     private var toolsDialogOpen by mutableStateOf(false)
     private var bookmarksDialogOpen by mutableStateOf(false)
     private var historyDialogOpen by mutableStateOf(false)
@@ -221,6 +250,19 @@ class BrowserActivity : ComponentActivity() {
     private var companionCollectJob: Job? = null
     @Volatile
     private var latestCompanionEditableFocused: Boolean = false
+
+    private val fullscreenHostContainer: FrameLayout by lazy {
+        FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(AndroidColor.BLACK)
+            visibility = View.INVISIBLE
+            isFocusable = false
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+    }
 
     private val extensionHooks: BrowserExtensionHooks = object : BrowserExtensionHooks {
         override val sniffedVideoCounts: StateFlow<Map<String, Int>> = sniffedVideoCountsFlow.asStateFlow()
@@ -383,6 +425,8 @@ class BrowserActivity : ComponentActivity() {
             }
             if (candidates.size == 1) {
                 controlsVisible = false
+                setFullscreenQuickBarVisibleState(false)
+                tabManager.exitCustomFullscreen()
                 launchWebVideoPlayer(candidates.first(), candidates)
             } else {
                 videoChooserCandidates = candidates
@@ -448,13 +492,21 @@ class BrowserActivity : ComponentActivity() {
         override fun WebLayerOverlay(
             activeTab: BrowserTabState,
             effectiveNavMode: BrowserNavMode,
-            controlsVisible: Boolean,
+            inputTargetProvider: () -> View?,
+            inputActive: Boolean,
+            visible: Boolean,
+            onCursorActivity: () -> Unit,
+            modifier: Modifier,
         ) {
             OpticalCursorOverlay(
                 controller = cursorController,
                 navMode = effectiveNavMode,
                 webViewProvider = { tabManager.activeWebView },
-                visible = !controlsVisible && !hasOpenModalDialog(),
+                inputTargetProvider = inputTargetProvider,
+                inputActive = inputActive,
+                visible = visible,
+                onCursorActivity = onCursorActivity,
+                modifier = modifier,
             )
         }
     }
@@ -482,6 +534,10 @@ class BrowserActivity : ComponentActivity() {
         configureTaskDescription()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
+
+        if ((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
 
         lifecycleScope.launch(Dispatchers.IO) {
             adBlockEngine = AdBlockEngine.load(applicationContext)
@@ -576,6 +632,14 @@ class BrowserActivity : ComponentActivity() {
 
                 override fun onExternalSchemeBlocked(url: String) {
                     hintMessages.tryEmit("已拦截外部应用跳转请求")
+                }
+
+                override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
+                    attachCustomFullscreenView(view)
+                }
+
+                override fun onHideCustomView() {
+                    detachCustomFullscreenView()
                 }
             },
         )
@@ -720,11 +784,55 @@ class BrowserActivity : ComponentActivity() {
                         }.collectAsState(initial = false)
 
                         val isVideoFullscreen = customFullscreenView != null
+                        val hasModalDialog = hasOpenModalDialog()
+
                         LaunchedEffect(isVideoFullscreen) {
                             if (isVideoFullscreen) {
                                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                controlsVisible = false
+                                setFullscreenQuickBarVisibleState(false)
+                                setFullscreenInputModeState(FullscreenInputMode.Cursor)
+                                sleepFullscreenCursor()
+                                cursorController.clearHeldDirections()
+                                cursorController.resetToCenter()
+                                delay(220L)
+                                cursorController.dismissHover(
+                                    targetView = tabManager.customFullscreenView.value,
+                                    webView = tabManager.activeWebView,
+                                )
                             } else {
                                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                setFullscreenQuickBarVisibleState(false)
+                                setFullscreenInputModeState(FullscreenInputMode.Cursor)
+                                sleepFullscreenCursor()
+                                cursorController.clearHeldDirections()
+                                cursorController.clearTarget()
+                            }
+                        }
+
+                        LaunchedEffect(
+                            isVideoFullscreen,
+                            fullscreenInputMode,
+                            fullscreenCursorAwake,
+                            cursorController.isMoving,
+                            fullscreenQuickBarVisible,
+                            hasModalDialog,
+                            fullscreenCursorActivityTick,
+                        ) {
+                            if (isVideoFullscreen &&
+                                fullscreenInputMode == FullscreenInputMode.Cursor &&
+                                fullscreenCursorAwake &&
+                                !cursorController.isMoving &&
+                                !fullscreenQuickBarVisible &&
+                                !hasModalDialog
+                            ) {
+                                delay(FULLSCREEN_CURSOR_IDLE_HIDE_MS)
+                                sleepFullscreenCursor()
+                                cursorController.clearTarget()
+                                cursorController.dismissHover(
+                                    targetView = tabManager.customFullscreenView.value,
+                                    webView = tabManager.activeWebView,
+                                )
                             }
                         }
 
@@ -740,6 +848,7 @@ class BrowserActivity : ComponentActivity() {
                                 historyDialogOpen -> historyDialogOpen = false
                                 bookmarksDialogOpen -> bookmarksDialogOpen = false
                                 toolsDialogOpen -> toolsDialogOpen = false
+                                fullscreenQuickBarVisible -> setFullscreenQuickBarVisibleState(false)
                                 tabManager.exitCustomFullscreen() -> Unit
                                 controlsVisible -> controlsVisible = false
                                 tabManager.goBackOrClose() -> Unit
@@ -747,7 +856,6 @@ class BrowserActivity : ComponentActivity() {
                             }
                         }
 
-                        val hasModalDialog = hasOpenModalDialog()
                         val blockWebViewFocus =
                             controlsVisible || hasModalDialog || isVideoFullscreen || activeTab.isHome
 
@@ -779,7 +887,18 @@ class BrowserActivity : ComponentActivity() {
                             WebViewStage(
                                 activeWebView = activeWebView,
                                 blockFocus = blockWebViewFocus,
+                                visible = !isVideoFullscreen,
                                 modifier = Modifier.fillMaxSize(),
+                            )
+
+                            // 网页全屏视频层（常驻挂载宿主，同步承接 WebChromeClient.onShowCustomView）
+                            CustomFullscreenVideoHost(
+                                hostContainer = fullscreenHostContainer,
+                                active = isVideoFullscreen,
+                                blockFocus = fullscreenQuickBarVisible || hasModalDialog,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(if (isVideoFullscreen) 20f else -1f),
                             )
 
                             // 主页模式（覆盖在空舞台上方，不渲染 WebView）
@@ -810,17 +929,6 @@ class BrowserActivity : ComponentActivity() {
                                     onOpenBookmarksManager = { extensionHooks.onOpenBookmarksManager() },
                                     onOpenHistoryManager = { extensionHooks.onOpenHistoryManager() },
                                 )
-                            }
-
-                            // 阶段 2 光标/辅助交互插槽
-                            if (!activeTab.isHome && !isVideoFullscreen) {
-                                with(extensionHooks) {
-                                    WebLayerOverlay(
-                                        activeTab = activeTab,
-                                        effectiveNavMode = effectiveNavMode,
-                                        controlsVisible = controlsVisible,
-                                    )
-                                }
                             }
 
                             // 顶部 2dp 网页加载进度条
@@ -892,13 +1000,86 @@ class BrowserActivity : ComponentActivity() {
                                 )
                             }
 
-                            // 网页全屏视频层
-                            customFullscreenView?.let { fsView ->
-                                CustomFullscreenVideoOverlay(
-                                    view = fsView,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .zIndex(20f),
+                            // 阶段 2 光标/辅助交互插槽（置于全屏视频宿主之后与 zIndex(24f)，保证光标始终位于视频之上）
+                            if (!activeTab.isHome) {
+                                val cursorInputActive = if (isVideoFullscreen) {
+                                    fullscreenInputMode == FullscreenInputMode.Cursor &&
+                                        !fullscreenQuickBarVisible &&
+                                        !hasModalDialog
+                                } else {
+                                    !controlsVisible && !hasModalDialog
+                                }
+                                val cursorVisible = if (isVideoFullscreen) {
+                                    cursorInputActive && fullscreenCursorAwake
+                                } else {
+                                    cursorInputActive
+                                }
+                                with(extensionHooks) {
+                                    WebLayerOverlay(
+                                        activeTab = activeTab,
+                                        effectiveNavMode = if (isVideoFullscreen) BrowserNavMode.MagneticCursor else effectiveNavMode,
+                                        inputTargetProvider = {
+                                            tabManager.customFullscreenView.value ?: tabManager.activeWebView
+                                        },
+                                        inputActive = cursorInputActive,
+                                        visible = cursorVisible,
+                                        onCursorActivity = {
+                                            if (isVideoFullscreen && fullscreenInputMode == FullscreenInputMode.Cursor) {
+                                                wakeFullscreenCursor()
+                                            }
+                                        },
+                                        modifier = Modifier.zIndex(24f),
+                                    )
+                                }
+                            }
+
+                            // 全屏视频快捷播控条（Menu 键呼出）
+                            if (isVideoFullscreen && fullscreenQuickBarVisible && !hasModalDialog) {
+                                FullscreenVideoQuickBar(
+                                    inputMode = fullscreenInputMode,
+                                    sniffedVideoCount = sniffedCounts[activeTab.id] ?: 0,
+                                    onSeekBackward = {
+                                        tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("seek", -10))
+                                        hint.show("快退 10 秒")
+                                    },
+                                    onTogglePlayPause = {
+                                        tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("toggle"))
+                                    },
+                                    onSeekForward = {
+                                        tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("seek", 10))
+                                        hint.show("快进 10 秒")
+                                    },
+                                    onToggleInputMode = {
+                                        val nextMode = if (fullscreenInputMode == FullscreenInputMode.Cursor) {
+                                            FullscreenInputMode.Playback
+                                        } else {
+                                            FullscreenInputMode.Cursor
+                                        }
+                                        setFullscreenInputModeState(nextMode)
+                                        if (nextMode == FullscreenInputMode.Playback) {
+                                            sleepFullscreenCursor()
+                                            setFullscreenQuickBarVisibleState(false)
+                                            cursorController.clearTarget()
+                                            cursorController.dismissHover(
+                                                targetView = tabManager.customFullscreenView.value,
+                                                webView = tabManager.activeWebView,
+                                            )
+                                            hint.show("已切换至播控模式（左右快进退 · 上下呼出控制条）")
+                                        } else {
+                                            setFullscreenQuickBarVisibleState(false)
+                                            wakeFullscreenCursor()
+                                            hint.show("已切换至磁吸光标（方向键移动 · 确认点击）")
+                                        }
+                                    },
+                                    onOpenSniffedVideo = {
+                                        extensionHooks.onOpenSniffedVideo(activeTab)
+                                    },
+                                    onExitFullscreen = {
+                                        setFullscreenQuickBarVisibleState(false)
+                                        tabManager.exitCustomFullscreen()
+                                    },
+                                    onDismiss = { setFullscreenQuickBarVisibleState(false) },
+                                    modifier = Modifier.zIndex(26f),
                                 )
                             }
 
@@ -1129,6 +1310,8 @@ class BrowserActivity : ComponentActivity() {
                                     val all = videoChooserCandidates.orEmpty()
                                     videoChooserCandidates = null
                                     controlsVisible = false
+                                    setFullscreenQuickBarVisibleState(false)
+                                    tabManager.exitCustomFullscreen()
                                     launchWebVideoPlayer(selected, all)
                                 },
                             )
@@ -1258,23 +1441,61 @@ class BrowserActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
         if (::tabManager.isInitialized && ::browserKeyRouter.isInitialized) {
-            val isFullscreen = tabManager.customFullscreenView.value != null
-            if (isFullscreen && !hasOpenModalDialog()) {
-                when (event.keyCode) {
-                    AndroidKeyEvent.KEYCODE_DPAD_LEFT,
-                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
-                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
-                    AndroidKeyEvent.KEYCODE_ENTER,
-                    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
-                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+            val fsView = tabManager.customFullscreenView.value
+            val isFullscreen = fsView != null
+            if (isFullscreen) {
+                if (hasOpenModalDialog()) {
+                    browserKeyRouter.reset()
+                    return super.dispatchKeyEvent(event)
+                }
+                if (latestFullscreenQuickBarVisible) {
+                    if (isMenuToggleKey(event.keyCode)) {
                         if (event.action == AndroidKeyEvent.ACTION_DOWN) return true
                         if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
-                            when (event.keyCode) {
-                                AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                            setFullscreenQuickBarVisibleState(false)
+                        }
+                        return true
+                    }
+                    browserKeyRouter.reset()
+                    return super.dispatchKeyEvent(event)
+                }
+
+                val keyCode = event.keyCode
+                if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
+                    browserKeyRouter.reset()
+                    if (event.action == AndroidKeyEvent.ACTION_DOWN) return true
+                    if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
+                        tabManager.exitCustomFullscreen()
+                    }
+                    return true
+                }
+                if (isMenuToggleKey(keyCode)) {
+                    browserKeyRouter.reset()
+                    if (event.action == AndroidKeyEvent.ACTION_DOWN) return true
+                    if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
+                        sleepFullscreenCursor()
+                        setFullscreenQuickBarVisibleState(true)
+                    }
+                    return true
+                }
+                when (keyCode) {
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY,
+                    AndroidKeyEvent.KEYCODE_MEDIA_PAUSE,
+                    AndroidKeyEvent.KEYCODE_MEDIA_REWIND,
+                    AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        if (event.action == AndroidKeyEvent.ACTION_DOWN) return true
+                        if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
+                            when (keyCode) {
+                                AndroidKeyEvent.KEYCODE_MEDIA_PLAY ->
+                                    tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("play"))
+                                AndroidKeyEvent.KEYCODE_MEDIA_PAUSE ->
+                                    tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("pause"))
+                                AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
                                     tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("seek", -10))
                                     hintMessages.tryEmit("快退 10 秒")
                                 }
-                                AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
                                     tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("seek", 10))
                                     hintMessages.tryEmit("快进 10 秒")
                                 }
@@ -1282,6 +1503,81 @@ class BrowserActivity : ComponentActivity() {
                             }
                         }
                         return true
+                    }
+                }
+
+                if (latestFullscreenInputMode == FullscreenInputMode.Cursor) {
+                    when (keyCode) {
+                        AndroidKeyEvent.KEYCODE_DPAD_UP,
+                        AndroidKeyEvent.KEYCODE_DPAD_DOWN,
+                        AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+                        AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            wakeFullscreenCursor()
+                            browserKeyRouter.handleKeyEvent(
+                                event = event,
+                                webView = tabManager.activeWebView,
+                                navMode = BrowserNavMode.MagneticCursor,
+                                shortcuts = latestShortcuts,
+                                isStageActive = true,
+                                inputTargetView = fsView,
+                                allowLongPress = false,
+                            )
+                            return true
+                        }
+                        AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                        AndroidKeyEvent.KEYCODE_ENTER,
+                        AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                            if (event.action == AndroidKeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                                fullscreenConfirmWasAwake = latestFullscreenCursorAwake
+                            }
+                            if (fullscreenConfirmWasAwake) {
+                                wakeFullscreenCursor()
+                                browserKeyRouter.handleKeyEvent(
+                                    event = event,
+                                    webView = tabManager.activeWebView,
+                                    navMode = BrowserNavMode.MagneticCursor,
+                                    shortcuts = latestShortcuts,
+                                    isStageActive = true,
+                                    inputTargetView = fsView,
+                                    allowLongPress = false,
+                                )
+                            } else if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
+                                tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("toggle"))
+                            }
+                            return true
+                        }
+                    }
+                } else {
+                    when (keyCode) {
+                        AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+                        AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
+                        AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                        AndroidKeyEvent.KEYCODE_ENTER,
+                        AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                            if (event.action == AndroidKeyEvent.ACTION_DOWN) return true
+                            if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
+                                when (keyCode) {
+                                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                                        tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("seek", -10))
+                                        hintMessages.tryEmit("快退 10 秒")
+                                    }
+                                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                        tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("seek", 10))
+                                        hintMessages.tryEmit("快进 10 秒")
+                                    }
+                                    else -> tabManager.evaluateJavascript(videoSniffer.fullscreenVideoControlJs("toggle"))
+                                }
+                            }
+                            return true
+                        }
+                        AndroidKeyEvent.KEYCODE_DPAD_UP,
+                        AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (event.action == AndroidKeyEvent.ACTION_DOWN) return true
+                            if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
+                                setFullscreenQuickBarVisibleState(true)
+                            }
+                            return true
+                        }
                     }
                 }
             }
@@ -1551,27 +1847,43 @@ class BrowserActivity : ComponentActivity() {
 
             is CompanionCommand.TouchpadMove -> {
                 val active = tabManager.currentActiveTab()
-                val targetView = tabManager.activeWebView
-                if (!active.isHome && targetView != null) {
+                val webView = tabManager.activeWebView
+                val fsView = tabManager.customFullscreenView.value
+                if (!active.isHome && webView != null) {
                     if (controlsVisible) controlsVisible = false
                     if (companionDialogOpen) companionDialogOpen = false
-                    if (latestEffectiveNavMode != BrowserNavMode.MagneticCursor) {
-                        tabManager.updateTabOverrides(
-                            tabId = active.id,
-                            navModeOverride = BrowserNavMode.MagneticCursor,
-                        )
-                        latestEffectiveNavMode = BrowserNavMode.MagneticCursor
+                    if (fsView != null) {
+                        if (fullscreenQuickBarVisible) setFullscreenQuickBarVisibleState(false)
+                        if (fullscreenInputMode != FullscreenInputMode.Cursor) {
+                            setFullscreenInputModeState(FullscreenInputMode.Cursor)
+                        }
+                        wakeFullscreenCursor()
+                        cursorController.moveByDelta(command.dx * 2.2f, command.dy * 2.2f, webView, fsView)
+                    } else {
+                        if (latestEffectiveNavMode != BrowserNavMode.MagneticCursor) {
+                            tabManager.updateTabOverrides(
+                                tabId = active.id,
+                                navModeOverride = BrowserNavMode.MagneticCursor,
+                            )
+                            latestEffectiveNavMode = BrowserNavMode.MagneticCursor
+                        }
+                        cursorController.moveByDelta(command.dx * 2.2f, command.dy * 2.2f, webView)
                     }
-                    cursorController.moveByDelta(command.dx * 2.2f, command.dy * 2.2f, targetView)
                 }
             }
 
             CompanionCommand.TouchpadClick -> {
                 val active = tabManager.currentActiveTab()
-                val targetView = tabManager.activeWebView
-                if (!active.isHome && !controlsVisible && !hasOpenModalDialog() && targetView != null) {
-                    cursorController.clickAtCursor(targetView)
-                    window.decorView.postDelayed({ refreshCompanionEditableState(targetView) }, 160L)
+                val webView = tabManager.activeWebView
+                val fsView = tabManager.customFullscreenView.value
+                if (!active.isHome && !controlsVisible && !fullscreenQuickBarVisible && !hasOpenModalDialog() && webView != null) {
+                    if (fsView != null) {
+                        wakeFullscreenCursor()
+                        cursorController.clickAtCursor(fsView)
+                    } else {
+                        cursorController.clickAtCursor(webView)
+                        window.decorView.postDelayed({ refreshCompanionEditableState(webView) }, 160L)
+                    }
                 } else {
                     synthesizeKeyPress(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
                 }
@@ -1715,6 +2027,88 @@ class BrowserActivity : ComponentActivity() {
         finish()
     }
 
+    private fun attachCustomFullscreenView(view: View) {
+        val host = fullscreenHostContainer
+        host.keepScreenOn = true
+        host.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        host.visibility = View.VISIBLE
+        host.removeAllViews()
+        (view.parent as? ViewGroup)?.removeView(view)
+        // 兼容 Chromium Android WebView 108–112 的 ScreenStateChangeHandler：
+        // 宿主 Activity 处于隐藏系统栏的全屏态时，FullScreenView 与原 WebView 尺寸一致会阻塞 VisualProperties 同步；
+        // 先以 hostHeight - 1 布局一帧触发非旋转尺寸变化，再立即恢复 MATCH_PARENT。
+        val hostHeight = host.height
+        val nudgeHeight = if (hostHeight > 2) hostHeight - 1 else ViewGroup.LayoutParams.MATCH_PARENT
+        host.addView(
+            view,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                nudgeHeight,
+            ),
+        )
+        if (nudgeHeight != ViewGroup.LayoutParams.MATCH_PARENT) {
+            val listener = object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(
+                    v: View,
+                    left: Int,
+                    top: Int,
+                    right: Int,
+                    bottom: Int,
+                    oldLeft: Int,
+                    oldTop: Int,
+                    oldRight: Int,
+                    oldBottom: Int,
+                ) {
+                    if (bottom - top == nudgeHeight) {
+                        v.removeOnLayoutChangeListener(this)
+                        v.post {
+                            if (v.parent === host) {
+                                v.layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            view.addOnLayoutChangeListener(listener)
+        }
+        tabManager.activeWebView?.visibility = View.INVISIBLE
+        view.requestFocus()
+        host.requestLayout()
+    }
+
+    private fun detachCustomFullscreenView() {
+        val host = fullscreenHostContainer
+        host.removeAllViews()
+        host.keepScreenOn = false
+        host.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        host.visibility = View.INVISIBLE
+        tabManager.activeWebView?.visibility = View.VISIBLE
+    }
+
+    private fun setFullscreenInputModeState(mode: FullscreenInputMode) {
+        fullscreenInputMode = mode
+        latestFullscreenInputMode = mode
+    }
+
+    private fun setFullscreenQuickBarVisibleState(visible: Boolean) {
+        fullscreenQuickBarVisible = visible
+        latestFullscreenQuickBarVisible = visible
+    }
+
+    private fun wakeFullscreenCursor() {
+        fullscreenCursorAwake = true
+        latestFullscreenCursorAwake = true
+        fullscreenCursorActivityTick++
+    }
+
+    private fun sleepFullscreenCursor() {
+        fullscreenCursorAwake = false
+        latestFullscreenCursorAwake = false
+    }
+
     private fun isMenuToggleKey(keyCode: Int): Boolean =
         keyCode == AndroidKeyEvent.KEYCODE_MENU ||
             latestShortcuts.matches(ShortcutAction.BrowserMenu, keyCode)
@@ -1742,6 +2136,7 @@ class BrowserActivity : ComponentActivity() {
 private fun WebViewStage(
     activeWebView: WebView?,
     blockFocus: Boolean,
+    visible: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     AndroidView(
@@ -1776,6 +2171,11 @@ private fun WebViewStage(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     ),
                 )
+            }
+
+            val targetVisibility = if (visible) View.VISIBLE else View.INVISIBLE
+            if (activeWebView.visibility != targetVisibility) {
+                activeWebView.visibility = targetVisibility
             }
 
             if (blockFocus) {
@@ -1823,38 +2223,159 @@ private fun TopLoadingProgressBar(
 }
 
 @Composable
-private fun CustomFullscreenVideoOverlay(
-    view: View,
+private fun CustomFullscreenVideoHost(
+    hostContainer: FrameLayout,
+    active: Boolean,
+    blockFocus: Boolean,
     modifier: Modifier = Modifier,
 ) {
     AndroidView(
-        factory = { context ->
-            FrameLayout(context).apply {
-                setBackgroundColor(AndroidColor.BLACK)
-                keepScreenOn = true
-            }
+        factory = {
+            (hostContainer.parent as? ViewGroup)?.removeView(hostContainer)
+            hostContainer
         },
         update = { container ->
-            container.keepScreenOn = true
-            val currentChild = if (container.childCount == 1) container.getChildAt(0) else null
-            if (currentChild !== view) {
-                container.removeAllViews()
-                (view.parent as? ViewGroup)?.removeView(view)
-                container.addView(
-                    view,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    ),
-                )
+            val shouldBeVisible = active || container.childCount > 0
+            container.visibility = if (shouldBeVisible) View.VISIBLE else View.INVISIBLE
+            container.keepScreenOn = shouldBeVisible
+            container.descendantFocusability = if (blockFocus || !shouldBeVisible) {
+                ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            } else {
+                ViewGroup.FOCUS_AFTER_DESCENDANTS
             }
-            view.requestFocus()
+            val child = if (container.childCount > 0) container.getChildAt(0) else null
+            if (child != null) {
+                if (blockFocus) {
+                    child.clearFocus()
+                } else if (!child.hasFocus()) {
+                    child.requestFocus()
+                }
+            }
         },
         onRelease = { container ->
             container.removeAllViews()
         },
         modifier = modifier,
     )
+}
+
+@Composable
+private fun FullscreenVideoQuickBar(
+    inputMode: FullscreenInputMode,
+    sniffedVideoCount: Int,
+    onSeekBackward: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekForward: () -> Unit,
+    onToggleInputMode: () -> Unit,
+    onOpenSniffedVideo: () -> Unit,
+    onExitFullscreen: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val rewindFocus = remember { FocusRequester() }
+    val playPauseFocus = remember { FocusRequester() }
+    val forwardFocus = remember { FocusRequester() }
+    val modeFocus = remember { FocusRequester() }
+    val nativePlayFocus = remember { FocusRequester() }
+    val exitFocus = remember { FocusRequester() }
+
+    val focusOrder = remember(sniffedVideoCount) {
+        buildList {
+            add(rewindFocus)
+            add(playPauseFocus)
+            add(forwardFocus)
+            add(modeFocus)
+            if (sniffedVideoCount > 0) add(nativePlayFocus)
+            add(exitFocus)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { playPauseFocus.requestFocus() }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.24f))
+            .pointerInput(Unit) { detectTapGestures { onDismiss() } },
+    ) {
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = TvSpacing.xl, vertical = TvSpacing.xl)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .tvLiquidGlass(
+                    shape = TvPanelShape,
+                    tint = TvColors.GlassFallbackOpaque,
+                    elevationShadow = true,
+                )
+                .padding(horizontal = TvSpacing.md, vertical = TvSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+        ) {
+            TvActionButton(
+                icon = TvIcons.Rewind,
+                label = "快退 10s",
+                onClick = onSeekBackward,
+                labelMode = TvLabelMode.OnFocus,
+                modifier = quickBarItemModifier(rewindFocus, focusOrder),
+            )
+            TvActionButton(
+                icon = TvIcons.Play,
+                label = "播放 / 暂停",
+                onClick = onTogglePlayPause,
+                labelMode = TvLabelMode.OnFocus,
+                modifier = quickBarItemModifier(playPauseFocus, focusOrder),
+            )
+            TvActionButton(
+                icon = TvIcons.FastForward,
+                label = "快进 10s",
+                onClick = onSeekForward,
+                labelMode = TvLabelMode.OnFocus,
+                modifier = quickBarItemModifier(forwardFocus, focusOrder),
+            )
+            TvActionButton(
+                icon = if (inputMode == FullscreenInputMode.Cursor) TvIcons.MousePointer else TvIcons.Play,
+                label = if (inputMode == FullscreenInputMode.Cursor) "磁吸光标" else "播控模式",
+                onClick = onToggleInputMode,
+                labelMode = TvLabelMode.Always,
+                modifier = quickBarItemModifier(modeFocus, focusOrder),
+            )
+            if (sniffedVideoCount > 0) {
+                TvActionButton(
+                    icon = TvIcons.Film,
+                    label = if (sniffedVideoCount > 1) "原生播放 $sniffedVideoCount" else "原生播放",
+                    onClick = onOpenSniffedVideo,
+                    tone = TvActionTone.Primary,
+                    labelMode = TvLabelMode.Always,
+                    modifier = quickBarItemModifier(nativePlayFocus, focusOrder),
+                )
+            }
+            TvActionButton(
+                icon = TvIcons.X,
+                label = "退出全屏",
+                onClick = onExitFullscreen,
+                labelMode = TvLabelMode.Always,
+                modifier = quickBarItemModifier(exitFocus, focusOrder),
+            )
+        }
+    }
+}
+
+private fun quickBarItemModifier(
+    requester: FocusRequester,
+    order: List<FocusRequester>,
+): Modifier {
+    val index = order.indexOf(requester)
+    return Modifier
+        .focusRequester(requester)
+        .focusProperties {
+            up = FocusRequester.Cancel
+            down = FocusRequester.Cancel
+            left = if (index > 0) order[index - 1] else FocusRequester.Cancel
+            right = if (index in 0 until order.lastIndex) order[index + 1] else FocusRequester.Cancel
+        }
 }
 
 @Composable

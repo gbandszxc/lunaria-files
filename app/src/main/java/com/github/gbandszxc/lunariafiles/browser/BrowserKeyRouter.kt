@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.webkit.WebView
@@ -54,6 +55,8 @@ internal class BrowserKeyRouter(
         navMode: BrowserNavMode,
         shortcuts: ShortcutBindings = ShortcutBindings.Default,
         isStageActive: Boolean = true,
+        inputTargetView: View? = webView,
+        allowLongPress: Boolean = true,
     ): Boolean {
         if (!isStageActive) {
             reset()
@@ -81,7 +84,7 @@ internal class BrowserKeyRouter(
         }
 
         if (isConfirmKey(keyCode)) {
-            return handleConfirmKey(event, webView, navMode)
+            return handleConfirmKey(event, webView, navMode, inputTargetView, allowLongPress)
         }
 
         if (keyCode == AndroidKeyEvent.KEYCODE_PAGE_UP || keyCode == AndroidKeyEvent.KEYCODE_PAGE_DOWN) {
@@ -109,6 +112,8 @@ internal class BrowserKeyRouter(
         event: AndroidKeyEvent,
         webView: WebView?,
         navMode: BrowserNavMode,
+        inputTargetView: View?,
+        allowLongPress: Boolean,
     ): Boolean {
         if (navMode == BrowserNavMode.ScrollReader) {
             cancelLongPress()
@@ -125,10 +130,12 @@ internal class BrowserKeyRouter(
                     longPressFired = false
                     okPressNavMode = navMode
                     mainHandler.removeCallbacks(longPressRunnable)
-                    mainHandler.postDelayed(
-                        longPressRunnable,
-                        ViewConfiguration.getLongPressTimeout().toLong(),
-                    )
+                    if (allowLongPress) {
+                        mainHandler.postDelayed(
+                            longPressRunnable,
+                            ViewConfiguration.getLongPressTimeout().toLong(),
+                        )
+                    }
                 }
                 true
             }
@@ -141,8 +148,12 @@ internal class BrowserKeyRouter(
                 longPressFired = false
                 if (!event.isCanceled && wasActive && !alreadyFired) {
                     when (pressMode) {
-                        BrowserNavMode.MagneticCursor -> cursorController.clickAtCursor(webView)
-                        BrowserNavMode.SpatialFocus -> cursorController.clickTarget(webView, cursorController.snappedTarget)
+                        BrowserNavMode.MagneticCursor -> cursorController.clickAtCursor(inputTargetView ?: webView)
+                        BrowserNavMode.SpatialFocus -> cursorController.clickTarget(
+                            webView = webView,
+                            target = cursorController.snappedTarget,
+                            inputTargetView = inputTargetView ?: webView,
+                        )
                         BrowserNavMode.ScrollReader -> onOpenControls()
                     }
                 }

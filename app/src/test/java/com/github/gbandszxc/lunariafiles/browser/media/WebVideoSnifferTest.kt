@@ -2,6 +2,7 @@ package com.github.gbandszxc.lunariafiles.browser.media
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -284,5 +285,21 @@ class WebVideoSnifferTest {
         assertTrue(toggleJs.contains("v.paused"))
         assertTrue(toggleJs.contains("v.play()"))
         assertTrue(toggleJs.contains("v.pause()"))
+
+        val playJs = sniffer.fullscreenVideoControlJs("play")
+        assertTrue(playJs.contains("v.play()"))
+
+        val pauseJs = sniffer.fullscreenVideoControlJs("pause")
+        assertTrue(pauseJs.contains("v.pause()"))
+
+        val exitJs = sniffer.exitFullscreenJs()
+        assertTrue(exitJs.contains("exitFullscreen"))
+        assertTrue(exitJs.contains("webkitExitFullscreen"))
+
+        val clearHoverJs = sniffer.clearFullscreenHoverJs()
+        assertTrue(clearHoverJs.contains("activeElement"))
+        assertTrue(clearHoverJs.contains("mouseleave"))
+        assertTrue(clearHoverJs.contains("mouseout"))
+        assertFalse(clearHoverJs.contains("mousemove"))
     }
 }
