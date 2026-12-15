@@ -634,6 +634,14 @@ class BrowserActivity : ComponentActivity() {
                     hintMessages.tryEmit("已拦截外部应用跳转请求")
                 }
 
+                override fun onMainFrameError(tabId: String, description: String) {
+                    val tab = tabManager.tabs.value.firstOrNull { it.id == tabId }
+                    if (tab != null && tab.isLocalHtml) {
+                        val suffix = description.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
+                        hintMessages.tryEmit("本地网页加载失败$suffix，请返回重试")
+                    }
+                }
+
                 override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) {
                     attachCustomFullscreenView(view)
                 }

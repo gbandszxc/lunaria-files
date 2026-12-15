@@ -983,7 +983,14 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         private var closed = false
         private val started = System.nanoTime()
 
-        fun open(): OpenedFile = openRetainedFile(path) { job?.ensureActive() }.also { opened = it }
+        private fun ensureNotCancelled() {
+            // 仅在调用协程确实被取消时中断读取，避免打开流使用的短生命周期作用域正常完成后误触发 CancellationException。
+            if (job?.isCancelled == true) {
+                throw CancellationException("SMB 流读取已取消")
+            }
+        }
+
+        fun open(): OpenedFile = openRetainedFile(path) { ensureNotCancelled() }.also { opened = it }
 
         override fun read(): Int {
             if (!hasData()) return -1
@@ -1002,19 +1009,19 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
 
         private fun hasData(): Boolean {
             check(!closed) { "流已关闭" }
-            job?.ensureActive()
+            ensureNotCancelled()
             if (position < data.size) return true
             if (eof || offset == length) return false
             data = retryConnectionOnce(retryable = { mayReconnect && isRetryableSmbFailure(it) }, reset = {
                 mayReconnect = false
             }) {
-                job?.ensureActive()
+                ensureNotCancelled()
                 val current = opened ?: open()
                 try {
                     readChunk(current)
                 } catch (error: Exception) {
                     // Coil interrupts the decoder on a photo change; SMBJ wraps that interruption as a transport error.
-                    job?.ensureActive()
+                    ensureNotCancelled()
                     if (isRetryableSmbFailure(error)) {
                         pending.clear()
                         nextOffset = offset
@@ -1035,7 +1042,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         private fun readChunk(current: OpenedFile): ByteArray {
             val chunkSize = minOf(current.readBufferSize, READ_AHEAD_CHUNK_BYTES)
             while (nextOffset < readAheadEnd && pending.size < READ_AHEAD_REQUESTS) {
-                job?.ensureActive()
+                ensureNotCancelled()
                 val requested = minOf(chunkSize.toLong(), readAheadEnd - nextOffset).toInt()
                 pending.addLast(PendingRead(nextOffset, requested, AsyncFileReader.read(current.file, nextOffset, requested)))
                 nextOffset += requested
@@ -1056,7 +1063,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                 throw error
             }
             if (next === request) pending.removeFirst()
-            job?.ensureActive()
+            ensureNotCancelled()
             val bytes = decodeReadResponse(response, request.length)
             if (bytes.isEmpty() && offset < (length ?: readAheadEnd)) throw EOFException("SMB 文件读取提前结束")
             return bytes

@@ -16,6 +16,9 @@ import java.net.HttpURLConnection
 import java.net.Socket
 import java.net.URI
 import kotlin.io.path.createTempDirectory
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -307,6 +310,83 @@ class LocalHtmlProxyServerTest {
             assertEquals(200, httpGet(s3.entryUrl).status)
             fakeNowMs = 15_000L
             assertEquals(403, httpGet(s3.entryUrl).status)
+        }
+    }
+
+    @Test
+    fun `active job capturing stream like SmbInputStream serves small html with Content-Length, streams large payloads, and maps first-read errors`() {
+        val sampleHtmlBytes = """
+            <!DOCTYPE html>
+            <html lang="zh-CN">
+            <head><meta charset="utf-8"><title>无题（请勿按下）</title>
+            <style>.grain{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3C/svg%3E");}</style>
+            </head>
+            <body><button>请勿按下</button><script>console.log('ok');</script></body>
+            </html>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val largePayload = ByteArray(100 * 1024) { idx -> (idx * 17 + 3).toByte() }
+
+        class JobCheckedStream(
+            private val data: ByteArray,
+            private val job: Job?,
+            private val failOnFirstRead: Boolean = false,
+        ) : InputStream() {
+            private var pos = 0
+
+            override fun read(): Int {
+                val single = ByteArray(1)
+                val count = read(single, 0, 1)
+                return if (count <= 0) -1 else single[0].toInt() and 0xFF
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                job?.ensureActive()
+                if (failOnFirstRead) throw IOException("simulated first read failure")
+                if (pos >= data.size) return -1
+                val toRead = minOf(len, 4096, data.size - pos)
+                data.copyInto(b, off, pos, pos + toRead)
+                pos += toRead
+                return toRead
+            }
+        }
+
+        val jobCheckedSource = object : FileSource {
+            override val key = "smb:job-check"
+            override val kind = SourceKind.Smb
+            override val title = "JobCheckNAS"
+
+            override suspend fun list(path: String): List<FileItem> = emptyList()
+            override suspend fun readRange(path: String, offset: Long, maxBytes: Int): ByteArray = ByteArray(0)
+            override suspend fun copyTo(path: String, target: File) = Unit
+
+            override suspend fun openStream(path: String): InputStream {
+                val job = currentCoroutineContext()[Job]
+                return when (path) {
+                    "!Temp/index.html" -> JobCheckedStream(sampleHtmlBytes, job)
+                    "!Temp/large.bin" -> JobCheckedStream(largePayload, job)
+                    "!Temp/broken-read.html" -> JobCheckedStream(ByteArray(0), job, failOnFirstRead = true)
+                    else -> throw FileNotFoundException(path)
+                }
+            }
+        }
+
+        LocalHtmlProxyEngine().use { engine ->
+            val session = engine.registerSession(jobCheckedSource, "!Temp/index.html")
+            val base = URI(session.entryUrl)
+
+            val htmlResp = httpGet(session.entryUrl)
+            assertEquals(200, htmlResp.status)
+            assertEquals("text/html; charset=utf-8", htmlResp.header("Content-Type"))
+            assertEquals(sampleHtmlBytes.size.toString(), htmlResp.header("Content-Length"))
+            assertContentEquals(sampleHtmlBytes, htmlResp.body)
+
+            val largeResp = httpGet(base.resolve("./large.bin").toString())
+            assertEquals(200, largeResp.status)
+            assertEquals(null, largeResp.header("Content-Length"))
+            assertContentEquals(largePayload, largeResp.body)
+
+            val brokenResp = httpGet(base.resolve("./broken-read.html").toString())
+            assertEquals(500, brokenResp.status)
         }
     }
 

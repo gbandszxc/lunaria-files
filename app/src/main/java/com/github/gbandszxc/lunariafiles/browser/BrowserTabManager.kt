@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -85,6 +86,7 @@ interface BrowserTabCallbacks {
         contentLength: Long,
     ) {}
     fun onExternalSchemeBlocked(url: String) {}
+    fun onMainFrameError(tabId: String, description: String) {}
 }
 
 /**
@@ -601,6 +603,38 @@ class BrowserTabManager(
                     )
                 }
                 callbacks.onPageFinished(tabId, resolvedUrl, pageTitle)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                if (request?.isForMainFrame == true) {
+                    updateTab(tabId) { current ->
+                        current.copy(isLoading = false, progress = 100)
+                    }
+                    callbacks.onMainFrameError(
+                        tabId = tabId,
+                        description = error?.description?.toString().orEmpty(),
+                    )
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?,
+            ) {
+                if (request?.isForMainFrame == true) {
+                    val status = errorResponse?.statusCode ?: 0
+                    if (status >= 400) {
+                        callbacks.onMainFrameError(
+                            tabId = tabId,
+                            description = "HTTP $status ${errorResponse?.reasonPhrase.orEmpty()}".trim(),
+                        )
+                    }
+                }
             }
         }
 

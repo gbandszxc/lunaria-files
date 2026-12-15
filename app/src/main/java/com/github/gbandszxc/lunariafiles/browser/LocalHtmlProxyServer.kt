@@ -3,6 +3,7 @@ package com.github.gbandszxc.lunariafiles.browser
 import com.github.gbandszxc.lunariafiles.data.FileSource
 import com.hierynomus.mserref.NtStatus
 import com.hierynomus.mssmb2.SMBApiException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -268,26 +269,58 @@ internal class LocalHtmlProxyEngine(
             return
         }
 
-        val stream = try {
-            // 显式切到 Dispatchers.IO 打开数据源流，与 socket 工作线程池隔离避免池耗尽死锁。
-            runBlocking(Dispatchers.IO) { session.source.openStream(targetPath) }
-        } catch (error: Throwable) {
-            val (status, reason) = mapOpenStreamError(error)
-            writeError(output, status, reason, isHead = isHead)
-            return
-        }
+        val contentType = contentTypeForPath(targetPath)
+        var headersWritten = false
+        try {
+            runBlocking(Dispatchers.IO) {
+                session.source.openStream(targetPath).use { inputStream ->
+                    if (isHead) {
+                        writeSuccessHeaders(output, contentType, contentLength = null)
+                        headersWritten = true
+                        return@use
+                    }
 
-        stream.use { inputStream ->
-            writeSuccessHeaders(output, contentTypeForPath(targetPath))
-            output.flush()
-            if (!isHead) {
-                val buffer = ByteArray(STREAM_BUFFER_BYTES)
-                while (true) {
-                    val count = inputStream.read(buffer)
-                    if (count < 0) break
-                    output.write(buffer, 0, count)
+                    // 在发送 200 响应头之前先预读首块数据：若在首读阶段发生流异常或误判，仍可返回规范错误状态码；
+                    // 若整文件不超过首块上限，则直接携带精确 Content-Length 发送。
+                    val initialBuf = ByteArray(INITIAL_PROBE_BUFFER_BYTES)
+                    var initialLen = 0
+                    var reachedEof = false
+                    while (initialLen < initialBuf.size) {
+                        val read = inputStream.read(initialBuf, initialLen, initialBuf.size - initialLen)
+                        if (read < 0) {
+                            reachedEof = true
+                            break
+                        }
+                        if (read > 0) {
+                            initialLen += read
+                        }
+                    }
+
+                    val contentLength = if (reachedEof) initialLen.toLong() else null
+                    writeSuccessHeaders(output, contentType, contentLength = contentLength)
+                    headersWritten = true
+                    if (initialLen > 0) {
+                        output.write(initialBuf, 0, initialLen)
+                    }
+                    if (!reachedEof) {
+                        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                        while (true) {
+                            val count = inputStream.read(buffer)
+                            if (count < 0) break
+                            if (count > 0) output.write(buffer, 0, count)
+                        }
+                    }
+                    output.flush()
                 }
             }
+        } catch (error: Throwable) {
+            if (error is CancellationException && headersWritten) throw error
+            if (!headersWritten) {
+                val (status, reason) = mapOpenStreamError(error)
+                writeError(output, status, reason, isHead = isHead)
+                return
+            }
+            throw error
         }
     }
 
@@ -442,10 +475,17 @@ internal class LocalHtmlProxyEngine(
         }
     }
 
-    private fun writeSuccessHeaders(output: OutputStream, contentType: String) {
-        val headers = buildString(192) {
+    private fun writeSuccessHeaders(
+        output: OutputStream,
+        contentType: String,
+        contentLength: Long? = null,
+    ) {
+        val headers = buildString(224) {
             append("HTTP/1.1 200 OK\r\n")
             append("Content-Type: ").append(contentType).append("\r\n")
+            if (contentLength != null) {
+                append("Content-Length: ").append(contentLength).append("\r\n")
+            }
             append("X-Content-Type-Options: nosniff\r\n")
             append("Cache-Control: no-store\r\n")
             append("Connection: close\r\n")
@@ -507,6 +547,7 @@ internal class LocalHtmlProxyEngine(
         private const val MAX_HEADER_LINE_BYTES = 8 * 1024
         private const val MAX_HEADER_COUNT = 128
         private const val MAX_TOTAL_HEADER_BYTES = 64 * 1024
+        private const val INITIAL_PROBE_BUFFER_BYTES = 64 * 1024
         private const val STREAM_BUFFER_BYTES = 16 * 1024
         private const val IO_BUFFER_BYTES = 16 * 1024
         private const val HEX_LOWER = "0123456789abcdef"
