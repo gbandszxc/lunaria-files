@@ -39,12 +39,15 @@ internal object WebNavigationProbe {
 
     private const val INTERACTIVE_SELECTOR =
         "a[href], button, input:not([type=\"hidden\"]), textarea, select, video, summary, " +
-            "[role=\"button\"], [role=\"link\"], [tabindex]:not([tabindex=\"-1\"]), [onclick]"
+            "[role=\"button\"], [role=\"link\"], [role=\"slider\"], [tabindex]:not([tabindex=\"-1\"]), [onclick]"
 
     private const val JS_SHARED_HELPERS = """
         var SELECTOR = '$INTERACTIVE_SELECTOR';
-        var iw = window.innerWidth || document.documentElement.clientWidth || 1;
-        var ih = window.innerHeight || document.documentElement.clientHeight || 1;
+        var vv = window.visualViewport;
+        var iw = (vv && vv.width > 0) ? vv.width : (window.innerWidth || document.documentElement.clientWidth || 1);
+        var ih = (vv && vv.height > 0) ? vv.height : (window.innerHeight || document.documentElement.clientHeight || 1);
+        var vvL = vv ? (vv.offsetLeft || 0) : 0;
+        var vvT = vv ? (vv.offsetTop || 0) : 0;
         var scaleX = vw / iw;
         var scaleY = vh / ih;
 
@@ -114,17 +117,21 @@ internal object WebNavigationProbe {
 
         function toTarget(el) {
             var r = el.getBoundingClientRect();
-            var visL = Math.max(0, Math.min(iw, r.left));
-            var visR = Math.max(0, Math.min(iw, r.right));
-            var visT = Math.max(0, Math.min(ih, r.top));
-            var visB = Math.max(0, Math.min(ih, r.bottom));
-            var cxCss = visR > visL ? (visL + visR) * 0.5 : (r.left + r.right) * 0.5;
-            var cyCss = visB > visT ? (visT + visB) * 0.5 : (r.top + r.bottom) * 0.5;
+            var relL = r.left - vvL;
+            var relT = r.top - vvT;
+            var relR = r.right - vvL;
+            var relB = r.bottom - vvT;
+            var visL = Math.max(0, Math.min(iw, relL));
+            var visR = Math.max(0, Math.min(iw, relR));
+            var visT = Math.max(0, Math.min(ih, relT));
+            var visB = Math.max(0, Math.min(ih, relB));
+            var cxCss = visR > visL ? (visL + visR) * 0.5 : (relL + relR) * 0.5;
+            var cyCss = visB > visT ? (visT + visB) * 0.5 : (relT + relB) * 0.5;
             return {
-                leftPx: r.left * scaleX,
-                topPx: r.top * scaleY,
-                rightPx: r.right * scaleX,
-                bottomPx: r.bottom * scaleY,
+                leftPx: relL * scaleX,
+                topPx: relT * scaleY,
+                rightPx: relR * scaleX,
+                bottomPx: relB * scaleY,
                 centerX: cxCss * scaleX,
                 centerY: cyCss * scaleY,
                 label: extractLabel(el),
@@ -142,10 +149,12 @@ internal object WebNavigationProbe {
         webView: WebView,
         viewX: Float,
         viewY: Float,
+        viewportWidthPx: Int = webView.width,
+        viewportHeightPx: Int = webView.height,
         onResult: (WebInteractiveTarget?) -> Unit,
     ) {
-        val vw = webView.width
-        val vh = webView.height
+        val vw = if (viewportWidthPx > 0) viewportWidthPx else webView.width
+        val vh = if (viewportHeightPx > 0) viewportHeightPx else webView.height
         if (vw <= 0 || vh <= 0) {
             onResult(null)
             return
@@ -158,12 +167,26 @@ internal object WebNavigationProbe {
                 var vx = $viewX;
                 var vy = $viewY;
                 $JS_SHARED_HELPERS
-                var cssX = vx / scaleX;
-                var cssY = vy / scaleY;
+                var cssX = vvL + (vx / scaleX);
+                var cssY = vvT + (vy / scaleY);
+
+                function collectElementsFromPoint(root, px, py, depth, out) {
+                    if (!root || !root.elementsFromPoint || depth > 3) return;
+                    var list = root.elementsFromPoint(px, py);
+                    if (!list) return;
+                    for (var i = 0; i < list.length; i++) {
+                        var node = list[i];
+                        if (node && node.shadowRoot && node.shadowRoot !== root) {
+                            collectElementsFromPoint(node.shadowRoot, px, py, depth + 1, out);
+                        }
+                        out.push(node);
+                    }
+                }
 
                 function resolveInteractiveAt(px, py) {
-                    if (px < 0 || py < 0 || px > iw || py > ih) return null;
-                    var stack = document.elementsFromPoint ? document.elementsFromPoint(px, py) : [];
+                    if (px < vvL || py < vvT || px > vvL + iw || py > vvT + ih) return null;
+                    var stack = [];
+                    collectElementsFromPoint(document, px, py, 0, stack);
                     for (var i = 0; i < stack.length; i++) {
                         var node = stack[i];
                         if (!node || node === document.body || node === document.documentElement) continue;
@@ -197,8 +220,8 @@ internal object WebNavigationProbe {
                 var best = null;
                 var bestDist = Infinity;
                 for (var k = 0; k < offsets.length; k++) {
-                    var ox = Math.max(0, Math.min(iw - 1, cssX + offsets[k][0]));
-                    var oy = Math.max(0, Math.min(ih - 1, cssY + offsets[k][1]));
+                    var ox = Math.max(vvL, Math.min(vvL + iw - 1, cssX + offsets[k][0]));
+                    var oy = Math.max(vvT, Math.min(vvT + ih - 1, cssY + offsets[k][1]));
                     var cand = resolveInteractiveAt(ox, oy);
                     if (!cand) continue;
                     var r = cand.getBoundingClientRect();
@@ -265,7 +288,10 @@ internal object WebNavigationProbe {
                 $JS_SHARED_HELPERS
 
                 function inViewport(r, mTop, mBottom, mLeft, mRight) {
-                    return r.bottom > -mTop && r.top < ih + mBottom && r.right > -mLeft && r.left < iw + mRight;
+                    return (r.bottom - vvT) > -mTop &&
+                        (r.top - vvT) < ih + mBottom &&
+                        (r.right - vvL) > -mLeft &&
+                        (r.left - vvL) < iw + mRight;
                 }
 
                 function collectInViewport(mTop, mBottom, mLeft, mRight) {
@@ -284,7 +310,10 @@ internal object WebNavigationProbe {
                     window.__lunariaFocusEl = el;
                     try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (__) {} }
                     var r = el.getBoundingClientRect();
-                    var offscreen = r.top < 0 || r.bottom > ih || r.left < 0 || r.right > iw;
+                    var offscreen = (r.top - vvT) < 0 ||
+                        (r.bottom - vvT) > ih ||
+                        (r.left - vvL) < 0 ||
+                        (r.right - vvL) > iw;
                     if (offscreen && el.scrollIntoView) {
                         try {
                             el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
@@ -302,8 +331,8 @@ internal object WebNavigationProbe {
                 }
                 if (cur) {
                     var crCheck = cur.getBoundingClientRect();
-                    if (crCheck.bottom < -ih * 0.5 || crCheck.top > ih * 1.5 ||
-                        crCheck.right < -iw * 0.5 || crCheck.left > iw * 1.5) {
+                    if ((crCheck.bottom - vvT) < -ih * 0.5 || (crCheck.top - vvT) > ih * 1.5 ||
+                        (crCheck.right - vvL) < -iw * 0.5 || (crCheck.left - vvL) > iw * 1.5) {
                         cur = null;
                     }
                 }
@@ -607,8 +636,9 @@ internal object WebNavigationProbe {
             (function() {
                 var vw = $vw;
                 var vh = $vh;
-                var iw = window.innerWidth || document.documentElement.clientWidth || 1;
-                var ih = window.innerHeight || document.documentElement.clientHeight || 1;
+                var vv = window.visualViewport;
+                var iw = (vv && vv.width > 0) ? vv.width : (window.innerWidth || document.documentElement.clientWidth || 1);
+                var ih = (vv && vv.height > 0) ? vv.height : (window.innerHeight || document.documentElement.clientHeight || 1);
                 var dx = ($deltaViewXPx) * (iw / vw);
                 var dy = ($deltaViewYPx) * (ih / vh);
                 var se = document.scrollingElement || document.documentElement;

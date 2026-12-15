@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -769,6 +770,11 @@ class BrowserActivity : ComponentActivity() {
                                     }
                                 },
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .displayCutoutPadding(),
+                            ) {
                             // 底层硬件加速 WebView 舞台
                             WebViewStage(
                                 activeWebView = activeWebView,
@@ -1211,6 +1217,7 @@ class BrowserActivity : ComponentActivity() {
                                     .padding(bottom = 24.dp)
                                     .zIndex(30f),
                             )
+                            }
                         }
                     }
                 }

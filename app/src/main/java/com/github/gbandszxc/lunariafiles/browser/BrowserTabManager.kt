@@ -22,6 +22,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavMode
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserPluginOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserUserAgent
@@ -122,6 +125,8 @@ class BrowserTabManager(
     /** 按最近使用顺序保存活跃 WebView；头部是最久未使用的可淘汰实例。 */
     private val liveWebViews = LinkedHashMap<String, WebView>(4, 0.75f, false)
     private val localHtmlFlags = mutableMapOf<String, Boolean>()
+    private val desktopViewportScripts = mutableMapOf<String, ScriptHandler>()
+    private val appliedDesktopSpecs = mutableMapOf<String, DesktopViewportSpec>()
     private val systemDefaultUserAgent: String by lazy {
         runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
     }
@@ -189,6 +194,7 @@ class BrowserTabManager(
             } else {
                 if (existingView != null) {
                     liveWebViews.remove(current.id)
+                    clearDesktopViewportState(current.id)
                     destroyWebView(existingView)
                 }
                 ensureWebViewForTab(updated, loadInitialUrl = false)
@@ -247,6 +253,7 @@ class BrowserTabManager(
 
         liveWebViews.remove(id)?.let(::destroyWebView)
         localHtmlFlags.remove(id)
+        clearDesktopViewportState(id)
 
         val remaining = currentTabs.filterNot { it.id == id }
         if (remaining.isEmpty()) {
@@ -305,6 +312,7 @@ class BrowserTabManager(
         val current = currentActiveTab()
         liveWebViews.remove(current.id)?.let(::destroyWebView)
         localHtmlFlags.remove(current.id)
+        clearDesktopViewportState(current.id)
         updateTab(current.id) {
             it.copy(
                 url = "",
@@ -447,6 +455,9 @@ class BrowserTabManager(
     /** 销毁所有 WebView 实例，在 Activity 销毁时调用。 */
     fun destroyAll() {
         exitCustomFullscreen()
+        desktopViewportScripts.values.forEach { runCatching { it.remove() } }
+        desktopViewportScripts.clear()
+        appliedDesktopSpecs.clear()
         liveWebViews.values.toList().forEach(::destroyWebView)
         liveWebViews.clear()
         localHtmlFlags.clear()
@@ -471,7 +482,7 @@ class BrowserTabManager(
             loadWithOverviewMode = true
             mediaPlaybackRequiresUserGesture = false
             setSupportZoom(true)
-            builtInZoomControls = false
+            builtInZoomControls = true
             displayZoomControls = false
             setSupportMultipleWindows(true)
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -483,6 +494,18 @@ class BrowserTabManager(
             allowUniversalAccessFromFileURLs = false
         }
         applySettingsToWebView(webView, tab)
+
+        var lastLayoutWidth = 0
+        webView.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val newWidth = right - left
+            if (newWidth > 0 && newWidth != lastLayoutWidth) {
+                lastLayoutWidth = newWidth
+                val currentTab = _tabs.value.firstOrNull { it.id == tab.id }
+                if (currentTab != null) {
+                    applySettingsToWebView(webView, currentTab)
+                }
+            }
+        }
 
         runCatching {
             CookieManager.getInstance().setAcceptCookie(true)
@@ -534,6 +557,12 @@ class BrowserTabManager(
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                if (view != null) {
+                    applyDesktopViewportRuntime(tabId, view, checkOverflow = false)
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 val pageTitle = view?.title?.takeIf { it.isNotBlank() }
                 val resolvedUrl = url.orEmpty()
@@ -545,6 +574,17 @@ class BrowserTabManager(
                         progress = 100,
                         canGoBack = view?.canGoBack() ?: current.canGoBack,
                         canGoForward = view?.canGoForward() ?: current.canGoForward,
+                    )
+                }
+                if (view != null) {
+                    applyDesktopViewportRuntime(tabId, view, checkOverflow = true)
+                    view.postDelayed(
+                        {
+                            if (liveWebViews[tabId] === view) {
+                                applyDesktopViewportRuntime(tabId, view, checkOverflow = true)
+                            }
+                        },
+                        450L,
                     )
                 }
                 callbacks.onPageFinished(tabId, resolvedUrl, pageTitle)
@@ -580,8 +620,7 @@ class BrowserTabManager(
             ): Boolean {
                 val hit = view?.hitTestResult
                 val targetUrl = hit?.takeIf {
-                    it.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
-                        it.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                    it.type == WebView.HitTestResult.SRC_ANCHOR_TYPE
                 }?.extra
                 if (!callbacks.onCreateWindow(tabId, targetUrl, isUserGesture)) return false
                 if (!targetUrl.isNullOrBlank()) {
@@ -660,6 +699,7 @@ class BrowserTabManager(
             val eldestId = liveWebViews.keys.firstOrNull { it != tab.id } ?: break
             val eldestView = liveWebViews.remove(eldestId) ?: break
             localHtmlFlags.remove(eldestId)
+            clearDesktopViewportState(eldestId)
             val bundle = Bundle()
             val thumb = captureThumbnail(eldestView)
             val saved = runCatching { eldestView.saveState(bundle) != null }.getOrDefault(false)
@@ -706,14 +746,83 @@ class BrowserTabManager(
         liveWebViews[tabId] = webView
     }
 
-    private fun applySettingsToWebView(webView: WebView, tab: BrowserTabState) {
+    private fun computeSpecForTab(webView: WebView, tab: BrowserTabState): DesktopViewportSpec {
         val effectiveZoom = (tab.zoomPercentOverride ?: callbacks.resolveZoomPercent(tab))
             .coerceIn(BrowserPluginOptions.ZOOM_RANGE)
         val effectiveUa = tab.userAgentOverride ?: callbacks.resolveUserAgent(tab)
+        val widthPx = webView.width.takeIf { it > 0 } ?: context.resources.displayMetrics.widthPixels
+        val density = webView.resources.displayMetrics.density
+        return DesktopViewportAdapter.computeSpec(
+            viewportWidthPx = widthPx,
+            density = density,
+            zoomPercent = effectiveZoom,
+            userAgent = effectiveUa,
+        )
+    }
+
+    private fun applyDesktopViewportRuntime(
+        tabId: String,
+        webView: WebView,
+        checkOverflow: Boolean,
+    ) {
+        val tab = _tabs.value.firstOrNull { it.id == tabId } ?: return
+        if (tab.isHome) return
+        val spec = computeSpecForTab(webView, tab)
+        if (spec.enabled) {
+            webView.evaluateJavascript(
+                DesktopViewportAdapter.buildRuntimeApplyScript(
+                    spec = spec,
+                    checkOverflow = checkOverflow && spec.allowAutoFitOverflow,
+                ),
+                null,
+            )
+        }
+    }
+
+    private fun clearDesktopViewportState(tabId: String) {
+        desktopViewportScripts.remove(tabId)?.let { runCatching { it.remove() } }
+        appliedDesktopSpecs.remove(tabId)
+    }
+
+    private fun applySettingsToWebView(webView: WebView, tab: BrowserTabState) {
+        val effectiveUa = tab.userAgentOverride ?: callbacks.resolveUserAgent(tab)
         val uaString = mapUserAgent(effectiveUa)
+        val spec = computeSpecForTab(webView, tab)
         webView.settings.apply {
-            if (textZoom != effectiveZoom) textZoom = effectiveZoom
+            if (textZoom != spec.textZoomPercent) textZoom = spec.textZoomPercent
+            if (loadWithOverviewMode != spec.loadWithOverviewMode) {
+                loadWithOverviewMode = spec.loadWithOverviewMode
+            }
             if (userAgentString != uaString) userAgentString = uaString
+        }
+        if (spec.enabled) {
+            val previousSpec = appliedDesktopSpecs[tab.id]
+            if (previousSpec != spec) {
+                appliedDesktopSpecs[tab.id] = spec
+                desktopViewportScripts.remove(tab.id)?.let { runCatching { it.remove() } }
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    runCatching {
+                        WebViewCompat.addDocumentStartJavaScript(
+                            webView,
+                            DesktopViewportAdapter.buildDocumentStartScript(spec),
+                            setOf("*"),
+                        )
+                    }.getOrNull()?.let { ref ->
+                        desktopViewportScripts[tab.id] = ref
+                    }
+                }
+                if (!tab.isHome && !tab.isLoading) {
+                    webView.evaluateJavascript(
+                        DesktopViewportAdapter.buildRuntimeApplyScript(
+                            spec = spec,
+                            checkOverflow = spec.allowAutoFitOverflow,
+                        ),
+                        null,
+                    )
+                }
+            }
+        } else {
+            clearDesktopViewportState(tab.id)
         }
     }
 
