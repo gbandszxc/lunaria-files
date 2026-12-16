@@ -67,22 +67,73 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 
+private const val CURSOR_SLOW_START_SPEED_DP = 115f
 private const val CURSOR_BASE_SPEED_DP = 280f
-private const val CURSOR_MAX_SPEED_DP = 1150f
-private const val CURSOR_ACCEL_SEC = 0.55f
+private const val CURSOR_MAX_SPEED_DP = 1180f
+private const val CURSOR_SLOW_PHASE_SEC = 0.18f
+private const val CURSOR_RAMP_PHASE_SEC = 0.47f
+private const val CURSOR_PRECISION_MIN_SPEED_DP = 42f
+private const val CURSOR_PRECISION_MAX_SPEED_DP = 125f
+private const val CURSOR_PRECISION_ACCEL_SEC = 0.45f
 private const val EDGE_SCROLL_MARGIN_DP = 44f
 private const val EDGE_SCROLL_MIN_SPEED_DP = 460f
 private const val EDGE_SCROLL_MAX_SPEED_DP = 920f
 private const val PROBE_DEBOUNCE_NANOS = 50_000_000L
+private const val HOVER_SYNC_PRECISION_THROTTLE_NANOS = 24_000_000L
 private const val HOVER_SYNC_THROTTLE_NANOS = 32_000_000L
+private const val HOVER_SYNC_FAST_THROTTLE_NANOS = 55_000_000L
 private const val JS_SCROLL_FALLBACK_COOLDOWN_NANOS = 90_000_000L
 private const val PRESS_PULSE_MS = 130L
 private const val DIAGONAL_INV_SQRT2 = 0.70710677f
 private const val SMALL_TARGET_MAX_SIZE_DP = 180f
+private const val SMALL_CURSOR_PULL_SIZE_DP = 56f
 
-private val CURSOR_BOX_SIZE = 36.dp
-private val CURSOR_RING_RADIUS = 12.dp
+private val CURSOR_BOX_SIZE = 44.dp
+private const val CURSOR_RING_NORMAL_DP = 12f
+private const val CURSOR_RING_PRECISION_DP = 8f
 private val TARGET_FRAME_PAD = 3.dp
+
+/**
+ * 磁吸光标精细减速状态。
+ */
+internal enum class CursorPrecisionState {
+    /** 常规三段式平滑变速模式。 */
+    Off,
+    /** 按住返回键/修饰键组合微调中（松开即恢复常规速度）。 */
+    Chord,
+    /** 长按返回键已锁定精细慢速模式（单键红外遥控器兜底，再按返回恢复）。 */
+    Locked,
+}
+
+/**
+ * 计算磁吸光标实时移动速度（dp/s）：
+ * - 精细模式：42 → 125 dp/s 柔和起落，便于瞄准大屏小图标；
+ * - 常规模式：前 0.18s 保持 115 → 280 dp/s 温和起步，随后 0.47s 内平滑拉升至 1180 dp/s 跨屏巡航。
+ */
+internal fun computeCursorSpeedDp(holdDurationSec: Float, precisionMode: Boolean): Float {
+    val safeHold = holdDurationSec.coerceAtLeast(0f)
+    if (precisionMode) {
+        val t = (safeHold / CURSOR_PRECISION_ACCEL_SEC).coerceIn(0f, 1f)
+        val eased = t * t * (3f - 2f * t)
+        return CURSOR_PRECISION_MIN_SPEED_DP +
+            (CURSOR_PRECISION_MAX_SPEED_DP - CURSOR_PRECISION_MIN_SPEED_DP) * eased
+    }
+    if (safeHold <= CURSOR_SLOW_PHASE_SEC) {
+        val t = (safeHold / CURSOR_SLOW_PHASE_SEC).coerceIn(0f, 1f)
+        val eased = t * t * (3f - 2f * t)
+        return CURSOR_SLOW_START_SPEED_DP +
+            (CURSOR_BASE_SPEED_DP - CURSOR_SLOW_START_SPEED_DP) * eased
+    }
+    val t = ((safeHold - CURSOR_SLOW_PHASE_SEC) / CURSOR_RAMP_PHASE_SEC).coerceIn(0f, 1f)
+    val eased = t * t * (3f - 2f * t)
+    return CURSOR_BASE_SPEED_DP + (CURSOR_MAX_SPEED_DP - CURSOR_BASE_SPEED_DP) * eased
+}
+
+/** 计算单次轻点方向键的微调步进（dp）。 */
+internal fun computeTapStepDp(precisionMode: Boolean): Float = if (precisionMode) 3.5f else 8f
+
+/** 计算确认点击时的边缘磁吸容差（dp）；精细模式下收窄至 6dp 以防拉偏。 */
+internal fun computeTapMarginDp(precisionMode: Boolean): Float = if (precisionMode) 6f else 28f
 
 /**
  * 计算磁吸光标实际点击落点（纯 Kotlin）：
@@ -149,6 +200,13 @@ internal class OpticalCursorController {
     var isMoving: Boolean by mutableStateOf(false)
         private set
 
+    private val _precisionState = mutableStateOf(CursorPrecisionState.Off)
+    val precisionState: CursorPrecisionState
+        get() = _precisionState.value
+
+    val isPrecisionMode: Boolean
+        get() = _precisionState.value != CursorPrecisionState.Off
+
     val heldDirections: MutableSet<Int> = mutableSetOf()
 
     var snappedTarget: WebInteractiveTarget? by mutableStateOf(null)
@@ -199,7 +257,7 @@ internal class OpticalCursorController {
         if (heldDirections.remove(direction) && heldDirections.isEmpty()) {
             isMoving = false
             if (!movedSinceDown && viewportWidth > 0f && viewportHeight > 0f) {
-                val stepPx = 18f * density
+                val stepPx = computeTapStepDp(isPrecisionMode) * density
                 val dx = when (direction) {
                     WebNavigationProbe.DIRECTION_RIGHT -> stepPx
                     WebNavigationProbe.DIRECTION_LEFT -> -stepPx
@@ -222,6 +280,21 @@ internal class OpticalCursorController {
             probePending = true
             wakeSignal.trySend(Unit)
         }
+    }
+
+    /** 更新精细减速模式状态，并在按键移动中无缝重置加速计时。 */
+    fun setPrecisionState(state: CursorPrecisionState) {
+        if (_precisionState.value != state) {
+            _precisionState.value = state
+            if (heldDirections.isNotEmpty() || probePending) {
+                wakeSignal.trySend(Unit)
+            }
+        }
+    }
+
+    /** 退出精细减速模式并恢复常规速度曲线。 */
+    fun clearPrecisionMode() {
+        setPrecisionState(CursorPrecisionState.Off)
     }
 
     /** 清理全部按住方向（弹窗、控制栏或模式切换时调用，防止按键粘滞）。 */
@@ -270,11 +343,13 @@ internal class OpticalCursorController {
     ) {
         var lastFrameNanos = 0L
         var holdDurationSec = 0f
+        var lastLoopPrecision = isPrecisionMode
 
         while (coroutineContext.isActive) {
             if (heldDirections.isEmpty() && !probePending && !pendingHoverSync) {
                 lastFrameNanos = 0L
                 holdDurationSec = 0f
+                lastLoopPrecision = isPrecisionMode
                 wakeSignal.receive()
                 continue
             }
@@ -289,6 +364,12 @@ internal class OpticalCursorController {
                     return@withFrameNanos
                 }
 
+                val currentPrecision = isPrecisionMode
+                if (currentPrecision != lastLoopPrecision) {
+                    holdDurationSec = 0f
+                    lastLoopPrecision = currentPrecision
+                }
+
                 val dt = if (lastFrameNanos == 0L) {
                     0.016f
                 } else {
@@ -301,9 +382,8 @@ internal class OpticalCursorController {
                 if (heldDirections.isNotEmpty()) {
                     movedSinceDown = true
                     holdDurationSec += dt
-                    val t = (holdDurationSec / CURSOR_ACCEL_SEC).coerceIn(0f, 1f)
-                    val eased = t * t * (3f - 2f * t)
-                    val speedPx = (CURSOR_BASE_SPEED_DP + (CURSOR_MAX_SPEED_DP - CURSOR_BASE_SPEED_DP) * eased) * density
+                    val speedDp = computeCursorSpeedDp(holdDurationSec, currentPrecision)
+                    val speedPx = speedDp * density
 
                     var vx = (if (WebNavigationProbe.DIRECTION_RIGHT in heldDirections) 1f else 0f) -
                         (if (WebNavigationProbe.DIRECTION_LEFT in heldDirections) 1f else 0f)
@@ -320,7 +400,12 @@ internal class OpticalCursorController {
                         _cursorX.floatValue = nextX
                         _cursorY.floatValue = nextY
                         clearTargetIfFar(nextX, nextY)
-                        if (frameNanos - lastHoverSyncNanos >= HOVER_SYNC_THROTTLE_NANOS) {
+                        val hoverThrottleNanos = when {
+                            currentPrecision -> HOVER_SYNC_PRECISION_THROTTLE_NANOS
+                            speedDp > 400f -> HOVER_SYNC_FAST_THROTTLE_NANOS
+                            else -> HOVER_SYNC_THROTTLE_NANOS
+                        }
+                        if (frameNanos - lastHoverSyncNanos >= hoverThrottleNanos) {
                             lastHoverSyncNanos = frameNanos
                             dispatchGenericHover(
                                 targetView = inputTarget,
@@ -330,14 +415,18 @@ internal class OpticalCursorController {
                                 y = nextY,
                             )
                         }
-                        handleEdgeAutoScroll(
-                            webView = webViewProvider(),
-                            vx = vx,
-                            vy = vy,
-                            eased = eased,
-                            dt = dt,
-                            frameNanos = frameNanos,
-                        )
+                        if (!currentPrecision) {
+                            val edgeEased = ((speedDp - CURSOR_BASE_SPEED_DP) / (CURSOR_MAX_SPEED_DP - CURSOR_BASE_SPEED_DP))
+                                .coerceIn(0f, 1f)
+                            handleEdgeAutoScroll(
+                                webView = webViewProvider(),
+                                vx = vx,
+                                vy = vy,
+                                eased = edgeEased,
+                                dt = dt,
+                                frameNanos = frameNanos,
+                            )
+                        }
                         onCursorActivity()
                     }
                     lastMoveNanos = frameNanos
@@ -362,7 +451,7 @@ internal class OpticalCursorController {
                         probePending = false
                         val webView = webViewProvider()
                         if (webView != null) {
-                            probeAtCurrentCursor(webView, inputTarget)
+                            probeAtCurrentCursor(webView, inputTarget, currentPrecision)
                         }
                     }
                 }
@@ -370,10 +459,10 @@ internal class OpticalCursorController {
         }
     }
 
-    /** 在当前光标位置（小目标吸中心、宽目标保留准确 X/Y）合成触摸点击并触发按压脉冲。 */
+    /** 在当前光标位置（小目标吸中心、宽目标保留准确 X/Y；精细模式收窄容差防拉偏）合成触摸点击并触发按压脉冲。 */
     fun clickAtCursor(inputTargetView: View?) {
         if (inputTargetView == null) return
-        val marginPx = 28f * density
+        val marginPx = computeTapMarginDp(isPrecisionMode) * density
         val maxW = viewportWidth.coerceAtLeast(inputTargetView.width.toFloat()).coerceAtLeast(1f)
         val maxH = viewportHeight.coerceAtLeast(inputTargetView.height.toFloat()).coerceAtLeast(1f)
         val (tapX, tapY) = resolveCursorTapPoint(
@@ -504,6 +593,7 @@ internal class OpticalCursorController {
     private fun probeAtCurrentCursor(
         webView: WebView,
         inputTargetView: View? = webView,
+        precisionMode: Boolean = isPrecisionMode,
     ) {
         val gen = ++probeGeneration
         val x = _cursorX.floatValue
@@ -520,13 +610,20 @@ internal class OpticalCursorController {
             viewY = y,
             viewportWidthPx = vw,
             viewportHeightPx = vh,
+            precisionMode = precisionMode,
         ) { target ->
             if (gen != probeGeneration || heldDirections.isNotEmpty()) return@probeInteractiveTargetAt
             snappedTarget = target
-            if (target != null && viewportWidth > 0f && viewportHeight > 0f) {
+            if (target != null && !isPrecisionMode && viewportWidth > 0f && viewportHeight > 0f) {
                 val w = target.rightPx - target.leftPx
                 val h = target.bottomPx - target.topPx
-                if (w > 6f && h > 6f) {
+                val smallThreshold = SMALL_CURSOR_PULL_SIZE_DP * density
+                if (w in 4f..smallThreshold && h in 4f..smallThreshold) {
+                    if (x !in target.leftPx..target.rightPx || y !in target.topPx..target.bottomPx) {
+                        _cursorX.floatValue = target.centerX.coerceIn(0f, viewportWidth)
+                        _cursorY.floatValue = target.centerY.coerceIn(0f, viewportHeight)
+                    }
+                } else if (w > 6f && h > 6f) {
                     val clampedX = x.coerceIn(target.leftPx + 2f, target.rightPx - 2f)
                     val clampedY = y.coerceIn(target.topPx + 2f, target.bottomPx - 2f)
                     if (clampedX != x || clampedY != y) {
@@ -671,9 +768,19 @@ internal fun OpticalCursorOverlay(
         }
 
         if (navMode == BrowserNavMode.MagneticCursor) {
+            val precisionState = controller.precisionState
+            if (precisionState != CursorPrecisionState.Off) {
+                PrecisionModePill(
+                    precisionState = precisionState,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = TvSpacing.xl, bottom = TvSpacing.xl),
+                )
+            }
             OpticalCursorRing(
                 controller = controller,
                 isSnapped = snapped != null,
+                precisionMode = precisionState != CursorPrecisionState.Off,
             )
         }
     }
@@ -723,12 +830,18 @@ private fun SnappedTargetHighlight(target: WebInteractiveTarget) {
 private fun OpticalCursorRing(
     controller: OpticalCursorController,
     isSnapped: Boolean,
+    precisionMode: Boolean,
 ) {
     val motionEnabled = LocalTvMotionEnabled.current
     val pressScaleState = animateFloatAsState(
         targetValue = if (controller.pressed) 0.85f else 1f,
         animationSpec = TvMotion.pressSpring(motionEnabled),
         label = "optical-cursor-press",
+    )
+    val ringRadiusDpState = animateFloatAsState(
+        targetValue = if (precisionMode) CURSOR_RING_PRECISION_DP else CURSOR_RING_NORMAL_DP,
+        animationSpec = TvMotion.focusSpring(motionEnabled),
+        label = "optical-cursor-precision-radius",
     )
 
     Canvas(
@@ -744,7 +857,28 @@ private fun OpticalCursorRing(
             },
     ) {
         val center = Offset(size.width * 0.5f, size.height * 0.5f)
-        val radius = CURSOR_RING_RADIUS.toPx()
+        val radius = ringRadiusDpState.value.dp.toPx()
+
+        if (precisionMode) {
+            val tickInner = radius + 1.5.dp.toPx()
+            val tickOuter = radius + 5.5.dp.toPx()
+            val outlineStroke = 2.8.dp.toPx()
+            val innerStroke = 1.4.dp.toPx()
+            val tickColor = if (isSnapped) TvColors.FocusRing else TvColors.Accent
+            val tickDark = TvColors.OnFocus.copy(alpha = 0.72f)
+            val dirs = arrayOf(
+                Offset(0f, -1f),
+                Offset(0f, 1f),
+                Offset(-1f, 0f),
+                Offset(1f, 0f),
+            )
+            for (d in dirs) {
+                val p1 = Offset(center.x + d.x * tickInner, center.y + d.y * tickInner)
+                val p2 = Offset(center.x + d.x * tickOuter, center.y + d.y * tickOuter)
+                drawLine(color = tickDark, start = p1, end = p2, strokeWidth = outlineStroke)
+                drawLine(color = tickColor, start = p1, end = p2, strokeWidth = innerStroke)
+            }
+        }
 
         drawCircle(
             color = TvColors.OnFocus.copy(alpha = 0.52f),
@@ -753,12 +887,16 @@ private fun OpticalCursorRing(
             style = Stroke(width = 3.5.dp.toPx()),
         )
         drawCircle(
-            color = if (isSnapped) TvColors.AccentSoft else TvColors.Focus.copy(alpha = 0.16f),
+            color = when {
+                isSnapped -> TvColors.AccentSoft
+                precisionMode -> TvColors.Accent.copy(alpha = 0.14f)
+                else -> TvColors.Focus.copy(alpha = 0.16f)
+            },
             radius = radius,
             center = center,
         )
         drawCircle(
-            color = TvColors.FocusRing,
+            color = if (precisionMode) TvColors.Accent else TvColors.FocusRing,
             radius = radius,
             center = center,
             style = Stroke(width = 2.dp.toPx()),
@@ -769,9 +907,39 @@ private fun OpticalCursorRing(
             center = center,
         )
         drawCircle(
-            color = if (isSnapped) TvColors.Accent else TvColors.FocusRing,
+            color = if (isSnapped || precisionMode) TvColors.Accent else TvColors.FocusRing,
             radius = 2.2.dp.toPx(),
             center = center,
+        )
+    }
+}
+
+@Composable
+private fun PrecisionModePill(
+    precisionState: CursorPrecisionState,
+    modifier: Modifier = Modifier,
+) {
+    val label = when (precisionState) {
+        CursorPrecisionState.Chord -> "精细微调 · 松开返回恢复"
+        CursorPrecisionState.Locked -> "精细光标 · 按返回恢复"
+        CursorPrecisionState.Off -> return
+    }
+    Row(
+        modifier = modifier
+            .tvLiquidGlass(TvPillShape, tint = TvColors.GlassOverlay, elevationShadow = true)
+            .padding(horizontal = TvSpacing.lg, vertical = TvSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm),
+    ) {
+        Canvas(modifier = Modifier.size(8.dp)) {
+            drawCircle(color = TvColors.Accent)
+        }
+        Text(
+            text = label,
+            color = TvColors.TextPrimary,
+            style = TvType.label,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

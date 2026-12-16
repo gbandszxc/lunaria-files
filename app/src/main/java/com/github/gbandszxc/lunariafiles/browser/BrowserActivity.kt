@@ -578,6 +578,12 @@ class BrowserActivity : ComponentActivity() {
             },
             onNavigateBack = { tabManager.goBack() },
             onNavigateForward = { tabManager.goForward() },
+            onStageBack = {
+                if (!tabManager.goBackOrClose()) {
+                    finish()
+                }
+            },
+            onPrecisionHint = { msg -> hintMessages.tryEmit(msg) },
         )
 
         tabManager = BrowserTabManager(
@@ -745,9 +751,13 @@ class BrowserActivity : ComponentActivity() {
                             ?: pluginOptions.defaultNavMode
                         LaunchedEffect(effectiveNavMode) {
                             latestEffectiveNavMode = effectiveNavMode
+                            if (effectiveNavMode != BrowserNavMode.MagneticCursor) {
+                                browserKeyRouter.reset()
+                            }
                         }
                         LaunchedEffect(activeTabId, activeTab.url) {
                             cursorController.clearTarget()
+                            browserKeyRouter.clearPrecisionLock()
                             blockedPopupNotice = null
                             latestCompanionEditableFocused = false
                         }
@@ -809,7 +819,7 @@ class BrowserActivity : ComponentActivity() {
                                 setFullscreenQuickBarVisibleState(false)
                                 setFullscreenInputModeState(FullscreenInputMode.Cursor)
                                 sleepFullscreenCursor()
-                                cursorController.clearHeldDirections()
+                                browserKeyRouter.reset()
                                 cursorController.resetToCenter()
                                 delay(220L)
                                 cursorController.dismissHover(
@@ -821,7 +831,7 @@ class BrowserActivity : ComponentActivity() {
                                 setFullscreenQuickBarVisibleState(false)
                                 setFullscreenInputModeState(FullscreenInputMode.Cursor)
                                 sleepFullscreenCursor()
-                                cursorController.clearHeldDirections()
+                                browserKeyRouter.reset()
                                 cursorController.clearTarget()
                             }
                         }
@@ -1483,6 +1493,21 @@ class BrowserActivity : ComponentActivity() {
 
                 val keyCode = event.keyCode
                 if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
+                    if (latestFullscreenInputMode == FullscreenInputMode.Cursor && latestFullscreenCursorAwake) {
+                        wakeFullscreenCursor()
+                        browserKeyRouter.handleKeyEvent(
+                            event = event,
+                            webView = tabManager.activeWebView,
+                            navMode = BrowserNavMode.MagneticCursor,
+                            shortcuts = latestShortcuts,
+                            isStageActive = true,
+                            inputTargetView = fsView,
+                            allowLongPress = false,
+                            allowBackPrecision = true,
+                            onStageBackOverride = { tabManager.exitCustomFullscreen() },
+                        )
+                        return true
+                    }
                     browserKeyRouter.reset()
                     if (event.action == AndroidKeyEvent.ACTION_DOWN) return true
                     if (event.action == AndroidKeyEvent.ACTION_UP && !event.isCanceled) {
@@ -1529,6 +1554,24 @@ class BrowserActivity : ComponentActivity() {
 
                 if (latestFullscreenInputMode == FullscreenInputMode.Cursor) {
                     when (keyCode) {
+                        AndroidKeyEvent.KEYCODE_SHIFT_LEFT,
+                        AndroidKeyEvent.KEYCODE_SHIFT_RIGHT,
+                        AndroidKeyEvent.KEYCODE_BUTTON_L1,
+                        AndroidKeyEvent.KEYCODE_BUTTON_R1 -> {
+                            if (latestFullscreenCursorAwake) {
+                                wakeFullscreenCursor()
+                                browserKeyRouter.handleKeyEvent(
+                                    event = event,
+                                    webView = tabManager.activeWebView,
+                                    navMode = BrowserNavMode.MagneticCursor,
+                                    shortcuts = latestShortcuts,
+                                    isStageActive = true,
+                                    inputTargetView = fsView,
+                                    allowLongPress = false,
+                                )
+                            }
+                            return true
+                        }
                         AndroidKeyEvent.KEYCODE_DPAD_UP,
                         AndroidKeyEvent.KEYCODE_DPAD_DOWN,
                         AndroidKeyEvent.KEYCODE_DPAD_LEFT,
@@ -2128,6 +2171,9 @@ class BrowserActivity : ComponentActivity() {
     private fun sleepFullscreenCursor() {
         fullscreenCursorAwake = false
         latestFullscreenCursorAwake = false
+        if (::browserKeyRouter.isInitialized) {
+            browserKeyRouter.clearPrecisionLock()
+        }
     }
 
     private fun isMenuToggleKey(keyCode: Int): Boolean =

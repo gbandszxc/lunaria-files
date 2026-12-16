@@ -51,6 +51,18 @@ internal object WebNavigationProbe {
         var scaleX = vw / iw;
         var scaleY = vh / ih;
 
+        var styleCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+        function getStyle(el) {
+            if (!el) return null;
+            if (styleCache) {
+                var cached = styleCache.get(el);
+                if (cached !== undefined) return cached;
+            }
+            var st = window.getComputedStyle(el);
+            if (styleCache && st) styleCache.set(el, st);
+            return st;
+        }
+
         function isHugeWrapper(r) {
             return r.width > iw * 0.92 && r.height > ih * 0.85;
         }
@@ -71,7 +83,7 @@ internal object WebNavigationProbe {
             if (el.disabled || el.getAttribute('aria-hidden') === 'true') return false;
             var r = el.getBoundingClientRect();
             if (r.width < 4 || r.height < 4 || isHugeWrapper(r)) return false;
-            var st = window.getComputedStyle(el);
+            var st = getStyle(el);
             if (!st) return false;
             if (st.display === 'none' || st.visibility === 'hidden' || st.pointerEvents === 'none') return false;
             if (parseFloat(st.opacity) === 0) return false;
@@ -143,7 +155,8 @@ internal object WebNavigationProbe {
     """
 
     /**
-     * 在给定 View 像素坐标（含 ±14px 十字微偏移）探测最近的可交互 DOM 节点。
+     * 在给定 View 像素坐标探测最近的可交互 DOM 节点；
+     * 常规模式采用 12 点紧凑磁吸探针，精细模式仅在 ±5px 微环内精确探测。
      */
     internal fun probeInteractiveTargetAt(
         webView: WebView,
@@ -151,6 +164,7 @@ internal object WebNavigationProbe {
         viewY: Float,
         viewportWidthPx: Int = webView.width,
         viewportHeightPx: Int = webView.height,
+        precisionMode: Boolean = false,
         onResult: (WebInteractiveTarget?) -> Unit,
     ) {
         val vw = if (viewportWidthPx > 0) viewportWidthPx else webView.width
@@ -166,6 +180,7 @@ internal object WebNavigationProbe {
                 var vh = $vh;
                 var vx = $viewX;
                 var vy = $viewY;
+                var isPrecision = $precisionMode;
                 $JS_SHARED_HELPERS
                 var cssX = vvL + (vx / scaleX);
                 var cssY = vvT + (vy / scaleY);
@@ -190,23 +205,37 @@ internal object WebNavigationProbe {
                     for (var i = 0; i < stack.length; i++) {
                         var node = stack[i];
                         if (!node || node === document.body || node === document.documentElement) continue;
-                        var matched = node.closest ? node.closest(SELECTOR) : null;
-                        if (matched && isVisibleEl(matched)) return matched;
-                        var p = node;
+                        var cur = node;
                         var pointerCandidate = null;
-                        while (p && p.nodeType === 1 && p !== document.body && p !== document.documentElement) {
-                            var st = window.getComputedStyle(p);
-                            if (st && st.cursor === 'pointer') {
-                                var pr = p.getBoundingClientRect();
-                                if (!isHugeWrapper(pr)) {
-                                    pointerCandidate = p;
-                                } else {
-                                    break;
+                        while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement) {
+                            var tag = (cur.tagName || '').toLowerCase();
+                            var isInlineLeaf = tag === 'svg' || tag === 'path' || tag === 'use' || tag === 'g' ||
+                                tag === 'circle' || tag === 'rect' || tag === 'polygon' ||
+                                tag === 'i' || tag === 'em' || tag === 'strong' || tag === 'b';
+                            if (cur.matches && cur.matches(SELECTOR) && isVisibleEl(cur)) {
+                                if (pointerCandidate && isVisibleEl(pointerCandidate)) {
+                                    var pRect = pointerCandidate.getBoundingClientRect();
+                                    var sRect = cur.getBoundingClientRect();
+                                    if (pRect.width <= 120 && pRect.height <= 120 &&
+                                        pRect.width * pRect.height * 2 < sRect.width * sRect.height) {
+                                        return pointerCandidate;
+                                    }
                                 }
-                            } else if (pointerCandidate) {
-                                break;
+                                return cur;
                             }
-                            p = p.parentElement;
+                            if (!isInlineLeaf) {
+                                var st = getStyle(cur);
+                                var pst = cur.parentElement ? getStyle(cur.parentElement) : null;
+                                if (st && st.cursor === 'pointer' && (!pst || pst.cursor !== 'pointer')) {
+                                    var pr = cur.getBoundingClientRect();
+                                    if (!isHugeWrapper(pr)) {
+                                        if (!pointerCandidate) pointerCandidate = cur;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                            }
+                            cur = cur.parentElement;
                         }
                         if (pointerCandidate && isVisibleEl(pointerCandidate)) return pointerCandidate;
                     }
@@ -216,7 +245,13 @@ internal object WebNavigationProbe {
                 var direct = resolveInteractiveAt(cssX, cssY);
                 if (direct) return toTarget(direct);
 
-                var offsets = [[-14, 0], [14, 0], [0, -14], [0, 14]];
+                var offsets = isPrecision
+                    ? [[0, -5], [5, 0], [0, 5], [-5, 0]]
+                    : [
+                        [0, -8], [8, 0], [0, 8], [-8, 0],
+                        [-14, 0], [14, 0], [0, -14], [0, 14],
+                        [-10, -10], [10, -10], [-10, 10], [10, 10]
+                    ];
                 var best = null;
                 var bestDist = Infinity;
                 for (var k = 0; k < offsets.length; k++) {

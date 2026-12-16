@@ -15,9 +15,141 @@ import com.github.gbandszxc.lunariafiles.data.persistence.ShortcutBindings
 import kotlin.math.roundToInt
 
 /**
+ * 返回键组合与长按精细模式决策结果。
+ */
+internal enum class BackKeyResult {
+    Consumed,
+    TriggerNormalBack,
+}
+
+/**
+ * 纯 Kotlin 返回键组合 / 长按精细减速状态机：
+ * - 短按并抬起返回键：触发 [BackKeyResult.TriggerNormalBack]；
+ * - 按住返回键的同时按下方向键或确认键：进入瞬间组合微调（`Chord`），松开返回键后恢复常速且不触发返回；
+ * - 单独按住返回键超过长按阈值（550ms）：锁定精细慢速模式（`Locked`），适配单键红外遥控器，再按一次返回键恢复。
+ */
+internal class BackPrecisionChordTracker(
+    private val onStateChanged: (CursorPrecisionState) -> Unit = {},
+    private val onHint: (String) -> Unit = {},
+) {
+    private var backHeld = false
+    private var backChordUsed = false
+    private var backLongPressArmed = false
+    private var precisionLocked = false
+    private var backDownUnlocking = false
+    private val heldModifiers = mutableSetOf<Int>()
+
+    val currentState: CursorPrecisionState
+        get() = when {
+            precisionLocked -> CursorPrecisionState.Locked
+            heldModifiers.isNotEmpty() || (backHeld && (backChordUsed || backLongPressArmed)) -> CursorPrecisionState.Chord
+            else -> CursorPrecisionState.Off
+        }
+
+    fun shouldSchedulePreviewTimer(): Boolean = backHeld && !backDownUnlocking && !precisionLocked
+
+    fun onBackDown(repeatCount: Int): BackKeyResult {
+        if (repeatCount > 0) return BackKeyResult.Consumed
+        if (precisionLocked) {
+            backHeld = true
+            backDownUnlocking = true
+            backChordUsed = false
+            backLongPressArmed = false
+            return BackKeyResult.Consumed
+        }
+        backHeld = true
+        backDownUnlocking = false
+        backChordUsed = false
+        backLongPressArmed = false
+        syncState()
+        return BackKeyResult.Consumed
+    }
+
+    fun onBackPreviewTimer(): Boolean {
+        if (!backHeld || backDownUnlocking || backChordUsed || precisionLocked) return false
+        backLongPressArmed = true
+        syncState()
+        return true
+    }
+
+    fun onBackLockTimer(): Boolean {
+        if (!backHeld || backDownUnlocking || backChordUsed || precisionLocked) return false
+        backLongPressArmed = true
+        precisionLocked = true
+        syncState()
+        onHint("已锁定精细光标，再按返回键恢复")
+        return true
+    }
+
+    fun onDpadOrConfirmWhileActive() {
+        if (backHeld && !backDownUnlocking) {
+            backChordUsed = true
+            backLongPressArmed = false
+            // 若本次长按刚自动触发了锁定，但用户随后仍在按住期间推动了方向键，则转为瞬间组合微调，松开即恢复。
+            precisionLocked = false
+            syncState()
+        }
+    }
+
+    fun onBackUp(isCanceled: Boolean): BackKeyResult {
+        val wasHeld = backHeld
+        val wasUnlocking = backDownUnlocking
+        val wasChord = backChordUsed
+        val wasLockedByTimer = precisionLocked && !wasUnlocking
+        backHeld = false
+        backDownUnlocking = false
+        backChordUsed = false
+        backLongPressArmed = false
+
+        if (wasUnlocking) {
+            precisionLocked = false
+            syncState()
+            return BackKeyResult.Consumed
+        }
+        if (wasLockedByTimer) {
+            syncState()
+            return BackKeyResult.Consumed
+        }
+        syncState()
+        if (!wasHeld || isCanceled || wasChord) {
+            return BackKeyResult.Consumed
+        }
+        return BackKeyResult.TriggerNormalBack
+    }
+
+    fun onModifierKey(keyCode: Int, isDown: Boolean): Boolean {
+        val changed = if (isDown) heldModifiers.add(keyCode) else heldModifiers.remove(keyCode)
+        if (changed) syncState()
+        return true
+    }
+
+    fun clearPrecisionLock() {
+        if (precisionLocked || backLongPressArmed) {
+            precisionLocked = false
+            backLongPressArmed = false
+            syncState()
+        }
+    }
+
+    fun reset() {
+        val hadAny = backHeld || backChordUsed || backLongPressArmed || precisionLocked || backDownUnlocking || heldModifiers.isNotEmpty()
+        backHeld = false
+        backChordUsed = false
+        backLongPressArmed = false
+        precisionLocked = false
+        backDownUnlocking = false
+        heldModifiers.clear()
+        if (hadAny) syncState()
+    }
+
+    private fun syncState() {
+        onStateChanged(currentState)
+    }
+}
+
+/**
  * 网页浏览舞台遥控器按键路由器：
- * 当控制栏、弹窗、全屏视频与主页均未遮挡时，按当前导航模式分派方向键、确认键、翻页键与媒体键。
- * 菜单键与返回键始终保留给外层 `BrowserActivity` 统一处理。
+ * 当控制栏、弹窗、全屏视频与主页均未遮挡时，按当前导航模式分派方向键、确认键、翻页键、媒体键与返回精细减速组合键。
  */
 internal class BrowserKeyRouter(
     private val cursorController: OpticalCursorController,
@@ -26,6 +158,8 @@ internal class BrowserKeyRouter(
     private val onNavigateBack: () -> Unit,
     private val onNavigateForward: () -> Unit,
     private val onMediaPlayPause: (() -> Unit)? = null,
+    private val onStageBack: () -> Unit = onNavigateBack,
+    private val onPrecisionHint: (String) -> Unit = {},
 ) {
     private enum class EdgeNavAction { Back, Forward }
 
@@ -38,6 +172,13 @@ internal class BrowserKeyRouter(
     private var pendingEdgeNav: EdgeNavAction? = null
     private var lastSpatialMoveMs = 0L
     private var activeScrollAnimator: ValueAnimator? = null
+
+    private val chordTracker = BackPrecisionChordTracker(
+        onStateChanged = { state -> cursorController.setPrecisionState(state) },
+        onHint = onPrecisionHint,
+    )
+    private val backPreviewRunnable = Runnable { chordTracker.onBackPreviewTimer() }
+    private val backLockRunnable = Runnable { chordTracker.onBackLockTimer() }
 
     private val longPressRunnable = Runnable {
         if (!okPressActive) return@Runnable
@@ -57,6 +198,8 @@ internal class BrowserKeyRouter(
         isStageActive: Boolean = true,
         inputTargetView: View? = webView,
         allowLongPress: Boolean = true,
+        allowBackPrecision: Boolean = navMode == BrowserNavMode.MagneticCursor,
+        onStageBackOverride: (() -> Unit)? = null,
     ): Boolean {
         if (!isStageActive) {
             reset()
@@ -64,13 +207,34 @@ internal class BrowserKeyRouter(
         }
 
         val keyCode = event.keyCode
-        if (keyCode == AndroidKeyEvent.KEYCODE_BACK ||
-            keyCode == AndroidKeyEvent.KEYCODE_MENU ||
+        if (keyCode == AndroidKeyEvent.KEYCODE_MENU ||
             shortcuts.matches(ShortcutAction.BrowserMenu, keyCode)
         ) {
             cancelLongPress()
+            cancelBackTimers()
             cursorController.clearHeldDirections()
+            chordTracker.reset()
             return false
+        }
+
+        if (keyCode == AndroidKeyEvent.KEYCODE_BACK) {
+            if (navMode == BrowserNavMode.MagneticCursor && allowBackPrecision) {
+                return handleBackPrecisionKey(event, onStageBackOverride ?: onStageBack)
+            }
+            cancelLongPress()
+            cancelBackTimers()
+            cursorController.clearHeldDirections()
+            chordTracker.reset()
+            return false
+        }
+
+        if (navMode == BrowserNavMode.MagneticCursor && allowBackPrecision && isPrecisionModifierKey(keyCode)) {
+            if (event.action == AndroidKeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) chordTracker.onModifierKey(keyCode, isDown = true)
+            } else if (event.action == AndroidKeyEvent.ACTION_UP) {
+                chordTracker.onModifierKey(keyCode, isDown = false)
+            }
+            return true
         }
 
         if (keyCode == AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
@@ -84,6 +248,10 @@ internal class BrowserKeyRouter(
         }
 
         if (isConfirmKey(keyCode)) {
+            if (navMode == BrowserNavMode.MagneticCursor && event.action == AndroidKeyEvent.ACTION_DOWN) {
+                cancelBackTimers()
+                chordTracker.onDpadOrConfirmWhileActive()
+            }
             return handleConfirmKey(event, webView, navMode, inputTargetView, allowLongPress)
         }
 
@@ -96,17 +264,62 @@ internal class BrowserKeyRouter(
         }
 
         val direction = mapDpadDirection(keyCode) ?: return false
+        if (navMode == BrowserNavMode.MagneticCursor && event.action == AndroidKeyEvent.ACTION_DOWN) {
+            cancelBackTimers()
+            chordTracker.onDpadOrConfirmWhileActive()
+        }
         return handleDirectionKey(event, webView, navMode, direction)
     }
 
-    /** 清理按压计时、滚动动画与残留方向状态（离开舞台或弹出浮层时调用）。 */
+    /** 仅清除长按锁定的精细减速状态，不影响当前按住中的返回组合键。 */
+    fun clearPrecisionLock() {
+        chordTracker.clearPrecisionLock()
+    }
+
+    /** 清理按压计时、滚动动画、精细状态与残留方向状态（离开舞台或弹出浮层时调用）。 */
     fun reset() {
         cancelLongPress()
+        cancelBackTimers()
         pendingEdgeNav = null
         activeScrollAnimator?.cancel()
         activeScrollAnimator = null
         cursorController.clearHeldDirections()
+        chordTracker.reset()
     }
+
+    private fun handleBackPrecisionKey(
+        event: AndroidKeyEvent,
+        backAction: () -> Unit,
+    ): Boolean = when (event.action) {
+        AndroidKeyEvent.ACTION_DOWN -> {
+            val result = chordTracker.onBackDown(event.repeatCount)
+            if (event.repeatCount == 0 && chordTracker.shouldSchedulePreviewTimer()) {
+                cancelBackTimers()
+                mainHandler.postDelayed(backPreviewRunnable, BACK_PRECISION_PREVIEW_MS)
+                mainHandler.postDelayed(backLockRunnable, BACK_PRECISION_LOCK_MS)
+            }
+            result == BackKeyResult.Consumed
+        }
+        AndroidKeyEvent.ACTION_UP -> {
+            cancelBackTimers()
+            if (chordTracker.onBackUp(event.isCanceled) == BackKeyResult.TriggerNormalBack) {
+                backAction()
+            }
+            true
+        }
+        else -> true
+    }
+
+    private fun cancelBackTimers() {
+        mainHandler.removeCallbacks(backPreviewRunnable)
+        mainHandler.removeCallbacks(backLockRunnable)
+    }
+
+    private fun isPrecisionModifierKey(keyCode: Int): Boolean =
+        keyCode == AndroidKeyEvent.KEYCODE_SHIFT_LEFT ||
+            keyCode == AndroidKeyEvent.KEYCODE_SHIFT_RIGHT ||
+            keyCode == AndroidKeyEvent.KEYCODE_BUTTON_L1 ||
+            keyCode == AndroidKeyEvent.KEYCODE_BUTTON_R1
 
     private fun handleConfirmKey(
         event: AndroidKeyEvent,
@@ -305,5 +518,7 @@ internal class BrowserKeyRouter(
         private const val HORIZONTAL_SCROLL_FRACTION = 0.45f
         private const val SMOOTH_SCROLL_DURATION_MS = 240L
         private const val SPATIAL_REPEAT_MIN_MS = 110L
+        private const val BACK_PRECISION_PREVIEW_MS = 220L
+        private const val BACK_PRECISION_LOCK_MS = 550L
     }
 }

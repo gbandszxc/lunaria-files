@@ -1,7 +1,9 @@
 package com.github.gbandszxc.lunariafiles.browser
 
+import android.view.KeyEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class OpticalCursorTapTest {
 
@@ -119,5 +121,76 @@ class OpticalCursorTapTest {
 
         assertEquals(1920f, tapX)
         assertEquals(500f, tapY)
+    }
+
+    @Test
+    fun `cursor speed curve starts gentle, ramps smoothly, and slows sharply in precision mode`() {
+        val normalStart = computeCursorSpeedDp(0f, precisionMode = false)
+        val normalMid = computeCursorSpeedDp(0.18f, precisionMode = false)
+        val normalFast = computeCursorSpeedDp(0.65f, precisionMode = false)
+
+        assertEquals(115f, normalStart, 0.01f)
+        assertEquals(280f, normalMid, 0.01f)
+        assertEquals(1180f, normalFast, 0.01f)
+
+        val precisionStart = computeCursorSpeedDp(0f, precisionMode = true)
+        val precisionEnd = computeCursorSpeedDp(0.45f, precisionMode = true)
+        assertEquals(42f, precisionStart, 0.01f)
+        assertEquals(125f, precisionEnd, 0.01f)
+
+        assertTrue(computeTapStepDp(precisionMode = true) < computeTapStepDp(precisionMode = false))
+        assertTrue(computeTapMarginDp(precisionMode = true) < computeTapMarginDp(precisionMode = false))
+    }
+
+    @Test
+    fun `back precision chord tracker distinguishes quick back, momentary chord, confirm chord, and ir long-press lock`() {
+        val states = mutableListOf<CursorPrecisionState>()
+        val hints = mutableListOf<String>()
+        val tracker = BackPrecisionChordTracker(
+            onStateChanged = { states += it },
+            onHint = { hints += it },
+        )
+
+        // 1. 短按返回 -> 正常返回
+        assertEquals(BackKeyResult.Consumed, tracker.onBackDown(repeatCount = 0))
+        assertEquals(CursorPrecisionState.Off, tracker.currentState)
+        assertEquals(BackKeyResult.TriggerNormalBack, tracker.onBackUp(isCanceled = false))
+        assertEquals(CursorPrecisionState.Off, tracker.currentState)
+
+        // 2. 按住返回 + 方向键组合 -> 瞬间进入 Chord，松开返回恢复 Off 且不触发返回
+        assertEquals(BackKeyResult.Consumed, tracker.onBackDown(repeatCount = 0))
+        tracker.onDpadOrConfirmWhileActive()
+        assertEquals(CursorPrecisionState.Chord, tracker.currentState)
+        assertEquals(BackKeyResult.Consumed, tracker.onBackUp(isCanceled = false))
+        assertEquals(CursorPrecisionState.Off, tracker.currentState)
+
+        // 3. 按住返回 + 确认键点击 -> 抑制返回
+        assertEquals(BackKeyResult.Consumed, tracker.onBackDown(repeatCount = 0))
+        tracker.onBackPreviewTimer()
+        assertEquals(CursorPrecisionState.Chord, tracker.currentState)
+        tracker.onDpadOrConfirmWhileActive()
+        assertEquals(BackKeyResult.Consumed, tracker.onBackUp(isCanceled = false))
+        assertEquals(CursorPrecisionState.Off, tracker.currentState)
+
+        // 4. 单键遥控器长按返回锁定 -> 抬起保持 Locked；再按一次返回解除 Locked 且不触发导航返回
+        assertEquals(BackKeyResult.Consumed, tracker.onBackDown(repeatCount = 0))
+        assertTrue(tracker.onBackPreviewTimer())
+        assertEquals(CursorPrecisionState.Chord, tracker.currentState)
+        assertTrue(tracker.onBackLockTimer())
+        assertEquals(CursorPrecisionState.Locked, tracker.currentState)
+        assertTrue(hints.isNotEmpty())
+        assertEquals(BackKeyResult.Consumed, tracker.onBackUp(isCanceled = false))
+        assertEquals(CursorPrecisionState.Locked, tracker.currentState)
+
+        // 再次按下并抬起返回键 -> 解除锁定，不触发页面回退
+        assertEquals(BackKeyResult.Consumed, tracker.onBackDown(repeatCount = 0))
+        assertEquals(BackKeyResult.Consumed, tracker.onBackUp(isCanceled = false))
+        assertEquals(CursorPrecisionState.Off, tracker.currentState)
+
+        // 5. 修饰键（Shift / L1）按住期间进入 Chord，reset 清空全部状态
+        tracker.onModifierKey(KeyEvent.KEYCODE_SHIFT_LEFT, isDown = true)
+        assertEquals(CursorPrecisionState.Chord, tracker.currentState)
+        tracker.reset()
+        assertEquals(CursorPrecisionState.Off, tracker.currentState)
     }
 }
