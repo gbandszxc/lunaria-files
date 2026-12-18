@@ -143,6 +143,15 @@ class OpticalCursorTapTest {
     }
 
     @Test
+    fun `clampTapHoldDurationMs enforces natural touch press window`() {
+        assertEquals(DEFAULT_TAP_HOLD_MS, clampTapHoldDurationMs(0L))
+        assertEquals(DEFAULT_TAP_HOLD_MS, clampTapHoldDurationMs(-25L))
+        assertEquals(MIN_TAP_HOLD_MS, clampTapHoldDurationMs(10L))
+        assertEquals(72L, clampTapHoldDurationMs(72L))
+        assertEquals(MAX_TAP_HOLD_MS, clampTapHoldDurationMs(350L))
+    }
+
+    @Test
     fun `back precision chord tracker distinguishes quick back, momentary chord, confirm chord, and ir long-press lock`() {
         val states = mutableListOf<CursorPrecisionState>()
         val hints = mutableListOf<String>()

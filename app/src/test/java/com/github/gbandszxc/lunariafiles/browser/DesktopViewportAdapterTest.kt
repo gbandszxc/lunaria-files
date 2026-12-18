@@ -130,5 +130,7 @@ class DesktopViewportAdapterTest {
         assertTrue(runtime.contains("fullscreenElement"))
         assertTrue(runtime.contains("document.contentType"))
         assertTrue(runtime.contains("fitOverflowIfNeeded"))
+        assertFalse(docStart.contains("__lunaria"))
+        assertFalse(runtime.contains("__lunaria"))
     }
 }

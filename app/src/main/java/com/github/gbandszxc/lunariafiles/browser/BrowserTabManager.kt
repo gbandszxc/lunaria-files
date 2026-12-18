@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
@@ -29,12 +30,15 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.webkit.ScriptHandler
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.WebViewMediaIntegrityApiStatusConfig
 import com.github.gbandszxc.lunariafiles.browser.media.WebVideoSniffer
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserNavMode
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserPluginOptions
 import com.github.gbandszxc.lunariafiles.data.persistence.BrowserUserAgent
+import java.util.IdentityHashMap
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -168,6 +172,15 @@ class BrowserTabManager(
     private val systemDefaultUserAgent: String by lazy {
         runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
     }
+    private val webViewPackageVersion: String? by lazy {
+        runCatching { WebViewCompat.getCurrentWebViewPackage(context)?.versionName }.getOrNull()
+    }
+    private val engineVersion: ChromiumEngineVersion by lazy {
+        BrowserUserAgentPolicy.resolveEngineVersion(webViewPackageVersion, systemDefaultUserAgent)
+    }
+    private var defaultMetadataSnapshot: BaseUserAgentMetadataSnapshot? = null
+    private val appliedUaByView = IdentityHashMap<WebView, BrowserUserAgent>()
+    private var lastCookieFlushElapsedMs: Long = 0L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pixelCopyThread: HandlerThread? = null
@@ -586,6 +599,7 @@ class BrowserTabManager(
 
     fun onActivityPause() {
         clearPendingHoldover()
+        flushCookiesAsync(force = true)
         _activeWebView.value?.let {
             it.onPause()
             it.pauseTimers()
@@ -603,6 +617,7 @@ class BrowserTabManager(
             WebStorage.getInstance().deleteAllData()
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
+            lastCookieFlushElapsedMs = SystemClock.elapsedRealtime()
         }
         _tabs.update { list ->
             list.map { it.copy(canGoBack = false, canGoForward = false, savedBundle = null) }
@@ -611,6 +626,7 @@ class BrowserTabManager(
 
     /** 销毁所有 WebView 实例，在 Activity 销毁时调用。 */
     fun destroyAll() {
+        flushCookiesAsync(force = true)
         exitCustomFullscreen()
         clearPendingHoldover()
         pendingPopupWebViews.entries.toList().forEach { (popupView, timeoutRunnable) ->
@@ -621,6 +637,7 @@ class BrowserTabManager(
         desktopViewportScripts.values.forEach { runCatching { it.remove() } }
         desktopViewportScripts.clear()
         appliedDesktopSpecs.clear()
+        appliedUaByView.clear()
         committedTabIds.clear()
         liveWebViews.values.toList().forEach(::destroyWebView)
         liveWebViews.clear()
@@ -668,6 +685,27 @@ class BrowserTabManager(
             allowFileAccessFromFileURLs = false
             @Suppress("DEPRECATION")
             allowUniversalAccessFromFileURLs = false
+        }
+        if (defaultMetadataSnapshot == null) {
+            defaultMetadataSnapshot = extractBaseUserAgentMetadata(webView.settings)
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            runCatching {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(webView.settings, emptySet())
+            }
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEBVIEW_MEDIA_INTEGRITY_API_STATUS)) {
+            runCatching {
+                val config = WebViewMediaIntegrityApiStatusConfig.Builder(
+                    WebViewMediaIntegrityApiStatusConfig.WEBVIEW_MEDIA_INTEGRITY_API_ENABLED_WITHOUT_APP_IDENTITY,
+                ).build()
+                WebSettingsCompat.setWebViewMediaIntegrityApiStatus(webView.settings, config)
+            }
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
+            runCatching {
+                WebSettingsCompat.setBackForwardCacheEnabled(webView.settings, true)
+            }
         }
         applySettingsToWebView(webView, tab)
 
@@ -781,6 +819,9 @@ class BrowserTabManager(
                     committedTabIds.add(tabId)
                     if (tabId == _activeTabId.value) {
                         completeStageTransition(expectedTabId = tabId)
+                    }
+                    if (!isTabLocalHtml(tabId)) {
+                        flushCookiesAsync(force = false)
                     }
                 }
                 val pageTitle = view?.title?.takeIf { it.isNotBlank() }
@@ -1297,16 +1338,37 @@ class BrowserTabManager(
         appliedDesktopSpecs.remove(tabId)
     }
 
+    fun resolveUserAgentString(tab: BrowserTabState = currentActiveTab()): String {
+        val effectiveUa = tab.userAgentOverride ?: callbacks.resolveUserAgent(tab)
+        return resolveIdentity(effectiveUa).userAgent
+    }
+
+    private fun resolveIdentity(mode: BrowserUserAgent): BrowserIdentitySpec =
+        BrowserUserAgentPolicy.resolveIdentity(
+            mode = mode,
+            engineVersion = engineVersion,
+            base = defaultMetadataSnapshot ?: BaseUserAgentMetadataSnapshot(),
+            androidRelease = Build.VERSION.RELEASE.orEmpty(),
+        )
+
     private fun applySettingsToWebView(webView: WebView, tab: BrowserTabState) {
         val effectiveUa = tab.userAgentOverride ?: callbacks.resolveUserAgent(tab)
-        val uaString = mapUserAgent(effectiveUa)
+        val identity = resolveIdentity(effectiveUa)
         val spec = computeSpecForTab(webView, tab)
-        webView.settings.apply {
-            if (textZoom != spec.textZoomPercent) textZoom = spec.textZoomPercent
-            if (loadWithOverviewMode != spec.loadWithOverviewMode) {
-                loadWithOverviewMode = spec.loadWithOverviewMode
+        val settings = webView.settings
+        if (settings.textZoom != spec.textZoomPercent) settings.textZoom = spec.textZoomPercent
+        if (settings.loadWithOverviewMode != spec.loadWithOverviewMode) {
+            settings.loadWithOverviewMode = spec.loadWithOverviewMode
+        }
+        if (appliedUaByView[webView] != effectiveUa || settings.userAgentString != identity.userAgent) {
+            // 先设置传统 User-Agent，再同步 UserAgentMetadata，保证双通道请求头与 navigator.userAgentData 一致。
+            settings.userAgentString = identity.userAgent
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                runCatching {
+                    WebSettingsCompat.setUserAgentMetadata(settings, identity.metadata.toWebKitMetadata())
+                }
             }
-            if (userAgentString != uaString) userAgentString = uaString
+            appliedUaByView[webView] = effectiveUa
         }
         if (spec.enabled) {
             val previousSpec = appliedDesktopSpecs[tab.id]
@@ -1339,13 +1401,17 @@ class BrowserTabManager(
         }
     }
 
-    private fun mapUserAgent(mode: BrowserUserAgent): String = when (mode) {
-        BrowserUserAgent.Desktop -> DESKTOP_USER_AGENT
-        BrowserUserAgent.Mobile -> MOBILE_USER_AGENT
-        BrowserUserAgent.Tv -> systemDefaultUserAgent
+    private fun flushCookiesAsync(force: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastCookieFlushElapsedMs != 0L && now - lastCookieFlushElapsedMs < COOKIE_FLUSH_THROTTLE_MS) {
+            return
+        }
+        lastCookieFlushElapsedMs = now
+        runCatching { CookieManager.getInstance().flush() }
     }
 
     private fun destroyWebView(webView: WebView) {
+        appliedUaByView.remove(webView)
         runCatching {
             (webView.parent as? ViewGroup)?.removeView(webView)
             webView.stopLoading()
@@ -1380,12 +1446,8 @@ class BrowserTabManager(
         private const val THUMB_HEIGHT = 144
         private const val STAGE_TRANSITION_TIMEOUT_MS = 2_500L
         private const val POPUP_ORPHAN_TIMEOUT_MS = 8_000L
+        private const val COOKIE_FLUSH_THROTTLE_MS = 5_000L
         private const val DEFAULT_HOME_TITLE = "新标签页"
-
-        private const val DESKTOP_USER_AGENT =
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        private const val MOBILE_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
         private val ALLOWED_WEB_SCHEMES = setOf("http", "https", "about", "data", "blob", "javascript")
         private val ALLOWED_LOCAL_SCHEMES = setOf("file", "content")

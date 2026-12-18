@@ -99,13 +99,15 @@ internal class AdBlockEngine(
     /**
      * 判断给定主机名或其父级域名是否命中拦截列表。
      */
-    fun isBlockedHost(host: String): Boolean {
+    fun isBlockedHost(host: String): Boolean = matchesHostSet(host, domains)
+
+    private fun matchesHostSet(host: String, hostSet: Set<String>): Boolean {
         val normalized = host.trim().trim('.').lowercase(Locale.ROOT)
-        if (normalized.isEmpty() || domains.isEmpty()) return false
+        if (normalized.isEmpty() || hostSet.isEmpty()) return false
         var start = 0
         while (true) {
             val candidate = if (start == 0) normalized else normalized.substring(start)
-            if (candidate in domains) return true
+            if (candidate in hostSet) return true
             val dotIndex = normalized.indexOf('.', start)
             if (dotIndex < 0 || dotIndex >= normalized.lastIndex) return false
             start = dotIndex + 1
@@ -129,6 +131,9 @@ internal class AdBlockEngine(
 
         val pageHost = pageUrl?.let(::extractDomainHost).orEmpty()
         if (pageHost.isNotEmpty() && requestHost == pageHost) return false
+
+        // 放行主流人机验证与风控挑战宿主，避免误杀验证资源导致循环挑战。
+        if (matchesHostSet(requestHost, ESSENTIAL_VERIFICATION_HOSTS)) return false
 
         if (isBlockedHost(requestHost)) return true
 
@@ -181,7 +186,11 @@ internal class AdBlockEngine(
                 val scheme = extractScheme(cleanUrl)
                 if (scheme == "http" || scheme == "https") {
                     val targetHost = extractDomainHost(cleanUrl)
-                    if (targetHost.isNotEmpty() && !isLoopbackHost(targetHost) && isBlockedHost(targetHost)) {
+                    if (targetHost.isNotEmpty() &&
+                        !isLoopbackHost(targetHost) &&
+                        !matchesHostSet(targetHost, ESSENTIAL_VERIFICATION_HOSTS) &&
+                        isBlockedHost(targetHost)
+                    ) {
                         return PopupDecision.BlockWithNotice
                     }
                 }
@@ -221,6 +230,20 @@ internal class AdBlockEngine(
 
     companion object {
         private val SAFE_WEB_SCHEMES = setOf("http", "https", "about", "data", "blob")
+        private val ESSENTIAL_VERIFICATION_HOSTS = setOf(
+            "challenges.cloudflare.com",
+            "recaptcha.net",
+            "hcaptcha.com",
+            "geetest.com",
+            "arkoselabs.com",
+            "funcaptcha.com",
+            "captcha.qq.com",
+            "turing.captcha.qcloud.com",
+            "t.captcha.qq.com",
+            "cf.aliyun.com",
+            "captcha.gtimg.com",
+            "verify.snssdk.com",
+        )
         private val KNOWN_THIRD_PARTY_AD_PATHS = listOf(
             "/pagead/js/adsbygoogle.js",
             "/pagead/show_ads.js",

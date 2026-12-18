@@ -42,6 +42,7 @@ internal object WebNavigationProbe {
             "[role=\"button\"], [role=\"link\"], [role=\"slider\"], [tabindex]:not([tabindex=\"-1\"]), [onclick]"
 
     private const val JS_SHARED_HELPERS = """
+        var focusKey = Symbol.for('nav.focus');
         var SELECTOR = '$INTERACTIVE_SELECTOR';
         var vv = window.visualViewport;
         var iw = (vv && vv.width > 0) ? vv.width : (window.innerWidth || document.documentElement.clientWidth || 1);
@@ -342,7 +343,7 @@ internal object WebNavigationProbe {
                 }
 
                 function focusAndScroll(el) {
-                    window.__lunariaFocusEl = el;
+                    document[focusKey] = el;
                     try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (__) {} }
                     var r = el.getBoundingClientRect();
                     var offscreen = (r.top - vvT) < 0 ||
@@ -359,7 +360,7 @@ internal object WebNavigationProbe {
                     return { target: toTarget(el), needsReprobe: offscreen };
                 }
 
-                var cur = window.__lunariaFocusEl;
+                var cur = document[focusKey];
                 if (!cur || !cur.isConnected || !isVisibleEl(cur)) {
                     var ae = document.activeElement;
                     cur = (ae && ae !== document.body && ae !== document.documentElement && isVisibleEl(ae)) ? ae : null;
@@ -540,7 +541,7 @@ internal object WebNavigationProbe {
                 var vw = $vw;
                 var vh = $vh;
                 $JS_SHARED_HELPERS
-                var cur = window.__lunariaFocusEl;
+                var cur = document[focusKey];
                 if (!cur || !cur.isConnected || !isVisibleEl(cur)) return null;
                 return toTarget(cur);
             })();
@@ -640,7 +641,8 @@ internal object WebNavigationProbe {
     ) {
         val script = """
             (function() {
-                var el = window.__lunariaFocusEl || document.activeElement;
+                var focusKey = Symbol.for('nav.focus');
+                var el = document[focusKey] || document.activeElement;
                 if (!el || el === document.body || el === document.documentElement) return false;
                 if (typeof el.click === 'function') {
                     el.click();
@@ -683,7 +685,7 @@ internal object WebNavigationProbe {
                     window.scrollBy({ left: dx, top: dy, behavior: '$behavior' });
                     return true;
                 }
-                var probeEl = window.__lunariaFocusEl || document.elementFromPoint(iw * 0.5, ih * 0.5);
+                var probeEl = document[Symbol.for('nav.focus')] || document.elementFromPoint(iw * 0.5, ih * 0.5);
                 var p = probeEl;
                 while (p && p !== document.documentElement) {
                     var st = window.getComputedStyle(p);

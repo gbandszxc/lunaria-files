@@ -124,6 +124,16 @@ internal val webViewCheckedFeatures: List<WebViewFeatureItem> = listOf(
         label = "多进程渲染查询",
         description = "支持查询沙盒渲染进程与崩溃恢复状态。",
     ),
+    WebViewFeatureItem(
+        flag = WebViewFeature.USER_AGENT_METADATA,
+        label = "UA Client Hints 伪装同步",
+        description = "支持将 Sec-CH-UA 品牌与平台字段同步为标准 Chrome 浏览器，移除 WebView 特征。",
+    ),
+    WebViewFeatureItem(
+        flag = WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST,
+        label = "隐藏应用包名请求头",
+        description = "支持抑制 X-Requested-With 请求头，防止站点识别宿主应用包名。",
+    ),
 )
 
 private val googleWebViewPackages = setOf(

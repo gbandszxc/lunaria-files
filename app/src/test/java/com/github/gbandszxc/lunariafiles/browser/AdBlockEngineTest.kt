@@ -119,6 +119,45 @@ class AdBlockEngineTest {
     }
 
     @Test
+    fun `essential captcha and verification hosts are never blocked even under broad rules`() {
+        val broadEngine = AdBlockEngine.fromLines(
+            sequenceOf(
+                "cloudflare.com",
+                "recaptcha.net",
+                "hcaptcha.com",
+                "qq.com",
+                "snssdk.com",
+                "aliyun.com",
+            ),
+        )
+        val verificationUrls = listOf(
+            "https://challenges.cloudflare.com/turnstile/v0/api.js",
+            "https://www.recaptcha.net/recaptcha/api.js",
+            "https://js.hcaptcha.com/1/api.js",
+            "https://t.captcha.qq.com/TCaptcha.js",
+            "https://verify.snssdk.com/captcha/get",
+            "https://cf.aliyun.com/nocaptcha/initialize.jsonp",
+        )
+        verificationUrls.forEach { url ->
+            assertFalse(
+                broadEngine.shouldBlockRequest(
+                    requestUrl = url,
+                    pageUrl = "https://example.com/",
+                    adBlockEnabled = true,
+                ),
+                "Verification host was unexpectedly blocked: $url",
+            )
+        }
+        assertTrue(
+            broadEngine.shouldBlockRequest(
+                requestUrl = "https://log.snssdk.com/track",
+                pageUrl = "https://example.com/",
+                adBlockEnabled = true,
+            ),
+        )
+    }
+
+    @Test
     fun `isDangerousExternalScheme and evaluateWindowOpen guard external apps and popups`() {
         assertTrue(engine.isDangerousExternalScheme("intent://scan/#Intent;scheme=zxing;end"))
         assertTrue(engine.isDangerousExternalScheme("  MARKET://details?id=com.example "))

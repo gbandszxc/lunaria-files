@@ -87,6 +87,14 @@ private const val PRESS_PULSE_MS = 130L
 private const val DIAGONAL_INV_SQRT2 = 0.70710677f
 private const val SMALL_TARGET_MAX_SIZE_DP = 180f
 private const val SMALL_CURSOR_PULL_SIZE_DP = 56f
+internal const val DEFAULT_TAP_HOLD_MS = 58L
+internal const val MIN_TAP_HOLD_MS = 36L
+internal const val MAX_TAP_HOLD_MS = 140L
+
+/** 将遥控器确认键按压时长钳位到自然触摸点击窗口，避免 0ms 瞬发点击触发风控。 */
+internal fun clampTapHoldDurationMs(rawDurationMs: Long): Long =
+    if (rawDurationMs <= 0L) DEFAULT_TAP_HOLD_MS
+    else rawDurationMs.coerceIn(MIN_TAP_HOLD_MS, MAX_TAP_HOLD_MS)
 
 private val CURSOR_BOX_SIZE = 44.dp
 private const val CURSOR_RING_NORMAL_DP = 12f
@@ -226,6 +234,39 @@ internal class OpticalCursorController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val releasePressRunnable = Runnable { pressed = false }
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
+
+    private val hoverPointerProps = arrayOf(
+        MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_MOUSE
+        },
+    )
+    private val hoverPointerCoords = arrayOf(
+        MotionEvent.PointerCoords().apply {
+            pressure = 0f
+            size = 0f
+        },
+    )
+    private val touchPointerProps = arrayOf(
+        MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        },
+    )
+    private val touchPointerCoords = arrayOf(
+        MotionEvent.PointerCoords().apply {
+            pressure = 1.0f
+            size = 0.04f
+            touchMajor = 18f
+            touchMinor = 18f
+        },
+    )
+
+    private var pendingTapTarget: View? = null
+    private var pendingTapDownTime: Long = 0L
+    private var pendingTapX: Float = 0f
+    private var pendingTapY: Float = 0f
+    private val releaseTouchTapRunnable = Runnable { dispatchPendingTapUp() }
 
     /** 更新舞台视口尺寸；首次非零时自动将光标置于屏幕中心。 */
     fun updateViewportSize(widthPx: Float, heightPx: Float) {
@@ -460,7 +501,10 @@ internal class OpticalCursorController {
     }
 
     /** 在当前光标位置（小目标吸中心、宽目标保留准确 X/Y；精细模式收窄容差防拉偏）合成触摸点击并触发按压脉冲。 */
-    fun clickAtCursor(inputTargetView: View?) {
+    fun clickAtCursor(
+        inputTargetView: View?,
+        holdDurationMs: Long = DEFAULT_TAP_HOLD_MS,
+    ) {
         if (inputTargetView == null) return
         val marginPx = computeTapMarginDp(isPrecisionMode) * density
         val maxW = viewportWidth.coerceAtLeast(inputTargetView.width.toFloat()).coerceAtLeast(1f)
@@ -474,7 +518,7 @@ internal class OpticalCursorController {
             maxHeight = maxH,
             smallTargetMaxSizePx = SMALL_TARGET_MAX_SIZE_DP * density,
         )
-        dispatchTouchTap(inputTargetView, tapX, tapY)
+        dispatchTouchTap(inputTargetView, tapX, tapY, holdDurationMs)
     }
 
     /** 点击空间焦点目标（优先坐标触摸以保留手势激活状态，坐标不可见时回退 JS `.click()`）。 */
@@ -482,6 +526,7 @@ internal class OpticalCursorController {
         webView: WebView?,
         target: WebInteractiveTarget?,
         inputTargetView: View? = webView,
+        holdDurationMs: Long = DEFAULT_TAP_HOLD_MS,
     ) {
         val touchView = inputTargetView ?: webView ?: return
         if (target == null) {
@@ -492,7 +537,7 @@ internal class OpticalCursorController {
         val vw = touchView.width.toFloat()
         val vh = touchView.height.toFloat()
         if (vw > 0f && vh > 0f && target.centerX in 0f..vw && target.centerY in 0f..vh) {
-            dispatchTouchTap(touchView, target.centerX, target.centerY)
+            dispatchTouchTap(touchView, target.centerX, target.centerY, holdDurationMs)
         } else {
             triggerPressPulse()
             if (webView != null) WebNavigationProbe.clickFocusedElement(webView)
@@ -540,9 +585,16 @@ internal class OpticalCursorController {
     }
 
     fun clearTarget() {
+        flushPendingTapUp()
         probePending = false
         probeGeneration++
         snappedTarget = null
+    }
+
+    /** 立即完成尚未落下的异步触摸抬起事件并释放目标视图引用，防止模式切换或退出时粘滞或泄漏。 */
+    fun flushPendingTapUp() {
+        mainHandler.removeCallbacks(releaseTouchTapRunnable)
+        dispatchPendingTapUp()
     }
 
     fun resetToCenter() {
@@ -659,28 +711,114 @@ internal class OpticalCursorController {
         }
         val clampedX = x.coerceIn(0f, (targetView.width - 1).coerceAtLeast(0).toFloat())
         val clampedY = y.coerceIn(0f, (targetView.height - 1).coerceAtLeast(0).toFloat())
-        val event = MotionEvent.obtain(eventTime, eventTime, action, clampedX, clampedY, 0).apply {
-            source = InputDevice.SOURCE_MOUSE
+        hoverPointerCoords[0].apply {
+            this.x = clampedX
+            this.y = clampedY
+            pressure = 0f
+            size = 0f
         }
+        val event = MotionEvent.obtain(
+            eventTime,
+            eventTime,
+            action,
+            1,
+            hoverPointerProps,
+            hoverPointerCoords,
+            0,
+            0,
+            1.0f,
+            1.0f,
+            0,
+            0,
+            InputDevice.SOURCE_MOUSE,
+            0,
+        )
         targetView.dispatchGenericMotionEvent(event)
         event.recycle()
     }
 
-    private fun dispatchTouchTap(targetView: View, x: Float, y: Float) {
+    private fun dispatchTouchTap(
+        targetView: View,
+        x: Float,
+        y: Float,
+        holdDurationMs: Long,
+    ) {
         if (!targetView.isAttachedToWindow || targetView.width <= 0 || targetView.height <= 0) return
+        flushPendingTapUp()
         triggerPressPulse()
         val clampedX = x.coerceIn(0f, (targetView.width - 1).coerceAtLeast(0).toFloat())
         val clampedY = y.coerceIn(0f, (targetView.height - 1).coerceAtLeast(0).toFloat())
         val downTime = SystemClock.uptimeMillis()
-        val downEvent = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, clampedX, clampedY, 0).apply {
-            source = InputDevice.SOURCE_TOUCHSCREEN
+        touchPointerCoords[0].apply {
+            this.x = clampedX
+            this.y = clampedY
+            pressure = 1.0f
+            size = 0.04f
+            touchMajor = 18f
+            touchMinor = 18f
         }
-        val upEvent = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, clampedX, clampedY, 0).apply {
-            source = InputDevice.SOURCE_TOUCHSCREEN
-        }
+        val downEvent = MotionEvent.obtain(
+            downTime,
+            downTime,
+            MotionEvent.ACTION_DOWN,
+            1,
+            touchPointerProps,
+            touchPointerCoords,
+            0,
+            0,
+            1.0f,
+            1.0f,
+            0,
+            0,
+            InputDevice.SOURCE_TOUCHSCREEN,
+            0,
+        )
         targetView.dispatchTouchEvent(downEvent)
-        targetView.dispatchTouchEvent(upEvent)
         downEvent.recycle()
+
+        pendingTapTarget = targetView
+        pendingTapDownTime = downTime
+        pendingTapX = clampedX
+        pendingTapY = clampedY
+        mainHandler.postDelayed(releaseTouchTapRunnable, clampTapHoldDurationMs(holdDurationMs))
+    }
+
+    private fun dispatchPendingTapUp() {
+        val target = pendingTapTarget ?: return
+        val downTime = pendingTapDownTime
+        val x = pendingTapX
+        val y = pendingTapY
+        pendingTapTarget = null
+        pendingTapDownTime = 0L
+        if (!target.isAttachedToWindow || target.width <= 0 || target.height <= 0) return
+        val clampedX = x.coerceIn(0f, (target.width - 1).coerceAtLeast(0).toFloat())
+        val clampedY = y.coerceIn(0f, (target.height - 1).coerceAtLeast(0).toFloat())
+        val eventTime = SystemClock.uptimeMillis().coerceAtLeast(downTime + 1L)
+        touchPointerCoords[0].apply {
+            this.x = clampedX
+            this.y = clampedY
+            pressure = 0.0f
+            size = 0.04f
+            touchMajor = 18f
+            touchMinor = 18f
+        }
+        val upEvent = MotionEvent.obtain(
+            downTime,
+            eventTime,
+            MotionEvent.ACTION_UP,
+            1,
+            touchPointerProps,
+            touchPointerCoords,
+            0,
+            0,
+            1.0f,
+            1.0f,
+            0,
+            0,
+            InputDevice.SOURCE_TOUCHSCREEN,
+            0,
+        )
+        target.dispatchTouchEvent(upEvent)
         upEvent.recycle()
     }
 

@@ -960,7 +960,7 @@ private fun navModeDescription(mode: BrowserNavMode): String = when (mode) {
 private fun userAgentDescription(ua: BrowserUserAgent): String = when (ua) {
     BrowserUserAgent.Desktop -> "优先请求桌面完整网页排版与播放器界面。"
     BrowserUserAgent.Mobile -> "请求移动端轻量页面，适配部分只开放手机播放的站点。"
-    BrowserUserAgent.Tv -> "发送 Android TV 标识，适合电视专用网页门户。"
+    BrowserUserAgent.Tv -> "使用标准 Android 大屏 Chrome 标识（不含 WebView 与 Mobile 标记），适合电视或平板网页。"
 }
 
 private fun searchEngineDescription(engine: BrowserSearchEngine): String = when (engine) {

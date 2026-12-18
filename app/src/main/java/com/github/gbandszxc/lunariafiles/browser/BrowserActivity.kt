@@ -1296,7 +1296,9 @@ class BrowserActivity : ComponentActivity() {
                                 onDownloadLink = { url ->
                                     extensionHooks.onDownloadStart(
                                         url = url,
-                                        userAgent = tabManager.activeWebView?.settings?.userAgentString.orEmpty(),
+                                        userAgent = tabManager.activeWebView?.settings?.userAgentString
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: tabManager.resolveUserAgentString(activeTab),
                                         contentDisposition = "",
                                         mimetype = "",
                                         contentLength = -1L,
@@ -1388,7 +1390,9 @@ class BrowserActivity : ComponentActivity() {
                                         url = task.url,
                                         suggestedFileName = task.fileName,
                                         mimeType = task.mimeType,
-                                        userAgent = tabManager.activeWebView?.settings?.userAgentString.orEmpty(),
+                                        userAgent = tabManager.activeWebView?.settings?.userAgentString
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: tabManager.resolveUserAgentString(activeTab),
                                         referer = "",
                                         cookie = cookie,
                                         targetSourceKeyOverride = task.targetSourceKey,
@@ -1462,6 +1466,7 @@ class BrowserActivity : ComponentActivity() {
         runCatching { unregisterReceiver(clearDataReceiver) }
         runCatching { unregisterReceiver(downloadStateReceiver) }
         if (::tabManager.isInitialized) tabManager.destroyAll()
+        cursorController.flushPendingTapUp()
         super.onDestroy()
     }
 
@@ -1697,7 +1702,14 @@ class BrowserActivity : ComponentActivity() {
     ) {
         val active = if (::tabManager.isInitialized) tabManager.currentActiveTab() else null
         val cookie = runCatching { CookieManager.getInstance().getCookie(selected.url).orEmpty() }.getOrDefault("")
-        val ua = selected.userAgent.ifBlank { tabManager.activeWebView?.settings?.userAgentString.orEmpty() }
+        val fallbackUa = if (::tabManager.isInitialized) {
+            tabManager.activeWebView?.settings?.userAgentString
+                ?.takeIf { it.isNotBlank() }
+                ?: tabManager.resolveUserAgentString()
+        } else {
+            ""
+        }
+        val ua = selected.userAgent.ifBlank { fallbackUa }
         val referer = selected.referer.ifBlank { active?.url?.takeIf { !active.isHome }.orEmpty() }
         val title = selected.titleHint.ifBlank { active?.title.orEmpty() }
         startActivity(
@@ -1946,7 +1958,7 @@ class BrowserActivity : ComponentActivity() {
                         cursorController.clickAtCursor(fsView)
                     } else {
                         cursorController.clickAtCursor(webView)
-                        window.decorView.postDelayed({ refreshCompanionEditableState(webView) }, 160L)
+                        window.decorView.postDelayed({ refreshCompanionEditableState(webView) }, 220L)
                     }
                 } else {
                     synthesizeKeyPress(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
@@ -1986,7 +1998,7 @@ class BrowserActivity : ComponentActivity() {
             "right" -> synthesizeKeyPress(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
             "ok" -> {
                 synthesizeKeyPress(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
-                window.decorView.postDelayed({ refreshCompanionEditableState(tabManager.activeWebView) }, 160L)
+                window.decorView.postDelayed({ refreshCompanionEditableState(tabManager.activeWebView) }, 220L)
             }
             "back" -> onBackPressedDispatcher.onBackPressed()
             "menu" -> {

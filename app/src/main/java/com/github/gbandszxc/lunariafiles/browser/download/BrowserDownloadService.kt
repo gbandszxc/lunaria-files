@@ -8,10 +8,12 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import com.github.gbandszxc.lunariafiles.browser.BrowserContracts
+import com.github.gbandszxc.lunariafiles.browser.BrowserUserAgentPolicy
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.SmbFileSource
 import com.github.gbandszxc.lunariafiles.data.WritableFileSource
 import com.github.gbandszxc.lunariafiles.data.childPath
+import com.github.gbandszxc.lunariafiles.data.persistence.BrowserUserAgent
 import com.github.gbandszxc.lunariafiles.data.persistence.SmbConnectionRepository
 import com.github.gbandszxc.lunariafiles.data.stagedOutput
 import kotlinx.coroutines.CancellationException
@@ -355,7 +357,21 @@ class BrowserDownloadService : Service() {
             conn.connectTimeout = CONNECT_TIMEOUT_MS
             conn.readTimeout = READ_TIMEOUT_MS
             conn.requestMethod = "GET"
-            if (userAgent.isNotBlank()) conn.setRequestProperty("User-Agent", userAgent)
+            val effectiveUa = userAgent.ifBlank {
+                BrowserUserAgentPolicy.buildUserAgent(
+                    mode = BrowserUserAgent.Desktop,
+                    engineVersion = BrowserUserAgentPolicy.defaultFallbackEngineVersion(),
+                )
+            }
+            conn.setRequestProperty("User-Agent", effectiveUa)
+            conn.setRequestProperty("Accept", "*/*")
+            val langTag = Locale.getDefault().toLanguageTag().takeIf { it.isNotBlank() && it != "und" } ?: "en-US"
+            val acceptLanguage = if (langTag.startsWith("en", ignoreCase = true)) {
+                langTag
+            } else {
+                "$langTag,en-US;q=0.9,en;q=0.8"
+            }
+            conn.setRequestProperty("Accept-Language", acceptLanguage)
             if (referer.isNotBlank()) conn.setRequestProperty("Referer", referer)
             if (cookie.isNotBlank()) conn.setRequestProperty("Cookie", cookie)
 

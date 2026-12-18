@@ -136,8 +136,7 @@ internal object DesktopViewportAdapter {
                 host.appendChild(primary);
             }
         }
-        function fitOverflowIfNeeded() {
-            var cfg = window.__lunariaVpTarget;
+        function fitOverflowIfNeeded(cfg) {
             if (!cfg || !isHtmlDoc() || isFs()) return;
             if (!cfg.allowOverflow) {
                 applyMeta(cfg.content);
@@ -163,37 +162,29 @@ internal object DesktopViewportAdapter {
         return """
             (function() {
                 if (window.top !== window.self) return;
-                window.__lunariaVpTarget = {
+                var cfg = {
                     content: '$content',
                     layoutWidth: ${spec.layoutWidthPx},
                     screenDip: $screenDip,
                     allowOverflow: ${spec.allowAutoFitOverflow}
                 };
+                var fitTimer = 0;
                 $JS_VIEWPORT_CORE_HELPERS
                 function scheduleFitOverflow(delayMs) {
-                    if (window.__lunariaVpFitTimer) {
-                        clearTimeout(window.__lunariaVpFitTimer);
-                        window.__lunariaVpFitTimer = 0;
+                    if (fitTimer) {
+                        clearTimeout(fitTimer);
+                        fitTimer = 0;
                     }
                     if (!delayMs) {
-                        fitOverflowIfNeeded();
+                        fitOverflowIfNeeded(cfg);
                     } else {
-                        window.__lunariaVpFitTimer = setTimeout(function() {
-                            window.__lunariaVpFitTimer = 0;
-                            fitOverflowIfNeeded();
+                        fitTimer = setTimeout(function() {
+                            fitTimer = 0;
+                            fitOverflowIfNeeded(cfg);
                         }, delayMs);
                     }
                 }
-                window.__lunariaApplyDesktopViewport = function(checkOverflow) {
-                    var cfg = window.__lunariaVpTarget;
-                    if (!cfg || !isHtmlDoc() || isFs()) return;
-                    if (checkOverflow) {
-                        scheduleFitOverflow(0);
-                    } else {
-                        applyMeta(cfg.content);
-                    }
-                };
-                applyMeta(window.__lunariaVpTarget.content);
+                applyMeta(cfg.content);
                 if (typeof MutationObserver !== 'undefined' && document.documentElement) {
                     var headObs = null;
                     var docObs = null;
@@ -208,8 +199,7 @@ internal object DesktopViewportAdapter {
                                     if (!n || n.nodeType !== 1) continue;
                                     if ((n.tagName || '').toUpperCase() === 'META' &&
                                         (n.getAttribute('name') || '').toLowerCase() === 'viewport') {
-                                        var cfg = window.__lunariaVpTarget;
-                                        if (cfg) applyMeta(cfg.content);
+                                        applyMeta(cfg.content);
                                         return;
                                     }
                                 }
@@ -224,8 +214,7 @@ internal object DesktopViewportAdapter {
                             if (document.head) {
                                 try { docObs.disconnect(); } catch (_) {}
                                 docObs = null;
-                                var cfg = window.__lunariaVpTarget;
-                                if (cfg && !isFs()) applyMeta(cfg.content);
+                                if (!isFs()) applyMeta(cfg.content);
                                 attachHeadObserver(document.head);
                             }
                         });
@@ -239,8 +228,7 @@ internal object DesktopViewportAdapter {
                     }, { once: true });
                 }
                 document.addEventListener('DOMContentLoaded', function() {
-                    var cfg = window.__lunariaVpTarget;
-                    if (cfg) applyMeta(cfg.content);
+                    applyMeta(cfg.content);
                 });
                 window.addEventListener('load', function() {
                     scheduleFitOverflow(0);
@@ -262,21 +250,17 @@ internal object DesktopViewportAdapter {
                 if (window.top !== window.self) return;
                 if (document.fullscreenElement || document.webkitFullscreenElement) return;
                 if (document.contentType && !/html/i.test(document.contentType)) return;
-                window.__lunariaVpTarget = {
+                var cfg = {
                     content: '$content',
                     layoutWidth: ${spec.layoutWidthPx},
                     screenDip: $screenDip,
                     allowOverflow: ${spec.allowAutoFitOverflow}
                 };
-                if (typeof window.__lunariaApplyDesktopViewport === 'function') {
-                    window.__lunariaApplyDesktopViewport(${checkOverflow && spec.allowAutoFitOverflow});
-                    return;
-                }
                 $JS_VIEWPORT_CORE_HELPERS
                 if (${checkOverflow && spec.allowAutoFitOverflow}) {
-                    fitOverflowIfNeeded();
+                    fitOverflowIfNeeded(cfg);
                 } else {
-                    applyMeta(window.__lunariaVpTarget.content);
+                    applyMeta(cfg.content);
                 }
             })();
         """.trimIndent()

@@ -167,6 +167,7 @@ internal class BrowserKeyRouter(
     private val scrollInterpolator = DecelerateInterpolator()
 
     private var okPressActive = false
+    private var okDownTimeMs = 0L
     private var longPressFired = false
     private var okPressNavMode = BrowserNavMode.MagneticCursor
     private var pendingEdgeNav: EdgeNavAction? = null
@@ -284,6 +285,7 @@ internal class BrowserKeyRouter(
         activeScrollAnimator?.cancel()
         activeScrollAnimator = null
         cursorController.clearHeldDirections()
+        cursorController.flushPendingTapUp()
         chordTracker.reset()
     }
 
@@ -340,6 +342,7 @@ internal class BrowserKeyRouter(
             AndroidKeyEvent.ACTION_DOWN -> {
                 if (!okPressActive && event.repeatCount == 0) {
                     okPressActive = true
+                    okDownTimeMs = event.eventTime
                     longPressFired = false
                     okPressNavMode = navMode
                     mainHandler.removeCallbacks(longPressRunnable)
@@ -355,17 +358,26 @@ internal class BrowserKeyRouter(
             AndroidKeyEvent.ACTION_UP -> {
                 mainHandler.removeCallbacks(longPressRunnable)
                 val wasActive = okPressActive
+                val downTimeMs = okDownTimeMs
                 val alreadyFired = longPressFired
                 val pressMode = okPressNavMode
                 okPressActive = false
+                okDownTimeMs = 0L
                 longPressFired = false
                 if (!event.isCanceled && wasActive && !alreadyFired) {
+                    val holdMs = clampTapHoldDurationMs(
+                        if (downTimeMs > 0L) event.eventTime - downTimeMs else 0L,
+                    )
                     when (pressMode) {
-                        BrowserNavMode.MagneticCursor -> cursorController.clickAtCursor(inputTargetView ?: webView)
+                        BrowserNavMode.MagneticCursor -> cursorController.clickAtCursor(
+                            inputTargetView = inputTargetView ?: webView,
+                            holdDurationMs = holdMs,
+                        )
                         BrowserNavMode.SpatialFocus -> cursorController.clickTarget(
                             webView = webView,
                             target = cursorController.snappedTarget,
                             inputTargetView = inputTargetView ?: webView,
+                            holdDurationMs = holdMs,
                         )
                         BrowserNavMode.ScrollReader -> onOpenControls()
                     }
@@ -497,6 +509,7 @@ internal class BrowserKeyRouter(
     private fun cancelLongPress() {
         mainHandler.removeCallbacks(longPressRunnable)
         okPressActive = false
+        okDownTimeMs = 0L
         longPressFired = false
     }
 
