@@ -931,9 +931,8 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
             if (targetOffset < 0 || maxBytes > target.size - targetOffset) throw IndexOutOfBoundsException()
             val limit = availableBytes(offset, maxBytes)
             if (limit == 0) return 0
-            return retryConnectionOnce(retryable = { !closed && isRetryableSmbFailure(it) }) {
-                val current = ensureOpen()
-                try {
+            fun read(current: OpenedFile): Int {
+                return try {
                     var total = 0
                     val chunkSize = current.readBufferSize
                     while (total < limit) {
@@ -947,6 +946,14 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                     if (isRetryableSmbFailure(error)) invalidateOpened(current)
                     throw error
                 }
+            }
+            // 打开句柄已由 withSession 快速重试，只有打开成功后的读取失败才需要重新打开。
+            val initial = ensureOpen()
+            return try {
+                read(initial)
+            } catch (error: Exception) {
+                if (closed || !isRetryableSmbFailure(error)) throw error
+                read(ensureOpen())
             }
         }
 
