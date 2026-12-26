@@ -8,9 +8,38 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class BufferedRandomAccessReaderTest {
+    @Test
+    fun failedPrefetchDropsStaleRequestsButKeepsCachedBytesReadableOffline() {
+        val data = ByteArray(96) { it.toByte() }
+        var offline = false
+        var fakeFailurePending = true
+        val fake = RecordingAsyncReader(data) { offset ->
+            if (offset == 16L && fakeFailurePending) {
+                offline = true
+                throw java.net.SocketTimeoutException()
+            }
+        }
+        val reader = object : AsyncChunkReader by fake {
+            override fun ensurePrepared() = check(!offline)
+        }
+        BufferedRandomAccessReader(reader, 16, 4, 2, data.size.toLong()).use { buffered ->
+            val out = ByteArray(16)
+            buffered.readAtBlocking(0, out, 0, 16)
+            assertFailsWith<java.net.SocketTimeoutException> { buffered.readAtBlocking(16, out, 0, 16) }
+            assertTrue(32L in fake.cancelledOffsets)
+            buffered.readAtBlocking(0, out, 0, 16)
+            assertContentEquals(data.copyOfRange(0, 16), out)
+            offline = false
+            fakeFailurePending = false
+            buffered.readAtBlocking(16, out, 0, 16)
+            assertContentEquals(data.copyOfRange(16, 32), out)
+        }
+    }
+
     @Test
     fun `sequential reads coalesce small probes and issue bounded async prefetch`() {
         val data = ByteArray(100) { it.toByte() }

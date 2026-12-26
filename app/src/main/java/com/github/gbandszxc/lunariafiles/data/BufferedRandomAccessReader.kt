@@ -104,7 +104,11 @@ internal class BufferedRandomAccessReader(
     }
 
     private fun getBlockBlocking(blockIndex: Long, blockStart: Long, inBlockEnd: Int): ByteArray {
-        asyncReader?.ensurePrepared()
+        // 即使服务器暂时离线，也可以消费已缓存的块。建立连接时不能持有缓存锁。
+        if (asyncReader != null && synchronized(lock) {
+                !closed && blockIndex !in cache && blockIndex !in pinnedBlocks && blockIndex !in inFlight
+            }
+        ) asyncReader.ensurePrepared()
         var pending: PendingBlock?
         var shouldFetch = false
         synchronized(lock) {
@@ -172,6 +176,10 @@ internal class BufferedRandomAccessReader(
 
         return try {
             val data = targetPending.future?.await() ?: fetchSyncBlock(blockStart)
+            if (adaptivePrefetch && knownSize != null && data.size < requestSizeFor(blockStart)) {
+                // 有明确长度的媒体不能把提前返回的 EOF 缓存为正常片尾并触发连播。
+                throw IOException("媒体文件长度已变化")
+            }
             synchronized(lock) {
                 if (inFlight[blockIndex] === targetPending) inFlight.remove(blockIndex)
                 if (!closed) {
@@ -186,6 +194,9 @@ internal class BufferedRandomAccessReader(
         } catch (error: Throwable) {
             synchronized(lock) {
                 if (inFlight[blockIndex] === targetPending) inFlight.remove(blockIndex)
+                cancelStalePrefetchLocked(LongRange.EMPTY)
+                lastReadBlock = -1L
+                sequentialStreak = 0
             }
             targetPending.fail(error)
             throw error
@@ -225,8 +236,10 @@ internal class BufferedRandomAccessReader(
         }
     }
 
-    private fun cancelStalePrefetchLocked(targetBlock: Long, keepDepth: Int) {
-        val keepRange = targetBlock..(targetBlock + keepDepth)
+    private fun cancelStalePrefetchLocked(targetBlock: Long, keepDepth: Int) =
+        cancelStalePrefetchLocked(targetBlock..(targetBlock + keepDepth))
+
+    private fun cancelStalePrefetchLocked(keepRange: LongRange) {
         val iterator = inFlight.entries.iterator()
         while (iterator.hasNext()) {
             val (index, block) = iterator.next()

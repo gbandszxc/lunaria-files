@@ -13,6 +13,7 @@ import com.github.gbandszxc.lunariafiles.data.FileItem
 import com.github.gbandszxc.lunariafiles.data.FileSource
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.RandomAccessReader
+import com.github.gbandszxc.lunariafiles.data.SmbFileSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -25,6 +26,12 @@ import java.util.concurrent.TimeUnit
 
 data class StreamingMedia(val source: FileSource, val item: FileItem) {
     val uri: Uri by lazy { "lunariafiles://media/${Uri.encode(item.name)}".toUri() }
+}
+
+internal fun StreamingMedia.openPlaybackReader(): RandomAccessReader {
+    val raw = if (source is SmbFileSource) source.openPlaybackReader(item)
+        else source.openRandomAccess(item.handle.path, item.size)
+    return if (source is LocalFileSource) raw else BufferedRandomAccessReader.forStreaming(raw, item.size)
 }
 
 data class TimedTextCue(val startMs: Long, val endMs: Long, val text: String)
@@ -41,7 +48,7 @@ internal class SharedMediaReader(private val media: StreamingMedia) : AutoClosea
         idleCloseFuture?.cancel(false)
         idleCloseFuture = null
         activeSources++
-        reader ?: createReader().also { reader = it }
+        reader ?: media.openPlaybackReader().also { reader = it }
     }
 
     fun releaseSource() {
@@ -51,15 +58,6 @@ internal class SharedMediaReader(private val media: StreamingMedia) : AutoClosea
                 idleCloseFuture?.cancel(false)
                 idleCloseFuture = idleScheduler.schedule({ closeIfIdle() }, IDLE_CLOSE_SECONDS, TimeUnit.SECONDS)
             }
-        }
-    }
-
-    private fun createReader(): RandomAccessReader {
-        val raw = media.source.openRandomAccess(media.item.handle.path, media.item.size)
-        return if (media.source is LocalFileSource) {
-            raw
-        } else {
-            BufferedRandomAccessReader.forStreaming(raw, media.item.size)
         }
     }
 

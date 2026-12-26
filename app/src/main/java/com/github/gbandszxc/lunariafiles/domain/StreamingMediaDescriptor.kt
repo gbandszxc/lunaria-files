@@ -8,7 +8,6 @@ import android.os.ProxyFileDescriptorCallback
 import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.OsConstants
-import com.github.gbandszxc.lunariafiles.data.BufferedRandomAccessReader
 import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 
 internal fun StreamingMedia.supportsFileDescriptor(): Boolean =
@@ -30,12 +29,7 @@ private fun StreamingMedia.openProxyFileDescriptor(
 ): ParcelFileDescriptor {
     val thread = HandlerThread("MediaFileDescriptor").apply { start() }
     var opened = false
-    val reader = if (sharedReader != null) {
-        sharedReader.acquireReader()
-    } else {
-        val raw = source.openRandomAccess(item.handle.path, size)
-        if (source is LocalFileSource) raw else BufferedRandomAccessReader.forStreaming(raw, size)
-    }
+    val reader = sharedReader?.acquireReader() ?: openPlaybackReader()
     try {
         val storage = context.getSystemService(StorageManager::class.java)
         return storage.openProxyFileDescriptor(

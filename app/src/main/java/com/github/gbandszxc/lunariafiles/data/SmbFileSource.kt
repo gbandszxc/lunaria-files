@@ -23,7 +23,6 @@ import com.hierynomus.security.jce.JceSecurityProvider
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
-import com.hierynomus.smbj.common.SMBRuntimeException
 import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.AsyncFileReader
@@ -60,14 +59,12 @@ import javax.net.SocketFactory
 
 internal inline fun <T> retryConnectionOnce(
     retryable: (Throwable) -> Boolean,
-    reset: () -> Unit = {},
     block: () -> T,
 ): T {
     try {
         return block()
     } catch (first: Throwable) {
         if (first is CancellationException || !retryable(first)) throw first
-        reset()
         return block()
     }
 }
@@ -84,21 +81,6 @@ internal inline fun <R, T> useResourceWithRetryOnce(
         if (error !is CancellationException && retryable(error)) resources.invalidate(lease.generation)
         throw error
     }
-}
-
-internal fun isRetryableSmbFailure(error: Throwable): Boolean = when (error) {
-    is SMBApiException -> when (error.status) {
-        NtStatus.STATUS_NETWORK_NAME_DELETED,
-        NtStatus.STATUS_USER_SESSION_DELETED,
-        NtStatus.STATUS_NETWORK_SESSION_EXPIRED,
-        NtStatus.STATUS_CONNECTION_DISCONNECTED,
-        NtStatus.STATUS_CONNECTION_RESET,
-        NtStatus.STATUS_FILE_CLOSED,
-        NtStatus.STATUS_IO_TIMEOUT -> true
-        else -> false
-    }
-    is IOException, is TransportException, is SMBRuntimeException -> true
-    else -> false
 }
 
 internal fun throwSmbFailure(error: Exception): Nothing = when (error) {
@@ -394,6 +376,9 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
 
     override fun openRandomAccess(path: String, sizeHint: Long?): RandomAccessReader =
         SmbRandomAccessReader(path, sizeHint?.takeIf { it >= 0 })
+
+    internal fun openPlaybackReader(item: FileItem): RandomAccessReader =
+        SmbRandomAccessReader(item.handle.path, item.size, item)
 
     override suspend fun warmUp(path: String) = withContext(Dispatchers.IO) {
         try {
@@ -751,10 +736,15 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         .filter { it.isNotBlank() }
         .joinToString("/")
 
-    private inner class SmbRandomAccessReader(private val path: String, private val size: Long?) : AsyncChunkReader {
+    private inner class SmbRandomAccessReader(
+        private val path: String,
+        private val size: Long?,
+        private val playbackItem: FileItem? = null,
+    ) : AsyncChunkReader {
         private val openLock = Any()
         @Volatile private var opened: OpenedFile? = null
         @Volatile private var closed = false
+        @Volatile private var previouslyOpened = false
 
         override fun ensurePrepared() {
             ensureOpen()
@@ -766,6 +756,20 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
             val created = openRetainedFile(path) {
                 if (closed) throw CancellationException("SMB 读取器已关闭")
             }
+            // 重连不能将新文件的内容拼在已有的播放缓存后面。首次打开不增加往返。
+            if (previouslyOpened && playbackItem != null) {
+                try {
+                    val info = created.file.fileInformation
+                    if ((size != null && info.standardInformation.endOfFile != size) ||
+                        (playbackItem.modifiedAtMillis != null &&
+                            info.basicInformation.lastWriteTime.toEpochMillis() != playbackItem.modifiedAtMillis)
+                    ) throw FileNotFoundException("SMB 文件已更改，请重新打开")
+                } catch (error: Exception) {
+                    if (isRetryableSmbFailure(error)) resources.invalidate(created.generation)
+                    runCatching { created.file.close() }
+                    throw error
+                }
+            }
             synchronized(openLock) {
                 if (closed) {
                     runCatching { created.file.close() }
@@ -775,20 +779,17 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                     runCatching { created.file.close() }
                     return existing
                 }
+                previouslyOpened = true
                 opened = created
                 return created
             }
         }
 
-        private fun invalidateOpened(failed: OpenedFile, error: Throwable) {
+        private fun invalidateOpened(failed: OpenedFile) {
+            // 先断开失效连接，避免在读取锁内向失联服务器同步发送 CLOSE。
+            resources.invalidate(failed.generation)
             synchronized(openLock) {
-                if (opened === failed) {
-                    opened = null
-                    runCatching { failed.file.close() }
-                }
-            }
-            if (isRetryableSmbFailure(error)) {
-                resources.invalidate(failed.generation)
+                if (opened === failed) opened = null
             }
         }
 
@@ -809,7 +810,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                     AsyncFileReader.read(current.file, offset, maxBytes)
                 } catch (error: Exception) {
                     if (!closed && isRetryableSmbFailure(error)) {
-                        invalidateOpened(current, error)
+                        invalidateOpened(current)
                     }
                     return null
                 }
@@ -835,7 +836,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                         }
                     } catch (error: Exception) {
                         if (error !is CancellationException && !closed && isRetryableSmbFailure(error)) {
-                            invalidateOpened(current, error)
+                            invalidateOpened(current)
                             readSyncFresh(offset, maxBytes)
                         } else {
                             throw error
@@ -867,7 +868,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
             } catch (error: Exception) {
                 cancelPendingReads(pending, pendingLock)
                 if (!closed && isRetryableSmbFailure(error)) {
-                    invalidateOpened(current, error)
+                    invalidateOpened(current)
                 }
                 return null
             }
@@ -892,7 +893,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                 } catch (error: Exception) {
                     cancelPendingReads(pending, pendingLock)
                     if (error !is CancellationException && !closed && !cancelled && isRetryableSmbFailure(error)) {
-                        invalidateOpened(current, error)
+                        invalidateOpened(current)
                         readSyncFresh(offset, maxBytes)
                     } else {
                         throw error
@@ -920,7 +921,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                     }
                 }
             } catch (error: Exception) {
-                if (isRetryableSmbFailure(error)) invalidateOpened(replacement, error)
+                if (isRetryableSmbFailure(error)) invalidateOpened(replacement)
                 throw error
             }
         }
@@ -943,7 +944,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                     }
                     total
                 } catch (error: Exception) {
-                    if (isRetryableSmbFailure(error)) invalidateOpened(current, error)
+                    if (isRetryableSmbFailure(error)) invalidateOpened(current)
                     throw error
                 }
             }
@@ -979,7 +980,6 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
         private var data = ByteArray(0)
         private var position = 0
         private var eof = false
-        private var mayReconnect = true
         private var closed = false
         private val started = System.nanoTime()
 
@@ -1012,9 +1012,7 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
             ensureNotCancelled()
             if (position < data.size) return true
             if (eof || offset == length) return false
-            data = retryConnectionOnce(retryable = { mayReconnect && isRetryableSmbFailure(it) }, reset = {
-                mayReconnect = false
-            }) {
+            data = retryConnectionOnce(retryable = ::isRetryableSmbFailure) {
                 ensureNotCancelled()
                 val current = opened ?: open()
                 try {
@@ -1023,10 +1021,10 @@ class SmbFileSource(private val info: SmbConnectionInfo) : WritableFileSource, A
                     // Coil interrupts the decoder on a photo change; SMBJ wraps that interruption as a transport error.
                     ensureNotCancelled()
                     if (isRetryableSmbFailure(error)) {
+                        cancelPendingReads(pending, null)
                         pending.clear()
                         nextOffset = offset
                         opened = null
-                        runCatching { current.file.close() }
                         resources.invalidate(current.generation)
                         logPerformance("streamReconnect", started, current.generation, path, bytes = offset)
                     }

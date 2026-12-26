@@ -3,6 +3,8 @@ package com.github.gbandszxc.lunariafiles.data
 import com.hierynomus.mserref.NtStatus
 import com.hierynomus.mssmb2.SMB2MessageCommandCode.SMB2_READ
 import com.hierynomus.mssmb2.SMBApiException
+import com.hierynomus.protocol.transport.TransportException
+import com.hierynomus.smbj.common.SMBRuntimeException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import java.io.ByteArrayInputStream
@@ -16,6 +18,20 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class SmbRetryTest {
+    @Test
+    fun wrappedTransportFailureCannotOverrideCancellationOrPermanentServerStatus() {
+        fun wrapped(cause: Throwable) = IllegalStateException(SMBRuntimeException(TransportException(cause)))
+        fun status(code: NtStatus) = SMBApiException(code.value, SMB2_READ, null)
+
+        assertTrue(isRetryableSmbFailure(wrapped(SocketTimeoutException())))
+        assertTrue(isRetryableSmbFailure(wrapped(status(NtStatus.STATUS_NETWORK_SESSION_EXPIRED))))
+        assertFalse(isRetryableSmbFailure(wrapped(status(NtStatus.STATUS_LOGON_FAILURE))))
+        assertFalse(isRetryableSmbFailure(wrapped(status(NtStatus.STATUS_OBJECT_PATH_NOT_FOUND))))
+        assertFalse(isRetryableSmbFailure(wrapped(InterruptedException())))
+        assertFalse(isRetryableSmbFailure(wrapped(CancellationException())))
+        assertFalse(isRetryableSmbFailure(java.io.IOException("读取器已关闭")))
+    }
+
     @Test
     fun `negotiated SMB range reads are capped at one MiB`() {
         assertEquals(1024 * 1024, smbReadBufferSize(8 * 1024 * 1024))
