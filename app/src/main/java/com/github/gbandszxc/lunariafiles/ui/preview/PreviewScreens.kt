@@ -664,7 +664,11 @@ private class VideoExoPlayerPool(private val context: Context) {
 
 private fun Player.replayVideo(seekCoordinator: VideoSeekCoordinator) {
     seekCoordinator.reset()
+    // 部分 MediaCodec 在 EOS 后仅 seek 会停在最后一帧。保留媒体源，重新准备已结束的解码链。
+    val restart = this is ExoPlayer && playbackState == Player.STATE_ENDED
+    if (restart) stop()
     seekTo(0L)
+    if (restart) prepare()
     play()
 }
 
@@ -1096,6 +1100,8 @@ private fun VideoPlayer(
                 resources = playerResources,
                 recovery = recovery,
             )
+            // 列表连播复用 ExoPlayer 时也要释放上一集已到 EOS 的解码器。
+            if (player.playbackState == Player.STATE_ENDED) player.stop()
             player.setMediaSource(mediaSource, attempt.positionMs.coerceAtLeast(0L))
             exoPool.flushPendingResources(player)
             player.playWhenReady = attempt.playWhenReady
