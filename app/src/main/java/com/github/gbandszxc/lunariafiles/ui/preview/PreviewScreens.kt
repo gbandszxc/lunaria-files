@@ -134,6 +134,8 @@ import com.github.gbandszxc.lunariafiles.domain.FileProperty
 import com.github.gbandszxc.lunariafiles.domain.LoadedVideoSubtitle
 import com.github.gbandszxc.lunariafiles.domain.SavedVideoScreenshot
 import com.github.gbandszxc.lunariafiles.domain.SharedMediaReader
+import com.github.gbandszxc.lunariafiles.domain.SmbPlaybackReadException
+import com.github.gbandszxc.lunariafiles.domain.SmbPlaybackRecovery
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.TimedTextCue
 import com.github.gbandszxc.lunariafiles.domain.VideoSidecarMatch
@@ -748,6 +750,10 @@ private fun VideoPlayer(
         mutableStateOf(VideoAttempt(route = playbackHint.route, positionMs = initialPositionMs))
     }
     val attempt = currentAttempt
+    val recovery = remember(media, attempt) {
+        if (media.source.kind == SourceKind.Smb) SmbPlaybackRecovery() else null
+    }
+    val reconnecting = (recovery?.pendingReads?.collectAsStateWithLifecycle()?.value ?: 0) > 0
     val decoder = decoders[attempt.route.index]
     val externalAudio = remember(media, attempt.audioFile) { attempt.audioFile?.let { StreamingMedia(media.source, it) } }
     val trackBitrates = remember(media, decoderPreference, attempt) { VideoTrackBitrates() }
@@ -771,6 +777,7 @@ private fun VideoPlayer(
                     sharedReader = sharedMediaReader,
                     tryHardware = attempt.route.mpvHardware,
                     knownEightBit = attempt.route.knownEightBit,
+                    recovery = recovery,
                 )
             }
             else -> exoPool.acquire(isLocal, decoder, attempt.route.preferFfmpegAudio)
@@ -790,7 +797,7 @@ private fun VideoPlayer(
     val subtitleResources = remember(player, media, attempt) { mutableListOf<AutoCloseable>() }
     val subtitleReader = remember(player, media, attempt) {
         if (readMpvSubtitles) {
-            createVideoSubtitleReader(context, media, assSubtitles, subtitleResources, sharedMediaReader)
+            createVideoSubtitleReader(context, media, assSubtitles, subtitleResources, sharedMediaReader, recovery)
         } else null
     }
     val textPlayer = subtitleReader ?: player as? ExoPlayer
@@ -965,6 +972,7 @@ private fun VideoPlayer(
     }
 
     DisposableEffect(player, media, attempt) {
+        recovery?.watchNetwork(context)
         val startedAt = SystemClock.elapsedRealtime()
         playbackDebug("start local=$isLocal decoder=$decoder route=${attempt.route}")
         val listener = object : Player.Listener {
@@ -1002,6 +1010,19 @@ private fun VideoPlayer(
 
             override fun onPlayerError(playbackError: PlaybackException) {
                 if (currentAttempt != attempt) return
+                val readFailure = playbackError.cause as? SmbPlaybackReadException
+                if (readFailure != null) {
+                    if (externalAudio != null && !readFailure.timedOut) {
+                        retryOrShowError("外挂音轨无法播放", PlaybackFailure.Source)
+                        return
+                    }
+                    savePosition()
+                    recovery?.close()
+                    error = if (readFailure.timedOut) "SMB 重连超时，请检查网络后重新打开"
+                        else "SMB 读取失败，请检查文件或访问权限"
+                    player.stop()
+                    return
+                }
                 val failure = if (player is ExoPlayer) player.classifyFailure(playbackError) else PlaybackFailure.Engine
                 val message = when {
                     externalAudio != null -> "外挂音轨无法播放"
@@ -1009,10 +1030,6 @@ private fun VideoPlayer(
                     else -> playbackErrorMessage(playbackError)
                 }
                 retryOrShowError(message, failure, (playbackError as? ExoPlaybackException)?.rendererFormat)
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playing = isPlaying
             }
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -1038,7 +1055,7 @@ private fun VideoPlayer(
             override fun onEvents(player: Player, events: Player.Events) {
                 keepScreenOn = player.isPlaying ||
                     (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
-                playing = player.isPlaying
+                playing = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
             }
         }
         videoSize = VideoSize.UNKNOWN
@@ -1077,6 +1094,7 @@ private fun VideoPlayer(
                 trackBitrates = trackBitrates,
                 sharedReader = sharedMediaReader,
                 resources = playerResources,
+                recovery = recovery,
             )
             player.setMediaSource(mediaSource, attempt.positionMs.coerceAtLeast(0L))
             exoPool.flushPendingResources(player)
@@ -1085,6 +1103,7 @@ private fun VideoPlayer(
             player.prepare()
         }
         onDispose {
+            recovery?.close()
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) savePosition()
             player.removeListener(listener)
             if (player is MpvVideoPlayer) {
@@ -1117,8 +1136,8 @@ private fun VideoPlayer(
     }
     val actualAudioId = if (externalAudio != null) null else if (player is MpvVideoPlayer) mpvSelectedAudioId else playbackAudioTrack?.id
     // FFmpeg 遇到无效音频包可能只跳过数据而不抛异常。确认有足够输入且持续零输出，不能用缓冲时长推断。
-    LaunchedEffect(player, attempt, actualAudioId, renderedFrame, ready, stats?.usingFfmpeg) {
-        if (player !is ExoPlayer || stats?.usingFfmpeg != true || !renderedFrame || ready) return@LaunchedEffect
+    LaunchedEffect(player, attempt, actualAudioId, renderedFrame, ready, stats?.usingFfmpeg, reconnecting) {
+        if (player !is ExoPlayer || stats?.usingFfmpeg != true || !renderedFrame || ready || reconnecting) return@LaunchedEffect
         var noOutput = false
         while (true) {
             delay(800)
@@ -1149,13 +1168,13 @@ private fun VideoPlayer(
             }
         }
     }
-    LaunchedEffect(player, externalAudioSelected) {
-        if (externalAudio == null) return@LaunchedEffect
+    LaunchedEffect(player, externalAudioSelected, reconnecting, error) {
+        if (externalAudio == null || error != null) return@LaunchedEffect
         if (externalAudioSelected) {
             onPlayerMainThread {
                 if (player is ExoPlayer) player.volume = 1f
             }
-        } else {
+        } else if (!reconnecting) {
             delay(12_000)
             onPlayerMainThread { retryOrShowError("外挂音轨无法播放", PlaybackFailure.NoAudioDecoder) }
         }
@@ -1261,8 +1280,8 @@ private fun VideoPlayer(
             }
         }
     }
-    LaunchedEffect(player, ready, renderedFrame, error) {
-        if (ready && !renderedFrame && error == null) {
+    LaunchedEffect(player, ready, renderedFrame, error, reconnecting) {
+        if (ready && !renderedFrame && error == null && !reconnecting) {
             delay(8_000)
             onPlayerMainThread {
                 if (!renderedFrame && player.playbackState == Player.STATE_READY) {
@@ -1521,7 +1540,9 @@ private fun VideoPlayer(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = TvSpacing.xxl),
         )
+        val showRecovery = reconnecting && !ready && !isEnded && error == null
         val notice = error ?: when {
+            showRecovery -> "正在重连 SMB…"
             audioSwitchFailed -> "外挂音轨无法播放，已恢复视频播放"
             isEnded && !showPlayModeDialog -> "播放结束，按确认键重播"
             else -> null
@@ -1530,7 +1551,7 @@ private fun VideoPlayer(
             Box(Modifier.align(Alignment.Center)) { TvSpinner(size = PreviewSpinnerSize) }
         }
         if (notice != null) {
-            val failed = error != null || audioSwitchFailed
+            val failed = error != null || (audioSwitchFailed && !showRecovery)
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -1539,7 +1560,7 @@ private fun VideoPlayer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (failed) TvSpacing.sm else TvSpacing.md),
             ) {
-                Icon(
+                if (showRecovery) TvSpinner(size = TvSizes.icon) else Icon(
                     imageVector = if (failed) TvIcons.AlertTriangle else TvIcons.RotateCcw,
                     contentDescription = null,
                     tint = if (failed) TvColors.Error else TvColors.Accent,
@@ -2187,7 +2208,7 @@ private fun MediaControls(
                 onClick = {
                     if (isEnded) {
                         player.replayVideo(seekCoordinator)
-                    } else if (player.isPlaying) {
+                    } else if (player.playWhenReady) {
                         player.pause()
                     } else {
                         player.play()

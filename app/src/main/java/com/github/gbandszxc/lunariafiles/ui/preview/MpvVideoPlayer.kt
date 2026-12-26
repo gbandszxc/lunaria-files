@@ -24,6 +24,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import com.github.gbandszxc.lunariafiles.R
 import com.github.gbandszxc.lunariafiles.domain.SharedMediaReader
+import com.github.gbandszxc.lunariafiles.domain.SmbPlaybackRecovery
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.openFileDescriptor
 import com.google.common.util.concurrent.Futures
@@ -46,6 +47,7 @@ internal class MpvVideoPlayer(
     private val sharedReader: SharedMediaReader? = null,
     private val tryHardware: Boolean = false,
     private val knownEightBit: Boolean = false,
+    private val recovery: SmbPlaybackRecovery? = null,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
     private val mediaItem = MediaItem.fromUri(stream.uri)
     private val handler = Handler(Looper.getMainLooper())
@@ -254,7 +256,7 @@ internal class MpvVideoPlayer(
     private fun prepareNative(fontDir: File?) {
         if (released || mpv != null) return
         try {
-            val fileDescriptor = stream.openFileDescriptor(context, sharedReader)
+            val fileDescriptor = stream.openFileDescriptor(context, sharedReader, recovery, ::onReadFailure)
             descriptor = fileDescriptor
             val native = checkNotNull(MPVLib.create(context.applicationContext)) { "无法初始化 libmpv 实例" }
             mpv = native
@@ -382,6 +384,7 @@ internal class MpvVideoPlayer(
     }
 
     override fun handleStop() = Futures.immediateVoidFuture().also {
+        recovery?.close()
         mpv?.command(arrayOf("stop"))
         state = Player.STATE_IDLE
     }
@@ -389,6 +392,7 @@ internal class MpvVideoPlayer(
     override fun handleRelease() = Futures.immediateVoidFuture().also {
         if (released) return@also
         released = true
+        recovery?.close()
         handler.removeCallbacksAndMessages(null)
         surfaceView?.holder?.removeCallback(surfaceCallback)
         surfaceView = null
@@ -527,7 +531,7 @@ internal class MpvVideoPlayer(
     private val mpvObserver = object : MPVLib.EventObserver {
         override fun event(eventId: Int) {
             handler.post {
-                if (released || mpv == null) return@post
+                if (released || mpv == null || failure != null) return@post
                 onMpvEvent(eventId)
             }
         }
@@ -604,7 +608,7 @@ internal class MpvVideoPlayer(
 
         override fun eventProperty(property: String, value: Boolean) {
             handler.post {
-                if (released || mpv == null) return@post
+                if (released || mpv == null || failure != null) return@post
                 when (property) {
                     "seekable" -> {
                         seekable = value
@@ -698,7 +702,7 @@ internal class MpvVideoPlayer(
     private fun attachExternalAudio(native: MPVLib) {
         if (externalAudio == null || audioDescriptor != null) return
         try {
-            val file = externalAudio.openFileDescriptor(context)
+            val file = externalAudio.openFileDescriptor(context, recovery = recovery, onReadFailure = ::onReadFailure)
             audioDescriptor = file
             native.command(arrayOf("audio-add", "fd://${file.fd}", "select"))
         } catch (error: Exception) {
@@ -774,7 +778,19 @@ internal class MpvVideoPlayer(
         }
     }
 
+    // 代理描述符的 EIO 可能被解复用器当作片尾，先通知播放器读取失败，避免错误连播。
+    private fun onReadFailure(error: Exception) {
+        handler.post {
+            if (released || failure != null) return@post
+            recovery?.close()
+            state = Player.STATE_IDLE
+            failure = PlaybackException("SMB 媒体读取失败", error, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+            invalidateState()
+        }
+    }
+
     private fun fail(cause: Throwable? = null) {
+        if (failure != null) return
         state = Player.STATE_IDLE
         failure = PlaybackException("libmpv playback failed", cause, PlaybackException.ERROR_CODE_DECODING_FAILED)
         invalidateState()

@@ -258,9 +258,9 @@ private fun AudioTimeline(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AudioTime(position, audio.durationMs)
-        if (audio.buffering) TvSpinner(size = TvSizes.icon)
+        if (audio.buffering || audio.reconnecting) TvSpinner(size = TvSizes.icon)
         Text(
-            text = audio.error ?: source.orEmpty(),
+            text = audio.error ?: if (audio.reconnecting) "正在重连 SMB…" else source.orEmpty(),
             style = TvType.caption,
             color = if (audio.error != null) TvColors.Error else TvColors.TextMuted,
             maxLines = 1,
@@ -343,8 +343,8 @@ internal fun AudioControlBar(
         AudioButton(focus, AudioControl.Previous, TvIcons.SkipBack, "上一首", actions.onPrevious)
         AudioButton(
             focus, AudioControl.Play,
-            if (audio.playing) TvIcons.Pause else TvIcons.Play,
-            if (audio.playing) "暂停" else "播放",
+            if (audio.playWhenReady) TvIcons.Pause else TvIcons.Play,
+            if (audio.playWhenReady) "暂停" else "播放",
             actions.onTogglePlayPause,
             selected = true,
         )

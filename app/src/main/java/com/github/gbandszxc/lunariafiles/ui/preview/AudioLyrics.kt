@@ -119,8 +119,8 @@ internal fun AudioLyricsFullscreen(
                 AudioTime(audio.positionMs, audio.durationMs)
                 Row(horizontalArrangement = Arrangement.spacedBy(TvSpacing.sm)) {
                     TvActionButton(
-                        icon = if (audio.playing) TvIcons.Pause else TvIcons.Play,
-                        label = if (audio.playing) "暂停" else "播放",
+                        icon = if (audio.playWhenReady) TvIcons.Pause else TvIcons.Play,
+                        label = if (audio.playWhenReady) "暂停" else "播放",
                         onClick = actions.onTogglePlayPause,
                         modifier = Modifier.audioFocus(play, right = back, up = next),
                     )

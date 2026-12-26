@@ -48,6 +48,8 @@ import com.github.gbandszxc.lunariafiles.data.LocalFileSource
 import com.github.gbandszxc.lunariafiles.data.VideoDecoderPreference
 import com.github.gbandszxc.lunariafiles.domain.FileSourceDataSource
 import com.github.gbandszxc.lunariafiles.domain.SharedMediaReader
+import com.github.gbandszxc.lunariafiles.domain.SmbPlaybackLoadPolicy
+import com.github.gbandszxc.lunariafiles.domain.SmbPlaybackRecovery
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import com.github.gbandszxc.lunariafiles.domain.supportsFileDescriptor
 import kotlinx.coroutines.Dispatchers
@@ -189,6 +191,7 @@ private fun dataSourceFactoryFor(
     media: StreamingMedia,
     sharedReader: SharedMediaReader?,
     resources: MutableList<AutoCloseable>,
+    recovery: SmbPlaybackRecovery? = null,
 ): Pair<DataSource.Factory, MediaItem> {
     val localSource = media.source as? LocalFileSource
     val localFile = localSource?.let {
@@ -198,9 +201,10 @@ private fun dataSourceFactoryFor(
         return FileDataSource.Factory() to MediaItem.fromUri(Uri.fromFile(localFile))
     }
     val factory = if (sharedReader != null) {
-        FileSourceDataSource.Factory(media, sharedReader, ownsReader = false)
+        FileSourceDataSource.Factory(media, sharedReader, recovery = recovery)
     } else {
-        FileSourceDataSource.Factory(media).also { resources += it }
+        FileSourceDataSource.Factory(media, SharedMediaReader(media), ownsReader = true, recovery = recovery)
+            .also { resources += it }
     }
     return factory to MediaItem.fromUri(media.uri)
 }
@@ -325,16 +329,19 @@ internal fun createVideoMediaSource(
     trackBitrates: VideoTrackBitrates,
     sharedReader: SharedMediaReader?,
     resources: MutableList<AutoCloseable> = mutableListOf(),
+    recovery: SmbPlaybackRecovery? = null,
 ): MediaSource {
-    val (videoFactory, videoItem) = dataSourceFactoryFor(media, sharedReader, resources)
+    val (videoFactory, videoItem) = dataSourceFactoryFor(media, sharedReader, resources, recovery)
     val video = DefaultMediaSourceFactory(videoFactory, trackBitrates.observe(assSubtitles.extractorsFactory(), source = 0))
+        .apply { if (recovery != null) setLoadErrorHandlingPolicy(SmbPlaybackLoadPolicy) }
         .createMediaSource(videoItem)
     if (externalAudio == null) return video
-    val (audioFactory, audioItem) = dataSourceFactoryFor(externalAudio, sharedReader = null, resources = resources)
+    val (audioFactory, audioItem) = dataSourceFactoryFor(externalAudio, null, resources, recovery)
     val audio = DefaultMediaSourceFactory(
         audioFactory,
         trackBitrates.observe(DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true), source = 1),
-    ).createMediaSource(audioItem)
+    ).apply { if (recovery != null) setLoadErrorHandlingPolicy(SmbPlaybackLoadPolicy) }
+        .createMediaSource(audioItem)
     return MergingMediaSource(true, video, FilteringMediaSource(audio, C.TRACK_TYPE_AUDIO))
 }
 
@@ -360,8 +367,9 @@ internal fun createVideoSubtitleReader(
     subtitles: AssSubtitles,
     resources: MutableList<AutoCloseable> = mutableListOf(),
     sharedReader: SharedMediaReader? = null,
+    recovery: SmbPlaybackRecovery? = null,
 ): ExoPlayer {
-    val (factory, mediaItem) = dataSourceFactoryFor(media, sharedReader, resources)
+    val (factory, mediaItem) = dataSourceFactoryFor(media, sharedReader, resources, recovery)
     val loadControl = DefaultLoadControl.Builder()
         .setBufferDurationsMs(2_000, 5_000, 100, 200)
         .setTargetBufferBytes(4 * 1024 * 1024)
@@ -369,7 +377,9 @@ internal fun createVideoSubtitleReader(
         .build()
     return ExoPlayer.Builder(context)
         .setLoadControl(loadControl)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(factory, subtitles.extractorsFactory()))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(factory, subtitles.extractorsFactory()).apply {
+            if (recovery != null) setLoadErrorHandlingPolicy(SmbPlaybackLoadPolicy)
+        })
         .build().apply {
             trackSelectionParameters = trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)

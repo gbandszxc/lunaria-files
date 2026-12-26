@@ -109,6 +109,7 @@ class FileSourceDataSource internal constructor(
     private val media: StreamingMedia,
     private val sharedReader: SharedMediaReader,
     private val ownsReader: Boolean = false,
+    private val recovery: SmbPlaybackRecovery? = null,
 ) : BaseDataSource(false) {
     constructor(media: StreamingMedia) : this(media, SharedMediaReader(media), ownsReader = true)
 
@@ -142,7 +143,8 @@ class FileSourceDataSource internal constructor(
         } else {
             length
         }
-        val read = reader.readAtBlocking(position, buffer, offset, requested)
+        val read = recovery?.read(reader, position, buffer, offset, requested)
+            ?: reader.readAtBlocking(position, buffer, offset, requested)
         if (read <= 0) return C.RESULT_END_OF_INPUT
         position += read
         if (remaining != C.LENGTH_UNSET.toLong()) remaining -= read
@@ -166,10 +168,11 @@ class FileSourceDataSource internal constructor(
         private val media: StreamingMedia,
         private val sharedReader: SharedMediaReader,
         private val ownsReader: Boolean = false,
+        private val recovery: SmbPlaybackRecovery? = null,
     ) : DataSource.Factory, AutoCloseable {
         constructor(media: StreamingMedia) : this(media, SharedMediaReader(media), ownsReader = true)
 
-        override fun createDataSource(): DataSource = FileSourceDataSource(media, sharedReader, ownsReader = false)
+        override fun createDataSource(): DataSource = FileSourceDataSource(media, sharedReader, recovery = recovery)
 
         override fun close() {
             if (ownsReader) sharedReader.closeAsync()

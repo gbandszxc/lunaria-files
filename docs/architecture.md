@@ -159,6 +159,8 @@ interface FileSource {
 
 ## SMB 实现
 
+播放时，Media3 视频、libmpv 代理文件描述符、外挂音轨、内封字幕提取和后台音乐共用 `SmbPlaybackRecovery` 的恢复逻辑。文件源快速重试仍失败时，在加载线程从原偏移重读，保留播放缓冲、解码器和暂停意图。每个受阻读取从首次请求起计时，按 1、2、4、8 秒退避，之后每 8 秒重试，180 秒后不再发起下一次尝试。已发出的 SMB 请求仍由其自身超时控制。Wi-Fi 或以太网可用事件可以提前唤醒等待，无需公网验证。切换播放任务或释放播放器会唤醒等待并注销回调。最终读取失败时禁止 Media3 再开一轮重试，代理读取错误主动通知 libmpv 播放器，避免误判为播放结束。目录、缩略图与文件操作不使用播放恢复窗口。
+
 ### 连接复用与生命周期
 
 `SmbFileSource` 内部维护一个 `ReusableResource<SmbResources>` 池，每个 SMB 连接持有 client、connection、session：

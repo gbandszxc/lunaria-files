@@ -14,8 +14,13 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import com.github.gbandszxc.lunariafiles.data.SourceKind
 import com.github.gbandszxc.lunariafiles.data.persistence.AudioTrack
 import com.github.gbandszxc.lunariafiles.domain.FileSourceDataSource
+import com.github.gbandszxc.lunariafiles.domain.SharedMediaReader
+import com.github.gbandszxc.lunariafiles.domain.SmbPlaybackLoadPolicy
+import com.github.gbandszxc.lunariafiles.domain.SmbPlaybackReadException
+import com.github.gbandszxc.lunariafiles.domain.SmbPlaybackRecovery
 import com.github.gbandszxc.lunariafiles.domain.StreamingMedia
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -40,6 +45,8 @@ data class AudioPlaybackState(
     val media: StreamingMedia? = null,
     val playing: Boolean = false,
     val buffering: Boolean = false,
+    val reconnecting: Boolean = false,
+    val playWhenReady: Boolean = playing,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val title: String = "",
@@ -102,6 +109,7 @@ class AudioPlaybackController(
 
     private var loadedMedia: StreamingMedia? = null
     private var activeFactory: FileSourceDataSource.Factory? = null
+    private var recovery: SmbPlaybackRecovery? = null
     private var endedNotified = false
     private var ticker: Job? = null
     private var sleepTimerDeadlineMs: Long? = null
@@ -130,6 +138,8 @@ class AudioPlaybackController(
                 it.copy(
                     playing = false,
                     buffering = false,
+                    reconnecting = false,
+                    playWhenReady = false,
                     error = audioPlaybackErrorMessage(error),
                 )
             }
@@ -165,6 +175,8 @@ class AudioPlaybackController(
                 media = media,
                 playing = false,
                 buffering = true,
+                reconnecting = false,
+                playWhenReady = true,
                 positionMs = positionMs,
                 durationMs = 0L,
                 title = tags?.title ?: media.item.name,
@@ -174,9 +186,14 @@ class AudioPlaybackController(
             )
         }
         val previousFactory = activeFactory
-        val factory = FileSourceDataSource.Factory(media)
+        recovery?.close()
+        recovery = if (media.source.kind == SourceKind.Smb) {
+            SmbPlaybackRecovery().also { it.watchNetwork(appContext) }
+        } else null
+        val factory = FileSourceDataSource.Factory(media, SharedMediaReader(media), ownsReader = true, recovery = recovery)
         activeFactory = factory
         val mediaSource = DefaultMediaSourceFactory(factory, extractorsFactory)
+            .apply { if (recovery != null) setLoadErrorHandlingPolicy(SmbPlaybackLoadPolicy) }
             .createMediaSource(
                 MediaItem.Builder().setUri(media.uri).setMediaId(media.item.name)
                     .build(),
@@ -242,6 +259,8 @@ class AudioPlaybackController(
         ticker = null
         sleepTimerDeadlineMs = null
         player.removeListener(listener)
+        recovery?.close()
+        recovery = null
         player.release()
         runCatching { activeFactory?.close() }
         activeFactory = null
@@ -267,6 +286,8 @@ class AudioPlaybackController(
                 durationMs = player.duration.takeIf { duration -> duration > 0L } ?: 0L,
                 playing = player.isPlaying,
                 buffering = player.playbackState == Player.STATE_BUFFERING,
+                reconnecting = (recovery?.pendingReads?.value ?: 0) > 0,
+                playWhenReady = player.playWhenReady && player.playerError == null && player.playbackState != Player.STATE_ENDED,
                 sleepTimerRemainingMs = remaining ?: 0L,
             )
         }
@@ -290,6 +311,8 @@ class AudioPlaybackController(
 }
 
 private fun audioPlaybackErrorMessage(error: PlaybackException): String = when {
+    (error.cause as? SmbPlaybackReadException)?.timedOut == true -> "SMB 重连超时，按播放键重试"
+    error.cause is SmbPlaybackReadException -> "SMB 读取失败，请检查文件或访问权限"
     error.message?.contains("MediaCodecAudioRenderer") == true -> "当前设备不支持此音频编码"
     else -> "音频加载失败，请检查文件或网络连接"
 }
